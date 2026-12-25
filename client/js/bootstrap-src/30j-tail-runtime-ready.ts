@@ -8,8 +8,9 @@
 
   // Called by the Go WASM binary once the runtime has finished initializing
   // and all exported functions (__gosx_hydrate, __gosx_action, etc.) are
-  // registered. This is the signal that it is safe to hydrate islands.
-  window.__gosx_runtime_ready = function() {
+  // registered. This is the signal that it is safe to hydrate islands. A page
+  // that needs no runtime calls it itself, with true.
+  window.__gosx_runtime_ready = function(mountPage) {
     if (typeof window.__gosx_text_layout === "function" && window.__gosx_text_layout !== gosxTextLayout) {
       adoptTextLayoutImpl(window.__gosx_text_layout);
       window.__gosx_text_layout = gosxTextLayout;
@@ -30,6 +31,10 @@
       refreshGosxDocumentState("ready");
       return;
     }
+
+    // The runtime of startKernelRuntime mounts nothing. The page is up already, or goes on by itself.
+    if (kernelRuntimeStarts && !mountPage) return;
+    if (!mountPage) kernelRuntime = null; // From here on the runtime is the page's own.
 
     mountAllEngines(pendingManifest, pendingEngineReuseIDs, pendingIsNavigationBootstrap).then(function() {
       return Promise.all([

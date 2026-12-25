@@ -27,7 +27,7 @@
 
   async function bootstrapPage(reuseEngineIDs) {
     pendingIsNavigationBootstrap = reuseEngineIDs instanceof Set;
-    pendingEngineReuseIDs = pendingIsNavigationBootstrap ? reuseEngineIDs : new Set();
+    const page = pendingEngineReuseIDs = pendingIsNavigationBootstrap ? reuseEngineIDs : new Set();
     refreshGosxEnvironmentState("bootstrap-page");
     refreshGosxDocumentState("bootstrap-page");
     mountManagedMotion(document.body || document.documentElement);
@@ -53,7 +53,9 @@
     window.__gosx.ready = false;
 
     if (manifestNeedsRuntime(manifest)) {
-      if (runtimeReady()) {
+      const ready = await hasRuntimeFor(manifest);
+      if (pendingEngineReuseIDs !== page) return; // The next page came meanwhile.
+      if (ready) {
         window.__gosx_runtime_ready();
       } else {
         await loadRuntime(manifest.runtime);
@@ -62,7 +64,8 @@
       if (manifestNeedsRuntimeBridge(manifest)) {
         console.error("[gosx] islands, compute islands, and hub bindings require manifest.runtime.path");
       }
-      window.__gosx_runtime_ready();
+      window.__gosx_runtime_ready(true);
+      startKernelRuntime(manifest);
     }
   }
 
@@ -95,9 +98,37 @@
     if (!manifestHasEntries(manifest, "engines")) {
       return false;
     }
-    return manifest.engines.some(function(entry) {
-      return engineUsesSharedRuntime(entry);
-    });
+    return manifest.engines.some(engineUsesSharedRuntime);
+  }
+
+  // The load that startKernelRuntime started last, and whether it still runs.
+  let kernelRuntime = null;
+  let kernelRuntimeStarts = false;
+
+  // A "kernel" engine runs no program, but it can call helpers of the Go
+  // runtime. Scene3D does for materials that move. It works without them as
+  // well, and picks them up when they come. So the page doesn't wait.
+  function startKernelRuntime(manifest) {
+    if (runtimeReady() || !manifest.runtime?.path || !manifest.engines?.some(entry => entry?.runtime === "kernel")) return;
+    // The loader of engine surfaces starts a runtime of its own on a page load, with these helpers.
+    if (!pendingIsNavigationBootstrap && document.querySelector("[data-gosx-engine-bytecode]") && hasScript("/surface/runtime.js")) return;
+    kernelRuntimeStarts = true;
+    kernelRuntime = gosxRuntime.loader.load(manifest.runtime, manifest)
+      .catch(() => {}) // The loader reports the error.
+      .then(() => { kernelRuntimeStarts = false; });
+  }
+
+  // Whether the page has the runtime that a manifest needs. The loader has one
+  // load at a time, so a kernel runtime that is on its way comes first. It may
+  // lack features that this manifest needs, such as those for hubs.
+  async function hasRuntimeFor(manifest) {
+    const kernel = kernelRuntime;
+    await kernel;
+    return runtimeReady() && (!kernel || gosxRuntime.loader.supports(manifest.runtime.featureMask));
+  }
+
+  function hasScript(part) {
+    return Array.from(document.querySelectorAll("script[src]")).some(script => script.getAttribute("src").includes(part));
   }
 
   function manifestNeedsVideoBridge(manifest) {
@@ -127,8 +158,9 @@
   let manifestDeltaTail = Promise.resolve();
 
   function applyManifestDelta(delta) {
+    const page = goWASMEnginePageGeneration;
     manifestDeltaTail = manifestDeltaTail.then(function() {
-      return mountManifestDelta(delta);
+      return mountManifestDelta(delta, page);
     }).catch(function(error) {
       console.error("[gosx] manifest delta failed:", error);
       window.__gosx?.reportIssue?.({ scope: "bootstrap", type: "manifest", source: "gosx-manifest-delta", message: "manifest delta failed: " + (error?.message || error), error, fallback: "server" });
@@ -136,13 +168,17 @@
     return manifestDeltaTail;
   }
 
-  async function mountManifestDelta(delta) {
+  async function mountManifestDelta(delta, page) {
     if (!delta || typeof delta !== "object") return;
+    // A navigation takes the fragment away, so its delta ends as well.
+    const gone = () => page !== goWASMEnginePageGeneration; // disposePage counts it up.
     // No time limit: a slow runtime download must not let the delta replace
     // the page's own pendingManifest.
     while (!window.__gosx.ready) await new Promise(function(resolve) { setTimeout(resolve, 25); });
+    const needsRuntime = manifestNeedsRuntime(delta), ready = needsRuntime && await hasRuntimeFor(delta);
+    if (gone()) return;
     inflateManifestShaderLibs(delta);
-    if (manifestNeedsRuntime(delta) && !runtimeReady()) {
+    if (needsRuntime && !ready) {
       // The page booted without the WASM runtime. Loading it fires
       // __gosx_runtime_ready, which mounts pendingManifest, so point that at
       // the delta; the page's own entries mounted without the runtime.
@@ -156,6 +192,8 @@
       console.error("[gosx] islands, compute islands, and hub bindings require manifest.runtime.path");
       return;
     }
+    if (needsRuntime) kernelRuntime = null; // From here on the runtime is the page's own.
+    startKernelRuntime(delta);
     await mountAllEngines(delta, new Set(), false);
     await Promise.all([
       gosxHost.hydration.hydrateAll(delta),

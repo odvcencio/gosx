@@ -60,6 +60,15 @@ from the same GoSX build and load it before bootstrap. `PageHead()` already
 emits the provider. Custom muxes can use `host.LookupRuntimeAsset` from
 `m31labs.dev/gosx/client/runtime/host` to serve the embedded runtime URLs.
 
+Load `/gosx/wasm_exec.js` before `bootstrap.js` as well if the page manifest
+names a runtime in `runtime.path`, as it does for islands, engines that share the
+runtime and scenes with animated materials. Islands also need `/gosx/patch.js`.
+If the manifest names a runtime and `wasm_exec.js` is missing, a page that also
+has islands, hubs, video, or engines that share the runtime or take keyboard,
+pointer or gamepad input starts none of these parts, and no scene either. A page
+that needs the runtime only for animated materials still shows its scenes, with
+materials that stand still.
+
 ## Private response boundaries
 
 The session writer checks the classification and final headers before committing

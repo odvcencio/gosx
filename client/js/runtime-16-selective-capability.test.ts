@@ -138,7 +138,7 @@ test("selective runtime loads islands feature and shared wasm only when islands 
   assert.equal(env.context.__gosx.islands.size, 1);
 });
 
-test("kernel engines load the shared core runtime without hydrating an application program", async () => {
+for (const [name, source] of [["bootstrap-runtime.js", bootstrapRuntimeSource], ["bootstrap.js", bootstrapSource]] as const) test(`kernel engines load the shared core runtime without hydrating an application program (${name})`, async () => {
   const mount = new FakeElement("div", null); mount.id = "kernel-root";
   const env = createContext({
     elements:[mount],
@@ -146,11 +146,243 @@ test("kernel engines load the shared core runtime without hydrating an applicati
     fetchRoutes:{"/runtime.wasm":{bytes:[0,97,115,109]},"/gosx/bootstrap-feature-engines.js":{text:bootstrapFeatureEnginesSource}},
     manifest:{runtime:{path:"/runtime.wasm"},engines:[{id:"kernel",component:"KernelHelper",kind:"surface",runtime:"kernel",mountId:"kernel-root",props:{}}]},
   });
-  runScript(bootstrapRuntimeSource,env.context,"bootstrap-runtime.js");await flushAsyncWork();
+  runScript(source,env.context,name);await flushAsyncWork();
   assert.ok(env.fetchCalls.some(entry=>entry.url==="/runtime.wasm"));
   assert.equal(env.hydrateCalls.length,0);
   assert.equal(mount.getAttribute("data-mounted"),"true");
   await env.context.__gosx_dispose_page();
+});
+
+// openKernelPage opens a page with bootstrap.js alone. Its Go runtime loads when
+// the test calls start, or fails when it calls fail. The runtime of a page with
+// hubs is always there. The engines log their mounts, and the page logs its events.
+function openKernelPage(engines: object[], elements: FakeElement[] = []) {
+  const log: string[] = [];
+  let answer!: (reply: object) => void;
+  const answered = new Promise<object>((resolve) => { answer = resolve; });
+  const env = createContext({
+    elements: ["kernel", "plain", "late", "next"].map((id) => { const mount = new FakeElement("div", null); mount.id = id + "-root"; return mount; }).concat(elements),
+    engineFactories: { Helper(ctx) { log.push(ctx.id); return {}; } },
+    fetchRoutes: { "/runtime.wasm": () => answered, "/collab.wasm": { bytes: [] }, "/gosx/surface/runtime.js": { text: "" } },
+    manifest: { runtime: { path: "/runtime.wasm" }, engines },
+  });
+  env.document.addEventListener("gosx:ready", () => log.push("ready"));
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  const gosx = env.context.__gosx;
+  // The harness completes the runtime reference of the page's manifest.
+  const runtime = JSON.parse(env.document.getElementById("gosx-manifest")!.textContent).runtime;
+  return {
+    env, log, gosx, runtime,
+    // The manifest has the hash of no bytes, because the harness can't read ahead what this route answers.
+    start: () => answer({ bytes: [] }),
+    fail: () => answer({ ok: false, status: 404, text: "" }),
+    runtimeLoads: () => env.fetchCalls.map((entry) => entry.url).filter((url) => url.endsWith(".wasm")),
+    // A runtime with other features. The page sees them in the handshake once it has started.
+    collab: () => {
+      const { abi } = env.context.__gosx.runtime, { variants } = env.context.__gosx_runtime_contract;
+      const handshake = abi.handshake;
+      abi.handshake = () => env.fetchCalls.some((entry) => entry.url === "/collab.wasm") ? { ...handshake(), variant: "collab", featureMask: variants.collab } : handshake();
+      return { ...runtime, path: "/collab.wasm", variant: "collab", featureMask: variants.collab };
+    },
+    // navigate opens the next page the way a soft navigation does.
+    async navigate(manifest: object) {
+      await env.context.__gosx_dispose_page();
+      const element = env.document.getElementById("gosx-manifest")!;
+      element.textContent = JSON.stringify(manifest);
+      env.context.__gosx_manifest = null;
+      await env.context.__gosx_bootstrap_page(new Set());
+    },
+  };
+}
+const kernelPageEngine = (id: string, extra: object = {}) => ({ id, component: "Helper", kind: "surface", mountId: id + "-root", props: {}, ...extra });
+
+test("bootstrap.js shows a page with kernel engines before the Go runtime has loaded, and mounts it once", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" }), kernelPageEngine("plain")]);
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "plain", "ready"]);
+  assert.equal(page.gosx.ready, true);
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm"]);
+  page.start();
+  await flushAsyncWork();
+  assert.equal(typeof page.env.context.__gosx_hydrate, "function", "the runtime started");
+  assert.deepEqual(page.log, ["kernel", "plain", "ready"]);
+  assert.deepEqual(page.env.consoleLogs.error, []);
+});
+
+test("bootstrap.js keeps a page with kernel engines if the Go runtime can't start", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" }), kernelPageEngine("plain")]);
+  delete page.env.context.Go; // The page has no wasm_exec.js.
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "plain", "ready"]);
+  assert.equal(page.env.consoleLogs.error.length, 1);
+  assert.match(String(page.env.consoleLogs.error[0]), /failed to load verified WASM runtime/);
+  await page.gosx.applyManifestDelta({ runtime: page.runtime, engines: [kernelPageEngine("late", { runtime: "kernel" })] });
+  assert.deepEqual(page.log, ["kernel", "plain", "ready", "late"]);
+});
+
+test("bootstrap.js loads the Go runtime for a streamed kernel engine, and the page doesn't mount again", async () => {
+  const page = openKernelPage([kernelPageEngine("plain")]);
+  await flushAsyncWork();
+  assert.deepEqual(page.runtimeLoads(), []);
+  await page.gosx.applyManifestDelta({ runtime: page.runtime, engines: [kernelPageEngine("late", { runtime: "kernel" })] });
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm"]);
+  page.start();
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["plain", "ready", "late"]);
+  assert.deepEqual(page.env.consoleLogs.error, []);
+});
+
+test("a Go runtime that arrives after a navigation doesn't mount the next page again", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+  await flushAsyncWork();
+  await page.navigate({ engines: [kernelPageEngine("next")] });
+  await flushAsyncWork();
+  page.start();
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready", "next", "ready"]);
+  // The same page opens again, with the same manifest.
+  await page.env.context.__gosx_dispose_page();
+  await page.env.context.__gosx_bootstrap_page(new Set());
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready", "next", "ready", "next", "ready"]);
+});
+
+test("a page that needs the Go runtime mounts when the load that the page before started ends", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+  await flushAsyncWork();
+  const next = page.navigate({ runtime: page.runtime, engines: [kernelPageEngine("next", { runtime: "shared" })] });
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready"]);
+  page.start();
+  await next;
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready", "next", "ready"]);
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm"]);
+});
+
+test("a page that needs a runtime which the page before couldn't load tries again", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+  await flushAsyncWork();
+  const next = page.navigate({ runtime: page.collab(), engines: [kernelPageEngine("next", { runtime: "shared" })] });
+  page.fail();
+  await next;
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready", "next", "ready"]);
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm", "/collab.wasm"]);
+});
+
+test("a page loads its own runtime if the one of the page before lacks its features", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+  await flushAsyncWork();
+  page.start();
+  await flushAsyncWork();
+  await page.navigate({ runtime: page.collab(), engines: [kernelPageEngine("next", { runtime: "shared" })] });
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready", "next", "ready"]);
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm", "/collab.wasm"]);
+  // A runtime that a page loaded for itself stays on all pages after it.
+  const engine = { ...page.runtime, path: "/engine.wasm", variant: "engine", featureMask: page.env.context.__gosx_runtime_contract.variants.engine };
+  await page.navigate({ runtime: engine, engines: [kernelPageEngine("late", { runtime: "shared" })] });
+  await flushAsyncWork();
+  assert.deepEqual(page.log.slice(-2), ["late", "ready"]);
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm", "/collab.wasm"]);
+  assert.deepEqual(page.env.consoleLogs.error, []);
+});
+
+test("a streamed part of a kernel page gets a runtime with its features", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+  await flushAsyncWork();
+  const late = page.gosx.applyManifestDelta({ runtime: page.collab(), engines: [kernelPageEngine("late", { runtime: "shared" })] });
+  page.start();
+  await late;
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready", "late", "ready"]);
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm", "/collab.wasm"]);
+});
+
+test("a streamed part doesn't replace the runtime that a part before it uses", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+  await flushAsyncWork();
+  page.start();
+  await page.gosx.applyManifestDelta({ runtime: page.runtime, engines: [kernelPageEngine("late", { runtime: "shared" })] });
+  await page.gosx.applyManifestDelta({ runtime: page.collab(), engines: [kernelPageEngine("next", { runtime: "shared" })] });
+  assert.deepEqual(page.log, ["kernel", "ready", "late", "next"]);
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm"]);
+});
+
+test("a streamed part that waits for a runtime ends with its page", async () => {
+  // The runtime of the page has what the part needs, or lacks it.
+  for (const fits of [true, false]) {
+    const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+    await flushAsyncWork();
+    const late = page.gosx.applyManifestDelta({ runtime: fits ? page.runtime : page.collab(), engines: [kernelPageEngine("late", { runtime: "shared" })] });
+    await flushAsyncWork();
+    const next = page.navigate({ runtime: page.runtime, engines: [kernelPageEngine("next", { runtime: "shared" })] });
+    // The runtime of the first page still loads, so the next page isn't ready when its own part comes.
+    const last = page.gosx.applyManifestDelta({ engines: [kernelPageEngine("plain")] });
+    page.start();
+    await Promise.all([late, next, last]);
+    await flushAsyncWork();
+    assert.deepEqual(page.log, ["kernel", "ready", "next", "ready", "plain"], `fits: ${fits}`);
+    assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm"]);
+  }
+});
+
+test("a streamed part that ended leaves the runtime to the pages after it", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+  await flushAsyncWork();
+  const late = page.gosx.applyManifestDelta({ runtime: page.runtime, engines: [kernelPageEngine("late", { runtime: "shared" })] });
+  await flushAsyncWork();
+  await page.navigate({ engines: [kernelPageEngine("plain")] });
+  page.start();
+  await late;
+  await page.navigate({ runtime: page.collab(), engines: [kernelPageEngine("next", { runtime: "shared" })] });
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready", "plain", "ready", "next", "ready"]);
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm", "/collab.wasm"]);
+});
+
+test("a streamed part that waits for its page to start ends with that page", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "shared" })]);
+  await flushAsyncWork();
+  const late = page.gosx.applyManifestDelta({ engines: [kernelPageEngine("late")] });
+  await page.navigate({ engines: [kernelPageEngine("next")] });
+  await late;
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["next", "ready"]);
+});
+
+test("of two pages that wait for the runtime of the page before, only the last one mounts", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+  await flushAsyncWork();
+  const pages = ["plain", "next"].map((id) => page.navigate({ runtime: page.runtime, engines: [kernelPageEngine(id, { runtime: "shared" })] }));
+  await flushAsyncWork();
+  page.start();
+  await Promise.all(pages);
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready", "next", "ready"]);
+});
+
+test("a second Go runtime that takes over the page's helpers mounts the page again", async () => {
+  const page = openKernelPage([kernelPageEngine("next", { runtime: "shared" })]);
+  page.start();
+  await flushAsyncWork();
+  page.env.context.__gosx_runtime_ready();
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["next", "ready", "next", "ready"]);
+});
+
+test("bootstrap.js leaves the Go runtime to the loader of engine surfaces if the page has one", async () => {
+  const surface = new FakeElement("canvas", null), script = new FakeElement("script", null);
+  surface.setAttribute("data-gosx-engine-bytecode", "/surface.json");
+  script.setAttribute("src", "/gosx/surface/runtime.js");
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })], [surface, script]);
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready"]);
+  assert.deepEqual(page.runtimeLoads(), []);
+  // A soft navigation doesn't run that script.
+  await page.navigate({ runtime: page.runtime, engines: [kernelPageEngine("next", { runtime: "kernel" })] });
+  assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm"]);
 });
 
 test("selective runtime loads islands feature for compute islands", async () => {
