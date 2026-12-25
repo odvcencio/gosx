@@ -20,7 +20,7 @@
   }
 
   function sceneSelenaFloatCount(type: any) { return ({ float: 1, vec2: 2, vec3: 3, vec4: 4, mat3: 9, mat4: 16 } as any)[String(type || "")] || 1; }
-// webgpu.ts carries an identical copy of this helper; each renderer backend chunk loads on its own, so this file must not depend on the other for a small pure function
+// webgpu-surface-state.ts carries an identical copy of this helper; each renderer backend chunk loads on its own, so this file must not depend on the other for a small pure function
   function sceneWebGLSelenaAttributeComponents(type: any) { return ({ float: 1, vec2: 2, vec3: 3, vec4: 4 } as any)[String(type || "")] || 0; }
 
   function sceneSelenaUniformDefault(layout: any, name: any) {

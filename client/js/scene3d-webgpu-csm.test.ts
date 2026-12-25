@@ -41,7 +41,7 @@ function loadCSM(): ShadowMath {
   vm.runInContext([
     "function sceneNumber(v, f) { const n = Number(v); return Number.isFinite(n) ? n : f; }",
     extract("bootstrap-src/11-scene-math.ts", "sceneMat4MultiplyInto"),
-    extract("../runtime/scene3d/webgpu.ts", "sceneWebGPUShadowDepthMatrix"),
+    extract("../runtime/scene3d/webgpu-surface-state.ts", "sceneWebGPUShadowDepthMatrix"),
     ts.transpileModule(extract("bootstrap-src/16c-scene-shared-pbr.ts", "sceneShadowCascadeBiasScale"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
     ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText,
     "globalThis.csm = { sceneWebGPUShadowCascadeSplits, sceneWebGPUShadowSphere, wgpuFitShadowSlot, wgpuPackShadowUniforms,",

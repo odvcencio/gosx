@@ -295,7 +295,7 @@ test("F3: physical-sky cloud predicate disables selective bloom (same check as t
 });
 
 test("F6: instanced caster translation changes the shadow-atlas caster hash", () => {
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
+  const webgpu = srcOf("client/runtime/scene3d/webgpu-frame-passes.ts");
   // wgpuShadowAtlasCastersHash delegates instanced casters to the helper
   // defined immediately before it; include both in the sliced source.
   const start = webgpu.indexOf("function wgpuShadowAtlasInstancedHash(");
@@ -398,7 +398,7 @@ test("F10: repeated built-in tone-mapping uploads use distinct parameter buffers
 });
 
 test("F11: AgX atmosphere pass counts as the output transform (no second tone map)", () => {
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
+  const webgpu = srcOf("client/runtime/scene3d/webgpu-frame-passes.ts");
   const start = webgpu.indexOf("function wgpuHasEnvAny(");
   const end = webgpu.indexOf("function wgpuComputeFrameScaling", start);
   const ctx = makeCtx({ SCENE_POST_TONE_MAPPING: "toneMapping",
@@ -421,8 +421,8 @@ test("F12: WBOIT resolve returns coverage-composited alpha", () => {
 });
 
 test("F13: PBR WBOIT accumulation uses the authored weight power and depth scale", () => {
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
-  const passes = srcOf("client/runtime/scene3d/webgpu-passes.ts");
+  const webgpu = srcOf("client/runtime/scene3d/webgpu-lit-shaders.ts") + srcOf("client/runtime/scene3d/webgpu-frame-passes.ts");
+  const passes = srcOf("client/runtime/scene3d/webgpu-pipeline-cache.ts");
   assert.match(webgpu, /override GOSX_WBOIT_WEIGHT_POWER: f32 = 3\.0;/);
   assert.match(webgpu, /override GOSX_WBOIT_DEPTH_SCALE: f32 = 1\.0;/);
   const accum = webgpu.slice(webgpu.indexOf("fn gosxWBOITAccumOut"), webgpu.indexOf("fn gosxWBOITAccumOut") + 600);
@@ -444,7 +444,7 @@ test("F14: RCAS normalization bounds the largest channel and is reversible for c
 });
 
 test("F15: vignette and color grade preserve sampled alpha", () => {
-  const webgpu = srcOf("client/runtime/scene3d/webgpu.ts");
+  const webgpu = srcOf("client/runtime/scene3d/webgpu-post-programs.ts");
   const vignette = webgpu.slice(webgpu.indexOf("var WGSL_POST_VIGNETTE_FRAGMENT"), webgpu.indexOf("var WGSL_POST_VIGNETTE_FRAGMENT") + 900);
   const grade = webgpu.slice(webgpu.indexOf("var WGSL_POST_COLORGRADE_FRAGMENT"), webgpu.indexOf("var WGSL_POST_COLORGRADE_FRAGMENT") + 1200);
   for (const [name, seg] of [["vignette", vignette], ["colorGrade", grade]]) {

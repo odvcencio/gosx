@@ -13,7 +13,8 @@ const require = createRequire(import.meta.url);
 const ts = require("../runtime/node_modules/typescript");
 
 const ROOT = path.join(__dirname, "../..");
-const PASSES = "client/runtime/scene3d/webgpu-passes.ts";
+const PIPELINES = "client/runtime/scene3d/webgpu-pipeline-cache.ts";
+const SHADOW_PASS = "client/runtime/scene3d/webgpu-shadow-pass.ts";
 
 function transpile(relPath: string) {
   const src = fs.readFileSync(path.join(ROOT, relPath), "utf8");
@@ -329,8 +330,8 @@ test("3. N-Light Shadow Atlas & Alpha-Cutout Depth-Discard Shadow Pass", () => {
   assert.equal(ctx.wgpuShadowMaterialAlphaCutoff({ alphaCutoff: 0.5 }), 0.5);
   assert.equal(ctx.wgpuShadowMaterialAlphaCutoff({ alphaCutoff: 0 }), 0);
 
-  // Verify renderShadowPass in webgpu-passes.ts dispatches alpha-cutout pipeline & viewport/scissor.
-  const passesSrc = transpile("client/runtime/scene3d/webgpu-passes.ts");
+  // Verify renderShadowPass in webgpu-shadow-pass.ts dispatches alpha-cutout pipeline & viewport/scissor.
+  const passesSrc = transpile(PIPELINES) + transpile(SHADOW_PASS);
   assert.match(passesSrc, /getShadowAlphaCutoutPipeline/);
   assert.match(passesSrc, /wgpuShadowAlphaCutoutBindGroup/);
   assert.match(passesSrc, /setViewport/);
@@ -359,7 +360,7 @@ test("3b. Shadow alpha-cutout cache: per-device buffers, dirty-only writes, plac
     wgpuMaterialSampler() { return samp; },
     destroyRendererGPUResource(r: DestroyableMock | null | undefined) { r?.destroy?.(); },
   });
-  vm.runInContext(transpile(PASSES), ctx);
+  vm.runInContext(transpile(PIPELINES), ctx);
   type ShadowRuntimeCtx = typeof ctx & {
     wgpuShadowAlphaCutoutBindGroup(drawState: unknown, device: ShadowDeviceMock, mat: ShadowMaterialMock, opacity: number): unknown;
     wgpuDisposeShadowAlphaCutoutCache(gpuRes: unknown): void;
@@ -595,7 +596,7 @@ test("5. WebGL2 Parity Helpers: Shadow Atlas, MSAA resolve & 16-sampler Detail+I
 });
 
 test("skinned and morphed casters cut their shadows by the material's alpha cutoff", () => {
-  const source = fs.readFileSync(path.join(ROOT, PASSES), "utf8");
+  const source = fs.readFileSync(path.join(ROOT, SHADOW_PASS), "utf8");
   const start = source.indexOf("  function drawSharedBufferShadowCaster(");
   const body = ts.transpileModule(source.slice(start, source.indexOf("\n  }\n", start) + 4), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
   const cases = [

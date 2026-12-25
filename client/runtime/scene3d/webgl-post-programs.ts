@@ -43,7 +43,7 @@
     "return clamp((x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06), 0.0, 1.0);",
     "}",
     "",
-    // Uchimura's tone curve, as in the WebGPU pass (webgpu.ts gtCurve).
+    // Uchimura's tone curve, as in the WebGPU pass (webgpu-post-programs.ts gtCurve).
     "vec3 gtCurve(vec3 x, float a) {",
     "vec3 cx = clamp(mix(x, vec3(0.0), isnan(x)), vec3(0.0), vec3(1024.0)); float l0 = 0.78 * 0.4 / a; float s0 = 0.22 + l0; float s1 = 0.22 + a * l0;",
     "vec3 w0 = vec3(1.0) - smoothstep(0.0, 0.22, cx); vec3 w2 = step(vec3(s0), cx); vec3 w1 = vec3(1.0) - w0 - w2;",

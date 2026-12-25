@@ -75,8 +75,8 @@ function projectShaderF32(matrix: ArrayLike<number>, point: number[]) {
 
 function webGPUShadowMatrix(context: SandboxContext, raw: Float32Array): Float32Array {
   if (typeof context.sceneWebGPUShadowDepthMatrix !== "function") {
-    const webgpu = read(path.join(runtimeRoot, "webgpu.ts"));
-    vm.runInContext(ts.transpileModule(between(webgpu, "function sceneWebGPUShadowDepthMatrix", "// Night layer"), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, context);
+    const webgpu = read(path.join(runtimeRoot, "webgpu-surface-state.ts")) + read(path.join(runtimeRoot, "webgpu-sky.ts"));
+    vm.runInContext(ts.transpileModule(between(webgpu, "function sceneWebGPUShadowDepthMatrix", "  // Sky shader"), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText, context);
   }
   context.raw = raw;
   return vm.runInContext("sceneWebGPUShadowDepthMatrix(raw)", context);
@@ -229,7 +229,7 @@ test("huge transverse bounds fail closed before shader-f32 cancellation", () => 
 
 test("WebGL and WebGPU receivers reject invalid perspective coordinates before sampling", () => {
   const webgl = read(path.join(runtimeRoot, "webgl-lit-shaders.ts"));
-  const webgpu = read(path.join(runtimeRoot, "webgpu.ts"));
+  const webgpu = read(path.join(runtimeRoot, "webgpu-lit-shaders.ts"));
   const glGuard = webgl.indexOf('"    if (lightSpacePos.w <= 0.0) return 1.0;"');
   const glSample = webgl.indexOf("lit += shadowTap(shadowMap,");
   assert.ok(glGuard >= 0 && glGuard < glSample);
@@ -258,7 +258,7 @@ test("WebGPU shadow depth conversion maps GL near/far to 0/1 without mutating in
 
 test("ordinary shadow casters keep texture-free depth shaders", () => {
   const webgl = read(path.join(runtimeRoot, "webgl-lit-shaders.ts")) + read(path.join(runtimeRoot, "webgl-shadow-pass.ts"));
-  const webgpu = read(path.join(runtimeRoot, "webgpu.ts"));
+  const webgpu = read(path.join(runtimeRoot, "webgpu-lit-shaders.ts"));
   const glShadow = between(webgl, "const SCENE_SHADOW_VERTEX_SOURCE", "// Each light owns one depth array.");
   const gpuShadow = between(webgpu, "var WGSL_SHADOW_VERTEX", "var WGSL_SCENE_COLOR_FRAGMENT");
   for (const [backend, source] of [["WebGL", glShadow], ["WebGPU", gpuShadow]]) {

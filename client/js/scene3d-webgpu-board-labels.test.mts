@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import vm from "node:vm";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
-const source = fs.readFileSync(new URL("../runtime/scene3d/webgpu-passes.ts", import.meta.url), "utf8");
+const source = ["webgpu-mesh-buffers.ts", "webgpu-draw-primitives.ts"].map(file => fs.readFileSync(new URL("../runtime/scene3d/" + file, import.meta.url), "utf8")).join("");
 const planner = fs.readFileSync(new URL("./bootstrap-src/15b-scene-planner.ts", import.meta.url), "utf8");
 function body(name: any) {
   const text = name.startsWith("sceneCached") ? planner : source;

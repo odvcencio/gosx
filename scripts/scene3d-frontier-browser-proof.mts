@@ -71,7 +71,7 @@ function frontierShaders(): ShaderSource[] {
     { label: "dual-kawase-prefilter", code: bloom.prefilter, kind: "fragment", entryPoint: "fragmentMain" },
     { label: "dual-kawase-downsample", code: bloom.downsample, kind: "fragment", entryPoint: "fragmentMain" },
     { label: "dual-kawase-upsample", code: bloom.upsample, kind: "fragment", entryPoint: "fragmentMain" },
-    { label: "dual-kawase-composite", code: templateConstant("client/runtime/scene3d/webgpu.ts", "WGSL_POST_BLOOM_COMPOSITE_FRAGMENT"), kind: "fragment", entryPoint: "fragmentMain" },
+    { label: "dual-kawase-composite", code: templateConstant("client/runtime/scene3d/webgpu-post-programs.ts", "WGSL_POST_BLOOM_COMPOSITE_FRAGMENT"), kind: "fragment", entryPoint: "fragmentMain" },
     { label: "optics-agx", code: createOpticsTonemapWGSL({ mapper: "agx", gamut: "srgb" }), kind: "fragment", entryPoint: "fragmentMain" },
     { label: "optics-pbr-neutral", code: createOpticsTonemapWGSL({ mapper: "pbr-neutral", gamut: "srgb" }), kind: "fragment", entryPoint: "fragmentMain" },
     { label: "sw-raster", code: generateSWRasterWGSL(), kind: "compute", entryPoint: "rasterize" },
