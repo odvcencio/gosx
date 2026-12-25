@@ -878,7 +878,12 @@ func (s *Server) watchWithFSNotify(stop <-chan struct{}) error {
 	if err != nil {
 		return fmt.Errorf("initial dependency snapshot: %w", err)
 	}
+	return s.watchEvents(stop, watcher, targets, dependencySnapshot)
+}
 
+// watchEvents turns watcher's events into batches of changed paths until stop
+// closes. It is apart from watchWithFSNotify so that tests can send the events.
+func (s *Server) watchEvents(stop <-chan struct{}, watcher *fsnotify.Watcher, targets dependencyWatchTargets, dependencySnapshot map[string]snapshotEntry) error {
 	coalescer := newDebounceCoalescer(s.debounceIntervals())
 	var (
 		timer         *time.Timer

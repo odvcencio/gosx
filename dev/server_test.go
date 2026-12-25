@@ -13,11 +13,13 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"m31labs.dev/gosx/runtimetest"
@@ -2187,14 +2189,108 @@ func TestDebounceCoalescerCrispAndBounded(t *testing.T) {
 	}
 }
 
-func TestFSNotifyCoalescesRapidEditsWithinMaxDebounce(t *testing.T) {
-	root := t.TempDir()
+// resolvedTempDir returns a temporary directory without symlinks in its path,
+// as the watcher reports it.
+func resolvedTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// changeBatch is one rebuild: the changed files, and when it came after the
+// first event.
+type changeBatch struct {
+	at    time.Duration
+	files string
+}
+
+// TestWatchEventsDebounceTiming runs the event loop on synctest's clock, which
+// moves only while everything waits. So the times are exact on any machine.
+func TestWatchEventsDebounceTiming(t *testing.T) {
+	const ms = time.Millisecond
+	type edit struct {
+		at   time.Duration
+		file string
+	}
+	var burst []edit
+	for i := range 20 {
+		burst = append(burst, edit{time.Duration(i) * 15 * ms, "a.go"})
+	}
+	for _, tc := range []struct {
+		name  string
+		edits []edit
+		want  []changeBatch
+	}{
+		{"edits within the quiet window share a batch", []edit{{0, "a.go"}, {5 * ms, "b.go"}}, []changeBatch{{30 * ms, "a.go b.go"}}},
+		{"a pause ends a batch", []edit{{0, "a.go"}, {26 * ms, "b.go"}}, []changeBatch{{25 * ms, "a.go"}, {51 * ms, "b.go"}}},
+		// Edits that never pause flush 80 ms after the first one of each batch.
+		{"continuous edits", burst, []changeBatch{{80 * ms, "a.go"}, {170 * ms, "a.go"}, {260 * ms, "a.go"}, {310 * ms, "a.go"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			watcher, err := fsnotify.NewWatcher()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer watcher.Close()
+			synctest.Test(t, func(t *testing.T) {
+				events := make(chan fsnotify.Event)
+				watcher.Events, watcher.Errors = events, make(chan error)
+				start := time.Now()
+				var got []changeBatch
+				s := &Server{
+					Dir:              root,
+					WatchDebounce:    25 * ms,
+					MaxWatchDebounce: 80 * ms,
+					Logf:             t.Logf,
+					PreflightChange: func(paths []string) error {
+						names := make([]string, len(paths))
+						for i, path := range paths {
+							names[i] = filepath.Base(path)
+						}
+						got = append(got, changeBatch{time.Since(start), strings.Join(names, " ")})
+						return nil
+					},
+					OnChange: func() error { return nil },
+				}
+				stop, done := make(chan struct{}), make(chan error, 1)
+				go func() { done <- s.watchEvents(stop, watcher, dependencyWatchTargets{}, nil) }()
+				for _, e := range tc.edits {
+					time.Sleep(e.at - time.Since(start))
+					select {
+					case events <- fsnotify.Event{Name: filepath.Join(root, e.file), Op: fsnotify.Write}:
+					case <-time.After(time.Second):
+						t.Errorf("the loop did not take the edit at %v", e.at)
+					}
+				}
+				time.Sleep(time.Second)
+				close(stop)
+				if err := <-done; err != nil {
+					t.Errorf("watchEvents: %v", err)
+				}
+				if !slices.Equal(got, tc.want) {
+					t.Errorf("batches = %v, want %v", got, tc.want)
+				}
+			})
+		})
+	}
+}
+
+// TestFSNotifyFlushesContinuousEdits edits real files without a pause until
+// both have arrived. It sets no time limit that a busy machine could miss:
+// TestWatchEventsDebounceTiming checks the times.
+func TestFSNotifyFlushesContinuousEdits(t *testing.T) {
+	root := resolvedTempDir(t)
 	fileA := filepath.Join(root, "a.go")
 	fileB := filepath.Join(root, "b.go")
 	writeTestFile(t, fileA, []byte("package main\n"))
 	writeTestFile(t, fileB, []byte("package main\n"))
 
-	batches := make(chan []string, 8)
+	stop := make(chan struct{})
+	batches := make(chan []string)
 	s := &Server{
 		Dir:              root,
 		PollInterval:     10 * time.Millisecond,
@@ -2202,16 +2298,16 @@ func TestFSNotifyCoalescesRapidEditsWithinMaxDebounce(t *testing.T) {
 		MaxWatchDebounce: 80 * time.Millisecond,
 		Logf:             func(string, ...any) {},
 		PreflightChange: func(paths []string) error {
-			batches <- append([]string(nil), paths...)
+			select {
+			case batches <- slices.Clone(paths):
+			case <-stop:
+			}
 			return nil
 		},
 		OnChange: func() error { return nil },
 	}
-	stop := make(chan struct{})
 	done := make(chan error, 1)
-	go func() {
-		done <- s.watchWithFSNotify(stop)
-	}()
+	go func() { done <- s.watchWithFSNotify(stop) }()
 	defer func() {
 		close(stop)
 		if err := <-done; err != nil {
@@ -2219,70 +2315,18 @@ func TestFSNotifyCoalescesRapidEditsWithinMaxDebounce(t *testing.T) {
 		}
 	}()
 
-	time.Sleep(40 * time.Millisecond)
-	for try := 1; ; try++ {
-		text := []byte(fmt.Sprintf("package main\n// edit %d\n", try))
-		start := time.Now()
+	var got []string
+	deadline := time.After(30 * time.Second)
+	for i := 0; !containsString(got, fileA) || !containsString(got, fileB); i++ {
+		text := []byte(fmt.Sprintf("package main\n// edit %d\n", i))
 		writeTestFile(t, fileA, text)
-		time.Sleep(5 * time.Millisecond)
 		writeTestFile(t, fileB, text)
-		gap := time.Since(start)
-
-		var got []string
 		select {
-		case got = <-batches:
-		case <-time.After(2 * time.Second):
-			t.Fatal("fsnotify watcher did not emit coalesced batch")
-		}
-		if containsString(got, fileA) && containsString(got, fileB) {
-			break
-		}
-		// A busy machine can pause this test between the two writes. Edits further apart than the quiet
-		// window rightly make two batches, so only edits that came within it count.
-		if gap < s.WatchDebounce || try == 20 {
-			t.Fatalf("edits %v apart: coalesced batch = %v, want both %s and %s", gap, got, fileA, fileB)
-		}
-		// Take what is left of this try, so the next one starts with nothing pending.
-		for wait := 2 * time.Second; wait > 0; {
-			select {
-			case late := <-batches:
-				if containsString(late, fileB) {
-					got = append(got, fileB)
-				}
-			case <-time.After(wait):
-				wait = 0
-			}
-			if wait > 0 && containsString(got, fileB) {
-				wait = 200 * time.Millisecond
-			}
-		}
-		if !containsString(got, fileB) {
-			t.Fatalf("edits %v apart: the second edit never arrived", gap)
+		case batch := <-batches:
+			got = append(got, batch...)
+		case <-deadline:
+			t.Fatalf("edits without a pause were not delivered: got %v", got)
+		case <-time.After(5 * time.Millisecond):
 		}
 	}
-
-	// Continuous edits spaced below WatchDebounce must still flush once
-	// MaxWatchDebounce elapses instead of starving indefinitely.
-	firstFlush := make(chan time.Time, 1)
-	streamStart := time.Now()
-	writerDone := make(chan struct{})
-	go func() {
-		defer close(writerDone)
-		for i := 0; i < 20; i++ {
-			writeTestFile(t, fileA, []byte(fmt.Sprintf("package main\n// burst %d\n", i)))
-			time.Sleep(15 * time.Millisecond)
-		}
-	}()
-	select {
-	case <-batches:
-		firstFlush <- time.Now()
-	case <-time.After(2 * time.Second):
-		<-writerDone
-		t.Fatal("fsnotify watcher starved during continuous edit burst")
-	}
-	elapsed := (<-firstFlush).Sub(streamStart)
-	if elapsed >= 300*time.Millisecond {
-		t.Fatalf("continuous burst took %v to flush, expected bounded flush near MaxWatchDebounce", elapsed)
-	}
-	<-writerDone
 }
