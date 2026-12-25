@@ -45,7 +45,7 @@ function readSceneCoreSource() {
 }
 
 // The files of runtime/scene3d from first to last in the build order of a chunk.
-// gltf.ts, mount-webgl.ts and deformable-wgpu.ts each have their parts there.
+// gltf.ts, mount-webgl.ts, deformable-wgpu.ts and mount.ts each have their parts there.
 function sceneFileRange(chunk: string, first: string, last: string): string[] {
   const { chunks } = JSON.parse(fs.readFileSync(path.join(__dirname, "bootstrap-src/chunks.json"), "utf8"));
   const names = chunks.find((entry: { name: string }) => entry.name === chunk).sources
@@ -56,6 +56,7 @@ function sceneFileRange(chunk: string, first: string, last: string): string[] {
 const sceneGLTFFiles = sceneFileRange("bootstrap-feature-scene3d-gltf.js", "gltf-decoder.ts", "gltf.ts");
 const sceneMountWebGLFiles = sceneFileRange("bootstrap-feature-scene3d.js", "mount-webgl.ts", "mount-adaptive-quality.ts");
 const sceneDeformableFiles = sceneFileRange("bootstrap-feature-scene3d-deformable.js", "deformable-nedo-shaders.ts", "deformable-wgpu.ts");
+const sceneMountFiles = sceneFileRange("bootstrap-feature-scene3d.js", "mount-wasm-motion.ts", "mount.ts");
 const readSceneFiles = (names: string[]) => names
   .map((name) => fs.readFileSync(path.join(__dirname, "../runtime/scene3d", name), "utf8")).join("\n");
 const readSceneGLTFSource = () => readSceneFiles(sceneGLTFFiles);
@@ -85,7 +86,7 @@ function readSceneMountWebGLSource() {
     + mount.slice(camera, hydrate) + moved.slice(rigid) + "\n" + mount.slice(hydrate);
 }
 
-const shared = module.exports = { sceneGLTFFiles, sceneMountWebGLFiles, sceneDeformableFiles, readSceneFiles, readSceneGLTFSource,
+const shared = module.exports = { sceneGLTFFiles, sceneMountWebGLFiles, sceneDeformableFiles, sceneMountFiles, readSceneFiles, readSceneGLTFSource,
   readSceneMountWebGLSource, readSceneCoreSource, transpileScene3DSource, sceneFactoryProbe, sceneControlFormsProbe };
 export type Exports = typeof shared;
 // What an ES module can import from this CommonJS file by name.

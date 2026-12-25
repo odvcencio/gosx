@@ -11,7 +11,7 @@
 // paced rate is an exact fraction of the display's own refresh rate.
 //
 // These tests drive the pure sceneFramePacing* decision helpers (see
-// mount.ts) directly with a simulated rAF clock: no DOM, no renderer,
+// mount-frame-pacing.ts) directly with a simulated rAF clock: no DOM, no renderer,
 // mirroring the createQualityLadderRAFHarness pattern the sibling quality-
 // ladder governor already uses (see runtime-11-scene-adaptive-quality.test.ts).
 

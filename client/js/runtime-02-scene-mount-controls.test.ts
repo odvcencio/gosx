@@ -635,7 +635,7 @@ test("Scene3D mount command bridge applies only increasing revisions and reports
 
 // Forces the JS-sceneState fall-through path via onRenderEngine: () => "" (so
 // ctx.runtime.renderFrame returns "" and the runtime-bundle early-return is
-// skipped). applyWasmMotionFrame only runs on this path, not for production
+// skipped). applyTransforms (mount-wasm-motion.ts) only runs on this path, not for production
 // shared-runtime scenes whose Go bundle is returned by ctx.runtime.renderFrame.
 test("Scene3D WASM motion seam applies a quaternion rotation through SET_TRANSFORM (sceneState fall-through path)", async () => {
   // Quaternion for +90° about Y: (0, sin45, 0, cos45). Decoded → rotationY = π/2
@@ -659,13 +659,13 @@ test("Scene3D WASM motion seam applies a quaternion rotation through SET_TRANSFO
 });
 
 // Forces the JS-sceneState fall-through path via onRenderEngine: () => "" (same
-// as above). Verifies that applyWasmMotionFrame exits immediately when the
+// as above). Verifies that applyTransforms exits immediately when the
 // opt-in flag is absent, even on this fall-through path.
 test("Scene3D WASM motion seam stays inert when the flag is unset (sceneState fall-through path)", async () => {
   let tickCalls = 0;
   const tick = () => { tickCalls += 1; return 7; };
   // motionFlag=false: window.__gosx_motion_wasm is never set, so even though the
-  // exports could be present, applyWasmMotionFrame returns before any motion
+  // exports could be present, applyTransforms returns before any motion
   // work. mountMotionSeamScene still installs the tick stub through tickFn so we
   // can prove it is never invoked.
   const mount = new FakeElement("div", null);

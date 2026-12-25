@@ -5,7 +5,7 @@
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
     "revisedGovernanceLineBudget": 4150,
-    "actualGovernanceLinesAtReview": 4077,
+    "actualGovernanceLinesAtReview": 4088,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 126 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -1188,7 +1188,18 @@
     "../runtime/scene3d/mount-model-hydration.ts": 276,
     "../runtime/scene3d/mount-capability.ts": 558,
     "../runtime/scene3d/mount-adaptive-quality.ts": 455,
-    "../runtime/scene3d/mount.ts": 4117,
+    "../runtime/scene3d/mount.ts": 2051,
+    "../runtime/scene3d/mount-animation-toggle.ts": 65,
+    "../runtime/scene3d/mount-camera.ts": 94,
+    "../runtime/scene3d/mount-commands.ts": 85,
+    "../runtime/scene3d/mount-css-invalidation.ts": 160,
+    "../runtime/scene3d/mount-fallback.ts": 150,
+    "../runtime/scene3d/mount-frame-pacing.ts": 282,
+    "../runtime/scene3d/mount-interactions.ts": 149,
+    "../runtime/scene3d/mount-live-events.ts": 99,
+    "../runtime/scene3d/mount-recovery.ts": 560,
+    "../runtime/scene3d/mount-render-report.ts": 142,
+    "../runtime/scene3d/mount-wasm-motion.ts": 124,
     "../runtime/scene3d/webgl-ocean.ts": 248,
     "../runtime/scene3d/webgl-instanced-custom.ts": 200,
     "../runtime/scene3d/webgl-ocean-host.ts": 42,

@@ -163,7 +163,7 @@ function completedFrame(outcome: string | undefined,checkEmpty=false,covered=tru
     ensureRendererCanCoverBundle(){trace.push('coverage');return covered;},
     syncSceneNodeSentinels:step('sentinels'),createSceneRenderFrameMeta(){trace.push('meta');return h.eval('meta');},
     sceneRenderWithTiming(_renderer: object,rendered: object){assert.equal(rendered,bundle);trace.push('render');return outcome;},
-    publishMetrics(){},recordSceneWaterFrame:step('water'),maybeEmitRenderEmpty:step('empty'),
+    publishMetrics(){},recordSceneWaterFrame:step('water'),renderReport:{empty:step('empty')},
     renderSceneLayers:step('layers'),statsOverlay:{update:step('stats')},inspectorOverlay:{update:step('inspector')},
     sceneUpdateAdaptiveQuality(){trace.push('quality');return true;},scheduleRender:step('schedule'),
     frameOwner:{},sceneFrameNowMS(){return 12;},sceneFrameMeterRecord:step('meter'),

@@ -13,7 +13,7 @@
     const adaptivePostFX = sceneBool(props && props.adaptivePostFX, true);
     const gpuBudget = String((props && props.adaptiveBudget) || adaptiveConfig.budget || "").trim().toLowerCase() === "gpu"; // "gpu": govern by GPU time alone, so a CPU-bound frame keeps its resolution and effects.
     const authoredFrameIntervalMS = Math.max(0, sceneNumber(props && props.frameIntervalMS, 0));
-    // Key precedence MUST mirror sceneAnimationFrameIntervalMS in mount.ts:
+    // Key precedence MUST mirror sceneFrameIntervalMS in mount-frame-pacing.ts:
     // frameIntervalMS, then maxFrameRate, then maxFPS. This read once skipped
     // maxFrameRate, so a scene capped at 30fps (authored intervals ~33.3ms)
     // was judged against its 28ms adaptive target: every rAF-measured frame

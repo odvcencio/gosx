@@ -1959,12 +1959,12 @@ test("Scene3D fixed-clock backend contracts skip zero-tick work and retain event
     "shared completion captures current owning metadata for the exact bundle renderer attempt");
   assert.match(sharedFrame, /finishSceneSubmission\(frameOutcome, frameMeta\)/,
     "submission admission uses the same renderer outcome and captured metadata");
-  const normalFrame = frameSeam("renderFrame", "maybeEmitRenderEmpty");
+  const normalFrame = frameSeam("renderFrame", "scheduleInitialRender");
   assert.match(normalFrame, /latestBundle = effectiveBundle;[\s\S]*renderMountedFrame\(effectiveBundle, now, frameStart\);/,
     "runtime frames preserve their effective bundle snapshot through shared completion");
   assert.match(normalFrame, /renderMountedFrame\(latestBundle, now, frameStart, true\);/,
     "ordinary frames pass their latest bundle and retain the native empty-frame diagnostic");
-  const restoredFrame = frameSeam("renderLatestSceneBundle", "emitRendererWarmup");
+  const restoredFrame = frameSeam("renderLatestSceneBundle", "restoreSceneWebGLRenderer");
   assert.match(restoredFrame, /const frameMeta = createSceneRenderFrameMeta\(null\);\s*(?:if \(!readySent\) renderer\.prepareFirstFrame\?\.\(latestBundle, viewport, frameMeta\);[^\n]*\s*)?const frameOutcome = sceneRenderWithTiming\(renderer, latestBundle, viewport, frameMeta, renderTiming\);\s*finishSceneSubmission\(frameOutcome, frameMeta\);/,
     "restore captures independent owning metadata before rendering and admitting its retained bundle");
   assert.match(fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount-telemetry.ts"), "utf8"), /renderer\.render\(bundle, viewport, meta\)/);

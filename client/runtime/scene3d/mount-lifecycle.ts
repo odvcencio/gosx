@@ -19,6 +19,30 @@ function sceneResolveMountGeometry(props: any, commands: any[] | null): Promise<
   })();
 }
 
+// What the parts of a mount in their own files read while it runs.
+interface SceneMountHost {
+  mount: any;
+  props: any;
+  sceneState: any;
+  canvas(): any;
+  viewport(): any;
+  bundle(): any;
+  disposed(): boolean;
+  emit(name: string, detail: any): void;
+  scheduleRender(reason: string): void;
+}
+
+// The name of a mount's data attribute.
+function sceneAttr(name: string): string {
+  return "data-gosx-scene3d-" + name;
+}
+
+function sceneFrameNowMS(value?: unknown) {
+  const now = value == null ? NaN : Number(value);
+  if (Number.isFinite(now) && now >= 0) return now;
+  return typeof performance !== "undefined" && performance.now ? performance.now() : Date.now();
+}
+
 // Advance the capped animation clock by whole target intervals. The display
 // can present only on rAF ticks, so a non-divisor rate alternates tick counts.
 // Missed intervals are discarded in one step; there is no catch-up draw loop.

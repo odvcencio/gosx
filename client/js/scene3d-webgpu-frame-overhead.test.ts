@@ -159,11 +159,11 @@ test("WebGPU scaled and unknown trailing effects retain the present blit", async
 
 test("mount watchdog reads current JS progress without DOM attribute reads", () => {
   const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
-  const source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount.ts"), "utf8");
-  const start = source.indexOf("    function readSceneWebGPUProgress()");
-  const end = source.indexOf("\n    function publishSceneRenderWatchdogState(", start);
+  const source = fs.readFileSync(path.join(__dirname, "../runtime/scene3d/mount-recovery.ts"), "utf8");
+  const start = source.indexOf("  function readSceneWebGPUProgress()");
+  const end = source.indexOf("\n  function rendererDiagnostics(", start);
   assert.ok(start >= 0 && end > start, "watchdog progress helper is present");
-  const api = vm.createContext({ renderer: { getFrameProgress: () => ({ frameSeq: 123, frameAt: 456 }) },
+  const api = vm.createContext({ host: { renderer: () => ({ getFrameProgress: () => ({ frameSeq: 123, frameAt: 456 }) }) },
     sceneDebugAttr() { throw new Error("watchdog must not read throttled DOM progress"); } });
   vm.runInContext(source.slice(start, end), api);
   assert.deepEqual(JSON.parse(JSON.stringify(api.readSceneWebGPUProgress())), { seq: 123, at: 456 });

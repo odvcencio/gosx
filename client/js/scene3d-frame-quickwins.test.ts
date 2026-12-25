@@ -176,7 +176,7 @@ test("frame attributes skip unchanged values and publish on change and remount",
   const mount = makeMount();
   const load = (mount: ReturnType<typeof makeMount>) => sourceSection("../runtime/scene3d/mount.ts",
     "    const lastPublishedFrameAttrs = Object.create(null);",
-    "    // syncMountedSceneGizmoHelpers", vm.createContext({ mount,
+    "    function mountedSceneController(", vm.createContext({ mount,
       setAttrValue: (target: ReturnType<typeof makeMount>, name: string, value: string) => target.setAttribute(name, value) }));
   const first = load(mount);
   first.publishSceneFrameAttr("clock", "1");
