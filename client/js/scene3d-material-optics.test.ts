@@ -82,7 +82,7 @@ void main(){if(u_mode<2){fragColor=vec4(volumeTransmission(vec3(0),vec3(0,0,1),v
 });
 
 for (const backend of ["WebGL", "WebGPU"]) test(`${backend} draws the rim light of a mesh and of a named material`, async (t: { after(done: () => void): void }) => {
-  const h = backend === "WebGPU" ? await createBoardWebGPUHarness({ fresh: true }) : createWebGLRendererForPost({ fresh: true });
+  const h: Harness = backend === "WebGPU" ? await createBoardWebGPUHarness({ fresh: true }) : createWebGLRendererForPost({ fresh: true });
   t.after(() => h.renderer.dispose());
   const api = h.env.context.__gosx_scene3d_api;
   const rim = { rimColor: [1, 0.5, 0.25], rimPower: 3, rimStrength: 0.75 };
@@ -93,13 +93,13 @@ for (const backend of ["WebGL", "WebGPU"]) test(`${backend} draws the rim light 
   assert.deepEqual([kept.rimColor, kept.rimPower, kept.rimStrength], [[1, 0.5, 0.25], 3, 0.75], "a move keeps the rim");
   const strengths: number[] = [];
   if (backend === "WebGL") {
-    const gl = h.canvas.getContext("webgl2"), original = gl.uniform1f;
-    gl.uniform1f = (loc: { name?: string } | null, x: number) => { if (loc?.name === "u_rimStrength") strengths.push(x); original.call(gl, loc, x); };
+    const gl = h.canvas.getContext("webgl2") as FakeWebGLContext, original = gl.uniform1f;
+    gl.uniform1f = (loc, x) => { if (loc?.name === "u_rimStrength") strengths.push(x); original.call(gl, loc, x); };
     for (const bundle of [lit, plain]) h.renderer.render(bundle, { width: 64, height: 64 });
   } else {
     for (const bundle of [lit, plain]) {
       h.renderer.render(bundle, { width: 64, height: 64 });
-      strengths.push(h.fake.state.writeBufferCalls.filter((w: { data: { length: number } }) => w.data.length === 84).at(-1).data[59]);
+      strengths.push(h.fake!.state.writeBufferCalls.filter((w) => w.data.length === 84).at(-1)!.data[59]!);
     }
   }
   assert.ok(strengths.includes(0.75), `the strength reaches the shader, got ${strengths}`);
