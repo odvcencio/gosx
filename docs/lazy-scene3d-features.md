@@ -296,11 +296,16 @@ ordinary maps.
 | `VirtualResolution` | the pages in the pool | side of each light's map in texels |
 | `PageSize` | 128 | side of a page, a power of two from 32 to 1024 |
 | `PhysicalPages` | a 4096 by 4096 pool | pages the pool holds |
-| `StaticPageCache` | false: redraw every frame | keep pages while no caster changes |
+| `StaticPageCache` | false: redraw every frame | keep pages while no caster changes, also as the camera moves |
 | `ClipmapLevels` | one level | finer maps around the camera for directional lights |
 
 A part of the scene for which the pool has no page is lit. Raise
 `PhysicalPages` or lower `VirtualResolution` if distant shadows go missing.
+
+For a large scene whose casters mostly stand still, set `StaticPageCache` and
+several `ClipmapLevels`. Each level then moves with the camera in steps of a
+page, and a frame draws only the pages that come into view. When a caster
+changes, every page is drawn again.
 
 ### Shadows, small triangles and radiance cascades
 

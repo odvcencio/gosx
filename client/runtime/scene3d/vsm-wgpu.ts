@@ -17,6 +17,11 @@ interface VSMVirtualLight {
   // Wider clipmap levels go first, so the whole scene has a page before any
   // part of it has a fine one.
   priority?: number;
+  // The light's matrix over the whole scene, how many times it was halved for
+  // this level, and the page of the level's first corner.
+  whole?: ArrayLike<number>;
+  octave?: number;
+  corner?: [number, number];
   viewProj: ArrayLike<number>;
   bias?: number;
   softness?: number;
@@ -468,6 +473,9 @@ interface VSMController {
       let idx = lruHead;
       while (idx >= 0) {
         const candidate = slots[idx]!;
+        idx = lruNext[idx]!;
+        // A page that this frame needs would only be missed again in the next.
+        if (candidate.lastUsedFrame === frameNumber) continue;
         const score = slotResidencyScore(candidate, frameNumber);
         const age = Math.max(0, frameNumber - candidate.lastUsedFrame);
         if (score < bestAnyScore - 1e-9) {
@@ -478,7 +486,6 @@ interface VSMController {
           bestUnprotectedScore = score;
           bestUnprotected = candidate;
         }
-        idx = lruNext[idx]!;
       }
       if (bestUnprotected) return { slot: bestUnprotected, usedPriority: true, score: bestUnprotectedScore };
       const chosen = bestAny || slots[lruHead]!;
@@ -567,6 +574,12 @@ interface VSMController {
       return { slot: victim, hit: false, evicted, churnEvicted, reallocated, evictedKey, evictedPriority };
     }
 
+    // Marks a page that is there as used, before any page is given up.
+    function keepPage(lightId: number, mip: number, vx: number, vy: number, frameNumber: number): void {
+      const index = virtualMap.get(pageKey(lightId, mip, vx, vy));
+      if (index !== undefined) slots[index]!.lastUsedFrame = frameNumber;
+    }
+
     function invalidateAABB(
       aabb: VSMAABB,
       lights: VSMVirtualLight[],
@@ -631,6 +644,9 @@ interface VSMController {
       return invalidated;
     }
 
+    // Whether pages have moved since the table was packed.
+    let scrolled = false;
+
     function invalidateLight(lightId: number): number {
       let count = 0;
       for (let i = 0; i < slots.length; i++) {
@@ -638,6 +654,28 @@ interface VSMController {
         if (s.allocated && s.lightId === lightId && setSlotDirty(s, "both")) count++;
       }
       return count;
+    }
+
+    // Moves the pages of a light by whole pages. The ones that leave its map are
+    // free again, and the others keep what was drawn.
+    function scrollLight(lightId: number, dx: number, dy: number): void {
+      if (dx === 0 && dy === 0) return;
+      scrolled = true;
+      const mine = slots.filter((slot) => slot.allocated && slot.lightId === lightId);
+      for (const slot of mine) virtualMap.delete(slot.key);
+      for (const slot of mine) {
+        slot.vx -= dx;
+        slot.vy -= dy;
+        if (slot.vx >= 0 && slot.vy >= 0 && slot.vx < vPagesAxis && slot.vy < vPagesAxis) {
+          slot.key = pageKey(lightId, slot.mip, slot.vx, slot.vy);
+          virtualMap.set(slot.key, slot.physIndex);
+          continue;
+        }
+        if (slot.hasPriorityMeta && priorityMetaSlotCount > 0) priorityMetaSlotCount--;
+        slot.allocated = slot.dirty = slot.staticDirty = slot.dynamicDirty = slot.staticCached = slot.hasPriorityMeta = false;
+        removeFromLRU(slot.physIndex);
+        freeSlots.push(slot.physIndex);
+      }
     }
 
     function markClean(physIndices: number[], isStatic = true): void {
@@ -651,13 +689,9 @@ interface VSMController {
       }
     }
 
-    function getDirtySlots(): VSMPhysicalSlot[] {
-      const out: VSMPhysicalSlot[] = [];
-      for (let i = 0; i < slots.length; i++) {
-        const s = slots[i]!;
-        if (s.allocated && s.dirty) out.push(s);
-      }
-      return out;
+    // The pages to draw. With a frame, only the ones that it asked for.
+    function getDirtySlots(frameNumber?: number): VSMPhysicalSlot[] {
+      return slots.filter((slot) => slot.allocated && slot.dirty && (frameNumber === undefined || slot.lastUsedFrame === frameNumber));
     }
 
     function packPageTable(maxLights = VSM_MAX_LIGHTS): Uint32Array {
@@ -667,6 +701,7 @@ interface VSMController {
       const entries = maxLights * perLight * mipCount;
       if (pageTableScratch.length !== entries) pageTableScratch = new Uint32Array(entries);
       else pageTableScratch.fill(0);
+      scrolled = false;
       const out = pageTableScratch;
       for (let i = 0; i < slots.length; i++) {
         const s = slots[i]!;
@@ -748,8 +783,11 @@ interface VSMController {
 
     return {
       requestPage,
+      keepPage,
       invalidateAABB,
       invalidateLight,
+      scrollLight,
+      hasScrolled: () => scrolled,
       markClean,
       getDirtySlots,
       packPageTable,
@@ -1040,7 +1078,7 @@ interface VSMController {
     "}",
   ].join("\n");
 
-  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; key?: string; staticHash: string | number; lightHashes: Map<number, string>; frameSeq: number }>();
+  const activeVSMByOwner = new WeakMap<object, { controller: VSMController; key?: string; staticHash: string | number; lights: Map<number, VSMKnownLight>; frameSeq: number }>();
   const allVSMControllers = new Set<VSMController>();
 
   function resolveVSMOwnerKey(ownerOrCtx: any, deviceHint?: any): object | null {
@@ -1392,6 +1430,7 @@ interface VSMController {
       let churnEvictions = 0;
       let reallocations = 0;
       const beforePriorityEvictions = alloc.stats().priorityEvictions;
+      for (const req of requests) alloc.keepPage(req.lightId, req.mip || 0, req.vx, req.vy, frameNumber);
       for (let i = 0; i < requests.length; i++) {
         const req = requests[i]!;
         const light = lightById.get(req.lightId);
@@ -1413,13 +1452,18 @@ interface VSMController {
         if (res.reallocated) reallocations++;
       }
       priorityEvictions = alloc.stats().priorityEvictions - beforePriorityEvictions;
-      const dirtyPages = alloc.getDirtySlots();
+      const dirtyPages = alloc.getDirtySlots(frameNumber);
       const device = resolveDevice();
       if (!deferPageTableUpload && device && pageTableBuf) {
         const packed = alloc.packPageTable(maxLights);
         device.queue.writeBuffer(pageTableBuf, 0, packed);
       }
       return { dirtyPages, cacheHits, allocations, evictions, priorityEvictions, churnEvictions, reallocations, invalidatedCount };
+    }
+
+    function uploadPageTable(): void {
+      const device = resolveDevice();
+      if (device && pageTableBuf) device.queue.writeBuffer(pageTableBuf, 0, alloc.packPageTable(maxLights));
     }
 
     function renderDirtyPages(
@@ -1431,11 +1475,11 @@ interface VSMController {
       if (disposed || !encoder) return 0;
       if (!dirtyPages.length) {
         cachedFramesSkipped++;
+        if (alloc.hasScrolled()) uploadPageTable();
         return 0;
       }
       if (!drawTileCasters || !prepare() || !poolView || !clearPipeline) {
-        const device = resolveDevice();
-        if (device && pageTableBuf) device.queue.writeBuffer(pageTableBuf, 0, alloc.packPageTable(maxLights));
+        uploadPageTable();
         return 0;
       }
       const device = resolveDevice();
@@ -1513,9 +1557,7 @@ interface VSMController {
       (drawTileCasters as any).flush?.();
 
       alloc.markClean(renderedIndices, true);
-      if (device && pageTableBuf) {
-        device.queue.writeBuffer(pageTableBuf, 0, alloc.packPageTable(maxLights));
-      }
+      uploadPageTable();
       return renderedIndices.length;
     }
 
@@ -1604,7 +1646,8 @@ interface VSMController {
     const b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30, b08 = a20 * a33 - a23 * a30;
     const b09 = a21 * a32 - a22 * a31, b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
     let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
-    if (Math.abs(det) < 1e-12) {
+    // A light that covers a million units each way has a determinant of 1e-19.
+    if (Math.abs(det) < 1e-24) {
       out[0] = out[5] = out[10] = out[15] = 1;
       return out;
     }
@@ -1652,12 +1695,27 @@ interface VSMController {
     ]);
   }
 
-  function hashLightDef(l: VSMVirtualLight): string {
-    let h = (l.lightId * 73856093) ^ ((l.mipLevel || 0) * 19349663);
-    for (let i = 0; i < 16; i++) {
-      h = Math.imul(h ^ Math.round(((l.viewProj[i] as number) || 0) * 10000), 0x01000193) >>> 0;
+  interface VSMKnownLight { kind: string; whole: ArrayLike<number>; corner: [number, number] }
+  function describeVSMLight(l: VSMVirtualLight): VSMKnownLight {
+    return { kind: [l.kind || "directional", l.mipLevel || 0, l.octave || 0, l.splitFar || 100].join(":"), whole: l.whole || l.viewProj, corner: l.corner || [0, 0] };
+  }
+
+  // Whether pages that were drawn for one light still serve another: nothing in
+  // the light's box may be seen more than a quarter of a texel away. A widest
+  // level can keep its pages for longer than a finer one.
+  function sameVSMLight(old: VSMKnownLight | undefined, now: VSMKnownLight, texels: number): boolean {
+    if (!old || old.kind !== now.kind) return false;
+    let same = true;
+    for (let i = 0; i < 16; i++) same &&= old.whole[i] === now.whole[i];
+    if (same) return true;
+    const back = invertMat4VSM(old.whole);
+    for (let i = 0; i < 8; i++) {
+      const at = [i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : 0] as const;
+      const p = projectWorldPoint(back, ...at), q = projectWorldPoint(now.whole, p[0] / p[3], p[1] / p[3], p[2] / p[3]);
+      const off = Math.max(Math.abs(q[0] / q[3] - at[0]), Math.abs(q[1] / q[3] - at[1]), 2 * Math.abs(q[2] / q[3] - at[2]));
+      if (!(off * texels < 0.5)) return false;
     }
-    return l.lightId + ":" + (l.kind || "directional") + ":" + (l.splitFar || 100) + ":" + h.toString(16);
+    return true;
   }
 
   function normalizeVSMLights(rawLights: any[]): VSMVirtualLight[] {
@@ -1752,9 +1810,11 @@ interface VSMController {
     const objects = bundle.meshObjects;
     if (!objects) return vsmHashWord(2166136261, 0);
     let hash = 2166136261, casterCount = 0;
+    // As the renderer decides it when it draws a shadow map.
+    const casts = (mesh: any) => mesh?.castShadow && !(mesh.shadowCulled ?? mesh.viewCulled);
     for (let i = 0; i < objects.length; i++) {
       const object = objects[i];
-      if (!object?.castShadow || isVSMDynamicCaster(object)) continue;
+      if (!casts(object) || isVSMDynamicCaster(object)) continue;
       casterCount++;
       hash = vsmHashWord(hash, 0x51a7);
       hash = vsmHashScalar(hash, object.id);
@@ -1782,7 +1842,7 @@ interface VSMController {
       } else hash = vsmHashWord(hash, 10);
     }
     for (const mesh of bundle.instancedMeshes || []) {
-      if (!mesh?.castShadow) continue;
+      if (!casts(mesh)) continue;
       casterCount++;
       hash = vsmHashScalar(hash, mesh.id);
       hash = vsmHashScalar(hash, mesh.instanceCount ?? mesh.count);
@@ -1795,7 +1855,7 @@ interface VSMController {
   // The shadow records of a frame. A directional light gets one record per
   // clipmap level: level 0 covers the neighbourhood of the camera most finely,
   // the last one the whole scene. Point lights keep their ordinary maps.
-  function vsmRecords(bundle: any, bounds: any, camera: any, config: any, host: any): VSMVirtualLight[] {
+  function vsmRecords(bundle: any, bounds: any, config: any, host: any): VSMVirtualLight[] {
     const casters: any[] = [];
     for (let i = 0; i < (bundle.lights || []).length; i++) {
       const light = bundle.lights[i];
@@ -1813,33 +1873,50 @@ interface VSMController {
       const room = VSM_MAX_LIGHTS - records.length - (casters.length - c - 1);
       const levels = directional ? Math.min(wanted, room) : 1;
       for (let level = 0; level < levels; level++) {
-        records.push({ lightId: records.length, kind: light.kind, viewProj: vsmClipmapMatrix(matrix, camera, levels - 1 - level),
+        records.push({ lightId: records.length, kind: light.kind, viewProj: matrix, whole: matrix, octave: levels - 1 - level,
           bias: light.shadowBias || undefined, softness: light.shadowSoftness || 0, lightIndex: index, sun: index === sun, priority: level * 1000 });
       }
     }
     return records;
   }
 
-  // The light's matrix zoomed 2^octave times about the camera. Depth is left
-  // alone, so no caster drops out.
-  function vsmClipmapMatrix(matrix: ArrayLike<number>, camera: any, octave: number): Float32Array {
-    const out = Float32Array.from(matrix);
-    if (octave <= 0) return out;
-    const scale = 2 ** octave, limit = 1 - 1 / scale;
-    const at = projectWorldPoint(matrix, Number(camera?.x) || 0, Number(camera?.y) || 0, Number(camera?.z) || 0);
-    for (let axis = 0; axis < 2; axis++) {
-      const centre = Math.max(-limit, Math.min(limit, at[axis]! / (at[3] || 1)));
-      for (let column = 0; column < 4; column++) out[column * 4 + axis] = scale * (out[column * 4 + axis]! - centre * out[column * 4 + 3]!);
+  // Zooms a record's matrix 2^octave times about the camera. Depth is left
+  // alone, so no caster drops out. The map moves with the camera in steps of
+  // one page: what was drawn stays right, and its texels do not crawl.
+  function vsmPlaceLevel(record: VSMVirtualLight, eye: ArrayLike<number>, axis: number): void {
+    const whole = record.whole!, scale = 2 ** record.octave!, most = (scale - 1) * axis;
+    record.corner = [0, 0];
+    if (most === 0) return;
+    const out = Float32Array.from(whole);
+    const at = projectWorldPoint(whole, eye[0]!, eye[1]!, eye[2]!);
+    for (const row of [0, 1] as const) {
+      const page = Math.max(0, Math.min(most, Math.round((at[row] / (at[3] || 1) * scale + scale - 1) * axis / 2)));
+      const centre = (2 * page / axis + 1 - scale) / scale;
+      for (let column = 0; column < 4; column++) out[column * 4 + row] = scale * (whole[column * 4 + row]! - centre * whole[column * 4 + 3]!);
+      // Pages are counted from the top of the map.
+      record.corner[row] = row === 0 ? page : most - page;
     }
-    return out;
+    record.viewProj = out;
+  }
+
+  // The box around everything that casts, also procedural geometry, for which
+  // the renderer has no mesh. A mesh out of sight counts, or the box would change
+  // with the view and no page be kept.
+  function vsmCasterBounds(drawState: any, device: any, bundle: any, host: any): any {
+    const extra = [drawState?.proceduralGeometry?.shadowBounds].filter(Boolean);
+    const meshObjects = bundle.meshObjects?.map((mesh: any) => mesh?.viewCulled ? Object.assign(Object.create(mesh), { viewCulled: mesh.shadowCulled ?? true }) : mesh);
+    const boxes = [host.computeBounds(drawState, device, { ...bundle, meshObjects }, extra.length ? null : undefined), ...extra].filter(Boolean);
+    if (boxes.length === 1) return boxes[0];
+    const least = (key: string) => Math.min(...boxes.map((box) => box[key])), most = (key: string) => Math.max(...boxes.map((box) => box[key]));
+    return { minX: least("minX"), minY: least("minY"), minZ: least("minZ"), maxX: most("maxX"), maxY: most("maxY"), maxZ: most("maxZ") };
   }
 
   function vsmRendererFrameInputs(ctx: any, buffers: any, host: any): any {
     const { bundle, device, owner } = ctx;
     const config = ctx.environment.vsm;
-    const bounds = host.computeBounds(owner.drawState, device, bundle);
+    const bounds = vsmCasterBounds(owner.drawState, device, bundle, host);
     const pageSize = vsmPageSize(config.pageSize);
-    const vsmLights = vsmRecords(bundle, bounds, ctx.cam, config, host);
+    const vsmLights = vsmRecords(bundle, bounds, config, host);
     // Go-authored wire settings arrive as physicalPages/virtualResolution;
     // translate them to the controller's pool-size/axis units. The empty-light
     // path carries the same options so a controller created before the first
@@ -1859,6 +1936,7 @@ interface VSMController {
     // Constrain the default virtual grid to the available physical pages.
     const axis = Math.max(4, Math.floor(poolSize / pageSize / Math.sqrt(vsmLights.length)));
     const granted = clampVSMVirtualAxis(authoredAxis || axis, vsmLights.length, device);
+    for (const record of vsmLights) vsmPlaceLevel(record, ctx.cameraPos || [0, 0, 0], granted);
     if (authoredAxis > granted && owner.vsmClampedAxis !== granted) {
       owner.vsmClampedAxis = granted;
       console.warn("[gosx] VSM VirtualResolution " + authoredAxis * pageSize + " is over what this device holds for " + vsmLights.length + " shadow records; using " + granted * pageSize);
@@ -2064,7 +2142,7 @@ interface VSMController {
         key,
         controller: createVSMController({ device, owner: ownerKey }, opts),
         staticHash: "",
-        lightHashes: new Map<number, string>(),
+        lights: new Map(),
         frameSeq: 0,
       };
       activeVSMByOwner.set(ownerKey, state);
@@ -2146,11 +2224,22 @@ interface VSMController {
       ctrl.writeFrameUniforms(invViewProj, lights);
     }
 
-    // Static geometry hash & per-light hash invalidation
-    const staticHash = computeStaticGeoHash(ctx);
+    // Pages follow a level that moved with the camera. A light that changed, or
+    // that the last frame did not have, starts over.
     const alloc = ctrl.allocator();
     let hashInvalidatedCount = 0;
+    const known = state.lights, { virtualPagesPerAxis: axis, poolSize, poolPagesPerAxis } = alloc.stats();
+    state.lights = new Map();
+    for (const light of lights as VSMVirtualLight[]) {
+      const now = describeVSMLight(light), last = known.get(light.lightId);
+      if (last && sameVSMLight(last, now, 2 ** (light.octave || 0) * axis * poolSize / poolPagesPerAxis)) {
+        alloc.scrollLight(light.lightId, now.corner[0] - last.corner[0], now.corner[1] - last.corner[1]);
+        now.whole = last.whole;
+      } else hashInvalidatedCount += alloc.invalidateLight(light.lightId);
+      state.lights.set(light.lightId, now);
+    }
 
+    const staticHash = computeStaticGeoHash(ctx);
     if (ctx.invalidateCasters || (state.staticHash !== "" && state.staticHash !== staticHash)) {
       if (Array.isArray(ctx.invalidatedAABBs) && ctx.invalidatedAABBs.length > 0) {
         for (let i = 0; i < ctx.invalidatedAABBs.length; i++) {
@@ -2163,16 +2252,6 @@ interface VSMController {
       }
     }
     state.staticHash = staticHash;
-
-    for (let i = 0; i < lights.length; i++) {
-      const l = lights[i]!;
-      const lh = hashLightDef(l);
-      const prevLh = state.lightHashes.get(l.lightId);
-      if (prevLh !== undefined && prevLh !== lh) {
-        hashInvalidatedCount += alloc.invalidateLight(l.lightId);
-      }
-      state.lightHashes.set(l.lightId, lh);
-    }
 
     let requests: VSMPageRequest[] = Array.isArray(ctx.requests) ? ctx.requests : [];
     const feedback = ctrl.feedbackRequests();

@@ -851,8 +851,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-vsm.js",
-      "sha256": "6bb150b6a6190555ba9ad6fe5374b151b1d210863605c6a448bfd3c98c7e8ee3",
-      "size": 43323,
+      "sha256": "2dcf5be7f9a455ece6dcc4e88c8ed54b02a01aa706a5415503717e9889796c1b",
+      "size": 45026,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1646,7 +1646,7 @@
     "client/runtime/scene3d/visbuffer-wgpu.ts": "b3e9046f25d54342beb8f48fc642080e9600c477cc9a75c56ae3ff61daa8e6b1",
     "client/runtime/scene3d/volumetric-fog-gl.ts": "3fe9ed0c7824cd13ebe7b9056c9562fcb4489b27e580777295df153a3b179f2c",
     "client/runtime/scene3d/volumetrics-wgpu.ts": "4904379303b70c2d3152be2b642025a83118ff7ce95135f6495d7ac6ade37680",
-    "client/runtime/scene3d/vsm-wgpu.ts": "db2cea6cd1dd60c26ecf6fa6f0aefb2963ce99cd24e59542a5e34268c9631cbe",
+    "client/runtime/scene3d/vsm-wgpu.ts": "cc8bc8c50b7cb57c149d7e3a701691e298b6a2da184ba91cc350c41a94b0c865",
     "client/runtime/scene3d/walk-input.ts": "f27f08f25754971acc711aedfbc99a83769706b4fa0c4d7195ba2903a2b38608",
     "client/runtime/scene3d/walk-surfaces.ts": "fa288c205eea449fdb1350745b9d5ea1497b713b2093a549f91c6d02cb39e905",
     "client/runtime/scene3d/water-wakes-bridge.ts": "44898e53d2c3be673cca1bf2b196ee9b42a57f9c567e24558cc44b311882458d",
