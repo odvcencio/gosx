@@ -76,7 +76,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | path-tracing | unsupported | the scene is always rasterized |
 | sky-physical | partial | clouds and neural image light are not drawn |
 | temporal-upscale | unsupported | temporal anti-aliasing runs, but at full resolution |
-| transmission | partial | the surface shading changes, but the scene behind is not refracted and transmissionMap is ignored |
+| transmission | partial | glass bends the light of the scene behind it, but transmissionMap and thicknessMap are ignored |
 | virtual-shadow-maps | unsupported | one ordinary shadow map is drawn instead |
 | water-object-mesh-shadow-pass | unsupported | objects cast no shadow into the water |
 | water-object-texture-pass | unsupported | objects are not refracted or reflected by the water |

@@ -59,6 +59,7 @@ type Renderer struct {
 	unlitPipeline gpu.RenderPipeline
 	decalLayer
 	contactLayer
+	glassLayer
 	weightedLayer
 	overlayLayer
 	smaaLayer
@@ -801,6 +802,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.destroyDecals()
 	r.destroyContacts()
+	r.destroyGlass()
 	r.destroySMAA()
 	r.destroyRays()
 	r.destroyMotionBlur()
@@ -950,6 +952,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	envParams := environmentParams(b.Environment, env)
+	glassLevels := glassLevelCount(b, width, height)
 	if env.levels != 0 {
 		envParams[2], envParams[3] = 0, float32(env.levels)
 		ambientColor, skyColor, groundColor = [4]float32{}, [4]float32{}, [4]float32{}
@@ -958,7 +961,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		viewProj:            viewProj,
 		lightViewProjs:      cascades.viewProjs,
 		cameraPos:           [4]float32{float32(b.Camera.X), float32(b.Camera.Y), float32(b.Camera.Z), 1},
-		lightDir:            [4]float32{lightDir[0], lightDir[1], lightDir[2], 0},
+		lightDir:            [4]float32{lightDir[0], lightDir[1], lightDir[2], float32(glassLevels)},
 		lightColor:          lightColor,
 		ambientColor:        ambientColor,
 		skyColor:            skyColor,
@@ -1081,6 +1084,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 			return err
 		}
 		r.configureNativePostFX(nativePostFX)
+	}
+	if err := r.prepareGlass(glassLevels, width, height); err != nil {
+		return err
 	}
 	if err := r.bindEnvironment(env); err != nil {
 		return err
@@ -1240,6 +1246,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.drawWorldLines(mainPass, surfacePassOpaque); err != nil {
 		mainPass.End()
 		return err
+	}
+	if glassLevels > 0 {
+		mainPass.End()
+		mainPass = r.recordGlass(enc, depthView)
 	}
 	for _, mode := range [...]string{surfacePassAlpha, surfacePassAdditive} {
 		if mode == surfacePassAdditive || !r.weightedActive {
@@ -2493,6 +2503,11 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 	if r.local.texture == nil {
 		localMap = r.shadowArrayView
 	}
+	// Without glass no shader reads the copy of the scene, so any texture will do.
+	behind, sampler := r.glassView, r.glassSampler
+	if behind == nil {
+		behind, sampler = env.panorama.view, r.panoramaSampler
+	}
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
 		Entries: []gpu.BindGroupEntry{
@@ -2508,6 +2523,8 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 			{Binding: 9, Buffer: r.rectTableBuf, Size: r.rectTableSize},
 			{Binding: 10, TextureView: localMap},
 			{Binding: 11, Buffer: r.local.records, Size: maxLocalShadowMaps * localShadowRecordSize},
+			{Binding: 12, TextureView: behind},
+			{Binding: 13, Sampler: sampler},
 		},
 		Label: label,
 	})
@@ -2528,11 +2545,13 @@ type sceneUniformBlock struct {
 	viewProj       mat4
 	lightViewProjs [cascadeCount]mat4
 	cameraPos      [4]float32
-	lightDir       [4]float32
-	lightColor     [4]float32
-	ambientColor   [4]float32
-	skyColor       [4]float32
-	groundColor    [4]float32
+	// lightDir.w is how many levels the copy of the opaque scene has, or zero when
+	// nothing in the scene is glass.
+	lightDir     [4]float32
+	lightColor   [4]float32
+	ambientColor [4]float32
+	skyColor     [4]float32
+	groundColor  [4]float32
 	// cascadeSplits.xyz are the view-space far distances for cascades 0/1/2.
 	// Cascade i covers the frustum slice [split_{i-1}, split_i] (split_{-1} =
 	// camera near). Cascade 2 extends to the camera far plane regardless.

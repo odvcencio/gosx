@@ -55,6 +55,10 @@ type materialFingerprint struct {
 	// film is the refractive index and thickness in nanometers of an iridescent
 	// film, or zero without one.
 	film [2]float32
+	// glass and glassColor are the inside of a glass body, see glassVolume, or zero
+	// when no light passes through.
+	glass      [4]float32
+	glassColor [3]float32
 	// textureURL: "" means no texture; the fallback 1×1 white is bound so
 	// the bind group layout stays static.
 	textureURL string
@@ -101,6 +105,8 @@ const (
 	// lookNoShadow keeps every shadow off a mesh. It comes from the mesh, not from
 	// its material, see receiving.
 	lookNoShadow
+	// lookGlass marks a material that shows the scene behind it.
+	lookGlass
 )
 
 // receiving returns the fingerprint for a mesh with this ReceiveShadow. An unlit
@@ -123,6 +129,12 @@ func materialLook(mat engine.RenderMaterial, opacity float32) uint8 {
 		look = lookUnlit
 	}
 	pass := materialPassName(mat.RenderPass)
+	if isGlass(&mat) {
+		look |= lookGlass
+		if pass != surfacePassAdditive {
+			pass = surfacePassAlpha
+		}
+	}
 	if pass == "" {
 		pass = materialPassName(mat.BlendMode)
 	}
@@ -172,10 +184,10 @@ type materialResources struct {
 }
 
 // materialUniformSize is the std140-aligned size of the WGSL Material struct.
-// Thirteen vec4 records = 208 bytes (baseColor + pbrParams + emissive + two
+// Fifteen vec4 records = 240 bytes (baseColor + pbrParams + emissive + two
 // texture-flag vectors + two physical-material vectors + specularParams +
-// emissionColor + rimLight + specularAA + sheen + film).
-const materialUniformSize = 208
+// emissionColor + rimLight + specularAA + sheen + film + glass + glassColor).
+const materialUniformSize = 240
 
 // resolveMaterialFingerprint picks the effective material for one instanced
 // mesh. Lookup prefers materials[MaterialIndex]; out-of-range or missing
@@ -387,6 +399,9 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		if thickness := mat.IridescenceThicknessMax; thickness != nil {
 			fp.film[1] = float32(min(max(*thickness, 0), 1e6))
 		}
+	}
+	if fp.transmission > 0 {
+		fp.glass, fp.glassColor = glassVolume(&mat)
 	}
 	if fp.clearcoat > 0 && mat.ClearcoatRoughness > 0 {
 		fp.coatRoughness = float32(min(mat.ClearcoatRoughness, 1))
@@ -739,6 +754,8 @@ func validEmissionColor(color [4]float32) bool {
 //	160..176 specularAA vec4 (variance, threshold, coat roughness, turn of the anisotropy)
 //	176..192 sheen vec4 (linear rgb times strength, roughness)
 //	192..208 film vec4 (refractive index, thickness in nanometers, two free lanes)
+//	208..224 glass vec4 (thickness, refractive index, 1 / attenuation distance, dispersion)
+//	224..240 glassColor vec4 (attenuation rgb, one free lane)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
@@ -781,6 +798,10 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		fp.sheenLayer[0], fp.sheenLayer[1], fp.sheenLayer[2], fp.sheenLayer[3],
 		// film (refractive index, thickness)
 		fp.film[0], fp.film[1], 0, 0,
+		// glass (thickness, refractive index, 1 / attenuation distance, dispersion)
+		fp.glass[0], fp.glass[1], fp.glass[2], fp.glass[3],
+		// glassColor (attenuation rgb)
+		fp.glassColor[0], fp.glassColor[1], fp.glassColor[2], 0,
 	}
 	out := make([]byte, materialUniformSize)
 	copy(out[:len(values)*4], float32sToBytes(values))

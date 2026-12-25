@@ -321,6 +321,8 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"IridescenceThicknessMin " +
 		// A box has flat sides. TestSpecularAAWidensHighlightsOfCurvedMeshes covers it.
 		"SpecularAA " +
+		// TestGlassFollowsItsFields covers these.
+		"Thickness AttenuationDistance AttenuationColor Dispersion " +
 		// TestOneLevelOfDetailDraws covers these.
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter")
 	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")
@@ -395,6 +397,12 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					field.SetFloat(7)
 				case "LineDash":
 					field.Set(reflect.ValueOf(new(bool)))
+				case "BlendMode":
+					if glass := value.FieldByName("Transmission"); glass.IsValid() {
+						glass.SetFloat(0) // Glass has a blend mode of its own.
+						base = renderProbe(t, ir)
+					}
+					setProbe(t, name, field)
 				case "Transforms":
 					field.Set(reflect.ValueOf(trsMatrix(0.5, 0.3, 0, 0, 0, 0, 1, 1, 1)))
 				case "CastShadow":

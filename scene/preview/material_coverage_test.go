@@ -117,8 +117,8 @@ func TestUnresolvedTextureIsReported(t *testing.T) {
 // invites deleting work that functions.
 func TestIgnoredMaterialFieldsAreReported(t *testing.T) {
 	doc := `{"schema":"gosx.scene3d.ir.v1","objects":[
-		{"id":"a","kind":"sphere","radius":1,"roughness":0.9,"metalness":0.4,"normalMap":"/n.png","materialKind":"glass","dispersion":0.5},
-		{"id":"b","kind":"cube","size":1,"x":3,"roughness":0.2,"wireframe":true,"attenuationColor":[1,0,0]}
+		{"id":"a","kind":"sphere","radius":1,"roughness":0.9,"metalness":0.4,"normalMap":"/n.png","materialKind":"glass","transmissionMap":"/t.png"},
+		{"id":"b","kind":"cube","size":1,"x":3,"roughness":0.2,"wireframe":true,"subsurface":0.5}
 	]}`
 	result, err := preview.RenderJSON([]byte(doc), preview.Options{Width: 64, Height: 48, DisableShadows: true, DisablePostFX: true})
 	if err != nil {
@@ -129,7 +129,7 @@ func TestIgnoredMaterialFieldsAreReported(t *testing.T) {
 		t.Fatalf("expected one material coverage note: %+v", result.Bundle.Diagnostics)
 	}
 	message := diagnostics[0].Message
-	for _, want := range []string{"dispersion(1)", "attenuationColor(1)"} {
+	for _, want := range []string{"transmissionMap(1)", "subsurface(1)"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("material note missing %q: %s", want, message)
 		}

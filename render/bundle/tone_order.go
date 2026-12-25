@@ -107,7 +107,7 @@ func planTone(b engine.RenderBundle, forced bool) tonePlan {
 		for plan.at > 0 && endsOnScreen(&effects[plan.at-1]) {
 			plan.at--
 		}
-		if runs && effectsNeedLight(b, effects[:plan.at]) {
+		if hasGlass(b.Materials) || runs && effectsNeedLight(b, effects[:plan.at]) {
 			plan.light, plan.authored = true, true
 		} else {
 			// The materials hold the usual curves. Another one runs before the effects.

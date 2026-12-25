@@ -178,7 +178,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "lambert-diffuse-normalization",
 		effect: "Diffuse brightness shifts by a factor of pi.",
-		goPat:  `kD \* baseColor / 3\.141592653589793`,
+		goPat:  `let bodyColor = baseColor \* \(1\.0 - transmission\);[\s\S]*kD \* bodyColor / 3\.141592653589793`,
 		jsPat:  `kD \* albedo \* \(1\.0 - transmission\) / PI`,
 	},
 	{
@@ -189,6 +189,12 @@ var litSharedTerms = []sharedTerm{
 		effect: "A metal becomes translucent on one backend.",
 		goPat:  `clamp\(material\.physicalParams\.z, 0\.0, 1\.0\) \* \(1\.0 - metalness\)`,
 		jsPat:  `var surfaceTransmission = material\.transmission;[\s\S]*let transmission = lobes\.y \* \(1\.0 - metalness\);`,
+	},
+	{
+		id:     "volume-transmission",
+		effect: "Glass stops bending the scene behind it on one backend, or shows it at another strength.",
+		goPat:  `color = color \+ transmission \* \(vec3f\(1\.0\) - glassEdge\) \* throughGlass\(in\.worldPos, N, V, roughness, material\.glass\.x \* in\.glassScale\);`,
+		jsPat:  `color = color \+ transmission \* \(vec3f\(1\.0\) - Ft\) \* volumeTransmission\(in\.worldPos, N, V, roughness, volumePathLength\);`,
 	},
 	{
 		id:     "hemisphere-normal-blend",
@@ -240,7 +246,7 @@ var litSharedTerms = []sharedTerm{
 		// select(1.0, 1.0 - metalness, env.lightModel == 1u).
 		id:     "ambient-scaled-by-base-colour",
 		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
-		goPat:  `let ambient = envDiffuse \* baseColor \* ao;`,
+		goPat:  `let ambient = envDiffuse \* bodyColor \* ao;`,
 		jsPat:  `GosxLit\(\(envDiffuse \* frontAlbedo \+ \(eA \+ mix\(eS, eG, hemi\)\) \* tint\) \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\) \+ envHemiSpec, envHemiSpec\)`,
 	},
 	{
@@ -290,7 +296,7 @@ var litSharedTerms = []sharedTerm{
 		// pins that each intensity still arrives exactly once.
 		id:     "ambient-three-term-sum",
 		effect: "One intensity gates a colour it does not own, so the whole scene reads darker on one backend.",
-		goPat:  `let envDiffuse = scene\.ambientColor\.rgb \* scene\.ambientColor\.a\n\+ scene\.skyColor\.rgb \* hemi\n\+ scene\.groundColor\.rgb \* \(1\.0 - hemi\);`,
+		goPat:  `let hemi = clamp\(up \* 0\.5 \+ 0\.5, 0\.0, 1\.0\);\nreturn scene\.ambientColor\.rgb \* scene\.ambientColor\.a\n\+ scene\.skyColor\.rgb \* hemi\n\+ scene\.groundColor\.rgb \* \(1\.0 - hemi\);[\s\S]*let envDiffuse = ambientAround\(N\.y\);`,
 		jsPat:  `let eA = env\.ambientColor \* env\.ambientIntensity; let eS = env\.skyColor \* env\.skyIntensity; let eG = env\.groundColor \* env\.groundIntensity; let hemi = N\.y \* 0\.5 \+ 0\.5; let envDiffuse = eA \+ mix\(eG, eS, hemi\);`,
 	},
 	{
@@ -945,15 +951,8 @@ type divergentTerm struct {
 // pass. A row that names a term neither copy carries any more is a guard that
 // stopped guarding.
 var litDivergentTerms = []divergentTerm{
-	{
-		id:      "volume-transmission",
-		effect:  "Browser glass refracts the captured opaque scene with Fresnel and spatial thickness absorption; native glass still mixes a surface tint.",
-		verdict: "Keep browser screen-space volume transmission. Native rendering has no opaque-scene capture or volume material carrier yet; it needs a separate implementation before this gap can close.",
-		goLine:  "color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);",
-		jsLine:  "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
-	},
 	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated),
-	// and so were clearcoat-lobe, clearcoat-energy, sheen-lobe, anisotropy-lobe and iridescence-lobe.
+	// and so were clearcoat-lobe, clearcoat-energy, sheen-lobe, anisotropy-lobe, iridescence-lobe and volume-transmission.
 	{
 		// Browser WebGPU now consumes the generated assetpipe split-sum
 		// radiance/irradiance/LUT products. This row remains because the native
@@ -1220,8 +1219,8 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the pi normalization from the diffuse lobe",
 		side:    "go",
-		from:    "kD * baseColor / 3.141592653589793",
-		to:      "kD * baseColor",
+		from:    "kD * bodyColor / 3.141592653589793",
+		to:      "kD * bodyColor",
 		wantRow: "lambert-diffuse-normalization",
 	},
 	{
@@ -1290,7 +1289,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the base colour from the ambient term",
 		side:    "go",
-		from:    "let ambient = envDiffuse * baseColor * ao;",
+		from:    "let ambient = envDiffuse * bodyColor * ao;",
 		to:      "let ambient = envDiffuse;",
 		wantRow: "ambient-scaled-by-base-colour",
 	},
@@ -1408,6 +1407,20 @@ var litSharedGuardMutations = []litGuardMutation{
 		to:      "vec3f(1.6810e+06, 1.6953e+06, 2.2084e+06) * phase",
 		wantRow: "iridescence-spectrum",
 	},
+	{
+		name:    "browser reverts volume transmission to a colour mix",
+		side:    "js",
+		from:    "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
+		to:      "color = mix(color, ambient + albedo * 0.1, transmission * 0.55);",
+		wantRow: "volume-transmission",
+	},
+	{
+		name:    "native renderer drops the light behind glass",
+		side:    "go",
+		from:    "color = color + transmission * (vec3f(1.0) - glassEdge) * throughGlass(",
+		to:      "color = mix(color, ambient, transmission); let unused = throughGlass(",
+		wantRow: "volume-transmission",
+	},
 	// The mutations below cover the rows the scene light array added. Each one
 	// breaks a light term on one backend only, which is exactly how a scene
 	// starts shading differently under server side rendering than in a browser.
@@ -1507,13 +1520,6 @@ var litSharedGuardMutations = []litGuardMutation{
 // litDivergentGuardMutations are edits that silently close a recorded
 // divergence on one backend only, or move it further apart.
 var litDivergentGuardMutations = []litGuardMutation{
-	{
-		name:    "browser reverts volume transmission to a colour mix",
-		side:    "js",
-		from:    "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
-		to:      "color = mix(color, ambient + albedo * 0.1, transmission * 0.55);",
-		wantRow: "volume-transmission",
-	},
 	{
 		name:    "native renderer drops the environment-map tap to reach parity without updating the ledger",
 		side:    "go",

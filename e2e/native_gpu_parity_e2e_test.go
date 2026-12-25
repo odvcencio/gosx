@@ -431,6 +431,8 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		ball("brushed-across", -0.7, -0.7, scene.StandardMaterial{Metalness: 0.5, Anisotropy: -0.6}),
 		ball("oiled", 0.8, -0.7, scene.StandardMaterial{Metalness: 1, Iridescence: 1, IridescenceIOR: scene.Float(1.6), IridescenceThicknessMax: scene.Float(300)}),
 		ball("coated-velvet", 2.3, 0.8, scene.StandardMaterial{Sheen: 0.8, Clearcoat: 1}),
+		ball("crystal", 2.3, -0.7, scene.StandardMaterial{Transmission: 0.9, Thickness: 0.8, Dispersion: 4, AttenuationColor: &[3]float64{0.9, 0.6, 0.3}, AttenuationDistance: 1}),
+		scene.Mesh{ID: "behind-crystal", Geometry: scene.BoxGeometry{Width: 0.3, Height: 1.2, Depth: 0.1}, Material: scene.StandardMaterial{Color: "#f0f0f0"}, Position: scene.Vec3(2.8, -0.8, -1.5)},
 	)
 	return []nativeGPUFixture{{"layered", layered}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }

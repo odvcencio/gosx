@@ -46,7 +46,7 @@ func (l *sceneLighting) samplePanorama(dir [3]float32, lod float32) [3]float32 {
 }
 
 // sampleLevel is textureSampleLevel with linear filters, for a sampler that
-// repeats along u and stops at the edges along v.
+// repeats along u, unless b is clamped, and stops at the edges along v.
 func (b textureBinding) sampleLevel(u, v, lod float32) [3]float32 {
 	if b.tex == nil || b.tex.width <= 0 || b.tex.height <= 0 {
 		return [3]float32{1, 1, 1}
@@ -70,6 +70,9 @@ func (b textureBinding) sampleOneLevel(u, v float32, level int) [3]float32 {
 	x0, y0 := math.Floor(float64(x)), math.Floor(float64(y))
 	tx, ty := x-float32(x0), y-float32(y0)
 	left, right := wrapTextureIndex(int(x0), width), wrapTextureIndex(int(x0)+1, width)
+	if b.clamped {
+		left, right = clampIndex(int(x0), width), clampIndex(int(x0)+1, width)
+	}
 	top, bottom := clampIndex(int(y0), height), clampIndex(int(y0)+1, height)
 	c00, c10 := b.tex.levelTexel(level, b.layer, left, top), b.tex.levelTexel(level, b.layer, right, top)
 	c01, c11 := b.tex.levelTexel(level, b.layer, left, bottom), b.tex.levelTexel(level, b.layer, right, bottom)

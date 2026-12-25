@@ -134,16 +134,16 @@ var litSharedConstants = []litConstantRow{
 		pattern: `coatRoughness\) \* Fc, ([0-9.]+)\)`,
 	},
 	{
-		id:      "transmission-base-gain",
-		effect:  "Glass keeps more or less of its own colour.",
-		value:   transmissionBaseGain,
-		pattern: `mix\(color, ambient \+ baseColor \* ([0-9.]+), transmission \* [0-9.]+\)`,
+		id:      "glass-edge-fade",
+		effect:  "Glass changes earlier or later from the scene to the light around it.",
+		value:   glassEdgeFade,
+		pattern: `mix\(light, shown, smoothstep\(0\.0, ([0-9.]+), edge\)\)`,
 	},
 	{
-		id:      "transmission-mix-gain",
-		effect:  "Glass reads more or less opaque.",
-		value:   transmissionMixGain,
-		pattern: `mix\(color, ambient \+ baseColor \* [0-9.]+, transmission \* ([0-9.]+)\)`,
+		id:      "glass-spread",
+		effect:  "Dispersion splits the colors further on one backend.",
+		value:   glassSpread,
+		pattern: `\(ior - 1\.0\) \* ([0-9.]+) \* material\.glass\.w`,
 	},
 	{
 		id:      "env-specular-rough-fade",
@@ -212,17 +212,17 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 		{
 			id:     "ambient-three-term-sum",
 			effect: "One intensity gates a colour it does not own, so the scene reads darker.",
-			needle: "let envDiffuse = scene.ambientColor.rgb * scene.ambientColor.a",
+			needle: "return scene.ambientColor.rgb * scene.ambientColor.a",
 		},
 		{
 			id:     "ambient-scaled-by-base-colour",
 			effect: "Every shadowed face turns grey instead of keeping its colour.",
-			needle: "let ambient = envDiffuse * baseColor * ao;",
+			needle: "let ambient = envDiffuse * bodyColor * ao;",
 		},
 		{
 			id:     "hemisphere-normal-blend",
 			effect: "Sky and ground ambient swap or skew across the normal range.",
-			needle: "let hemi = N.y * 0.5 + 0.5;",
+			needle: "let hemi = clamp(up * 0.5 + 0.5, 0.0, 1.0);",
 		},
 		{
 			id:     "direct-light-composition",
@@ -237,7 +237,7 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 		{
 			id:     "lambert-diffuse-normalization",
 			effect: "Diffuse brightness shifts by a factor of pi.",
-			needle: "let diffuse = kD * baseColor / 3.141592653589793;",
+			needle: "let diffuse = kD * bodyColor / 3.141592653589793;",
 		},
 		{
 			id:     "specular-is-d-times-g-times-f-times-energy",
@@ -411,10 +411,10 @@ func TestLitProgramConstantGuardsDetectMutation(t *testing.T) {
 			wantRow: "coat-roughness-floor",
 		},
 		{
-			name:    "the shader lowers the transmission blend",
-			from:    "transmission * 0.55)",
-			to:      "transmission * 0.35)",
-			wantRow: "transmission-mix-gain",
+			name:    "the shader splits the colors of glass further",
+			from:    "(ior - 1.0) * 0.025",
+			to:      "(ior - 1.0) * 0.05",
+			wantRow: "glass-spread",
 		},
 		{
 			name:    "the shader changes the range window exponent",

@@ -18,7 +18,7 @@ struct Scene {
   lightViewProj1   : mat4x4<f32>,
   lightViewProj2   : mat4x4<f32>,
   cameraPos        : vec4<f32>,
-  lightDir         : vec4<f32>,
+  lightDir         : vec4<f32>, // w = levels of behindTexture, or 0 without glass
   lightColor       : vec4<f32>,
   ambientColor     : vec4<f32>,
   skyColor         : vec4<f32>,
@@ -47,6 +47,8 @@ struct Material {
   specularAA     : vec4<f32>, // x = variance, y = threshold, z = clear coat roughness, w = turn of the anisotropy
   sheen          : vec4<f32>, // rgb = linear color times strength, w = roughness
   film           : vec4<f32>, // x = refractive index of the iridescent film, y = thickness in nanometers, zw free
+  glass          : vec4<f32>, // x = thickness, y = refractive index, z = 1 / attenuation distance, w = dispersion
+  glassColor     : vec4<f32>, // rgb = color of the light after that distance
 };
 
 @group(0) @binding(0) var<uniform> scene             : Scene;
@@ -69,6 +71,9 @@ struct Material {
 // The shadow maps of the lights without cascades, and how to read each.
 @group(0) @binding(10) var          localShadowMap    : texture_depth_2d_array;
 @group(0) @binding(11) var<storage, read> localShadows : array<LocalShadow>;
+// The opaque scene and smaller copies of it, for glass to look through.
+@group(0) @binding(12) var         behindTexture     : texture_2d<f32>;
+@group(0) @binding(13) var         behindSampler     : sampler;
 @group(1) @binding(0) var<uniform> material          : Material;
 @group(1) @binding(1) var          baseColorTexture  : texture_2d<f32>;
 @group(1) @binding(2) var          baseColorSampler  : sampler;
@@ -116,6 +121,7 @@ struct VSOut {
   @location(5) @interpolate(flat) pickId : u32,
   @location(6) @interpolate(flat) orientation : f32,
   @location(7) @interpolate(flat) instanceColor : vec4<f32>,
+  @location(8) @interpolate(flat) glassScale : f32,
 };
 
 // The last two used lanes of an instance record hold its color as four half
@@ -165,7 +171,17 @@ fn vs_main(
   out.pickId   = pickData.x;
   out.instanceColor = unpackInstanceColor(pickData.yz);
   out.orientation = affine.orientation;
+  out.glassScale = glassScale(model);
   return out;
+}
+
+// glassScale is how much a mesh lengthens the way of the light through its glass.
+fn glassScale(model : mat4x4<f32>) -> f32 {
+  let x = length(model[0].xyz);
+  let y = length(model[1].xyz);
+  let z = length(model[2].xyz);
+  if (x + y + z < 0.00001) { return 1.0; }
+  return max(pow(max(x * y * z, 1e-12), 1.0 / 3.0), 0.0001);
 }
 
 fn cascadeLightMatrix(idx : i32) -> mat4x4<f32> {
@@ -477,6 +493,54 @@ fn coatReflection(direction : vec3<f32>, coatRoughness : f32) -> vec3<f32> {
   return light * scene.envParams.z;
 }
 
+// surroundings is the light from one direction without the meshes of the scene.
+fn surroundings(direction : vec3<f32>, roughness : f32) -> vec3<f32> {
+  return ambientAround(direction.y) + coatReflection(direction, roughness);
+}
+
+// ambientAround sums the ambient light, the sky and the ground on a direction with
+// this height.
+fn ambientAround(up : f32) -> vec3<f32> {
+  let hemi = clamp(up * 0.5 + 0.5, 0.0, 1.0);
+  return scene.ambientColor.rgb * scene.ambientColor.a
+       + scene.skyColor.rgb * hemi
+       + scene.groundColor.rgb * (1.0 - hemi);
+}
+
+// behindGlass is the light that enters a glass body at the far end of a bent ray:
+// the opaque scene, or the surroundings where the ray leaves the picture.
+fn behindGlass(position : vec3<f32>, ray : vec3<f32>, roughness : f32, path : f32) -> vec3<f32> {
+  if (dot(ray, ray) < 0.0001) { return vec3<f32>(0.0); }
+  let light = surroundings(ray, roughness);
+  let exit = scene.viewProj * vec4<f32>(position + ray * path, 1.0);
+  if (scene.lightDir.w <= 0.0 || exit.w <= 0.0 || exit.z < -exit.w) { return light; }
+  let uv = exit.xy / exit.w * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5);
+  let edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+  let shown = textureSampleLevel(behindTexture, behindSampler, clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0)), roughness * (scene.lightDir.w - 1.0)).rgb;
+  return mix(light, shown, smoothstep(0.0, 0.025, edge));
+}
+
+// throughGlass bends the view ray and colors the light on its way through the body.
+fn throughGlass(position : vec3<f32>, N : vec3<f32>, V : vec3<f32>, roughness : f32, path : f32) -> vec3<f32> {
+  let ior = material.glass.y;
+  if (ior == 0.0) { return vec3<f32>(0.0); }
+  var light = behindGlass(position, refract(-V, N, 1.0 / ior), roughness, path);
+  if (material.glass.w > 0.0001) {
+    let spread = (ior - 1.0) * 0.025 * material.glass.w;
+    light.r = behindGlass(position, refract(-V, N, 1.0 / max(1.0, ior - spread)), roughness, path).r;
+    light.b = behindGlass(position, refract(-V, N, 1.0 / (ior + spread)), roughness, path).b;
+  }
+  if (path > 0.0 && material.glass.z > 0.0) {
+    light = light * pow(material.glassColor.rgb, vec3<f32>(path * material.glass.z));
+  }
+  return light;
+}
+
+// fresnelRoughness is the Fresnel term of light from all around.
+fn fresnelRoughness(NdotV : f32, F0 : vec3<f32>, F90 : f32, roughness : f32) -> vec3<f32> {
+  return F0 + (max(vec3<f32>((1.0 - roughness) * F90), F0) - F0) * pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
+}
+
 // specularRoughness widens the highlight where the normal turns fast from pixel
 // to pixel, or polished edges flicker.
 fn specularRoughness(n : vec3<f32>, roughness : f32) -> f32 {
@@ -680,9 +744,8 @@ fn samplePanorama(dir : vec3<f32>, lod : f32) -> vec3<f32> {
 fn panoramaLight(N : vec3<f32>, mirrored : vec3<f32>, NdotV : f32, baseColor : vec3<f32>, metalness : f32, roughness : f32,
                  F0 : vec3<f32>, F90 : f32, specF0 : vec3<f32>, specF90 : f32) -> vec3<f32> {
   let maxLod = scene.envParams.w - 1.0;
-  let grazing = pow(clamp(1.0 - NdotV, 0.0, 1.0), 5.0);
-  let F = F0 + (max(vec3<f32>((1.0 - roughness) * F90), F0) - F0) * grazing;
-  let Fdiel = specF0 + (max(vec3<f32>((1.0 - roughness) * specF90), specF0) - specF0) * grazing;
+  let F = fresnelRoughness(NdotV, F0, F90, roughness);
+  let Fdiel = fresnelRoughness(NdotV, specF0, specF90, roughness);
   let kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);
   let diffuse = kD * baseColor * samplePanorama(N, maxLod);
   let specular = samplePanorama(mirrored, roughness * maxLod) * F * (1.0 - roughness * 0.65);
@@ -1019,6 +1082,10 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     mirrorRay = reflect(-V, stretchedNormal(N, V, stretchT, roughness, stretch));
   }
 
+  // What passes through the surface scatters no light in it.
+  let transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
+  let bodyColor = baseColor * (1.0 - transmission);
+
   // Direct light: one Cook-Torrance lobe per scene light.
   //
   // The array holds every authored light, in bundle order, so a scene lit by a
@@ -1099,7 +1166,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
 
     let specular = D * G * F * energy;
 
-    let diffuse = kD * baseColor / 3.141592653589793;
+    let diffuse = kD * bodyColor / 3.141592653589793;
 
     let radiance = lightColor * intensity * attenuation;
     // The cascades are fitted to the light in scene.lightDir. The other lights
@@ -1140,14 +1207,11 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   //
   // The sky and ground intensities arrive premultiplied into .rgb from
   // resolveHemisphereAmbient in renderer.go, so this line carries no explicit
-  // sky or ground factor. This line applies the ambient intensity from .a, and
+  // sky or ground factor. ambientAround applies the ambient intensity from .a, and
   // applies it once.
-  let hemi = N.y * 0.5 + 0.5;
-  let envDiffuse = scene.ambientColor.rgb * scene.ambientColor.a
-                 + scene.skyColor.rgb * hemi
-                 + scene.groundColor.rgb * (1.0 - hemi);
-  let ambient = envDiffuse * baseColor * ao;
-  let cubeDiffuse = textureSample(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y)).rgb * baseColor * kD;
+  let envDiffuse = ambientAround(N.y);
+  let ambient = envDiffuse * bodyColor * ao;
+  let cubeDiffuse = textureSample(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y)).rgb * bodyColor * kD;
   let envReflect = rotateEnvY(mirrorRay, scene.envParams.y);
   let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);
   let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;
@@ -1155,9 +1219,9 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   var around = ambient + cubeIBL;
   var imageLight = vec3<f32>(0.0);
   if (scene.envParams.w > 0.0) {
-    imageLight = panoramaLight(N, mirrorRay, NdotV, baseColor, metalness, roughness, F0, F90, specF0, specF90) * ao;
+    imageLight = panoramaLight(N, mirrorRay, NdotV, bodyColor, metalness, roughness, F0, F90, specF0, specF90) * ao;
   } else if (scene.envParams.w < 0.0) {
-    imageLight = bakedLight(N, mirrorRay, baseColor, metalness, roughness, F0, F90, specF0, specF90, dfg) * ao;
+    imageLight = bakedLight(N, mirrorRay, bodyColor, metalness, roughness, F0, F90, specF0, specF90, dfg) * ao;
   }
   color = color + imageLight;
   around = around + imageLight;
@@ -1170,8 +1234,15 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     let mirrored = (envDiffuse + coatReflection(reflect(-V, coatN), coatRoughness)) * ao;
     color = color + (mirrored - around) * coatEdge;
   }
-  let transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
-  color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);
+  if (transmission > 0.0) {
+    let glassEdge = fresnelRoughness(NdotV, specF0, specF90, roughness);
+    if (scene.envParams.z == 0.0 && scene.envParams.w == 0.0) {
+      // An environment image has its reflection above. Without one, glass mirrors
+      // the ambient light.
+      color = color + transmission * glassEdge * surroundings(reflect(-V, N), roughness) * ao;
+    }
+    color = color + transmission * (vec3<f32>(1.0) - glassEdge) * throughGlass(in.worldPos, N, V, roughness, material.glass.x * in.glassScale);
+  }
   // Rim: light at the silhouette, on top of the lit surface.
   if (material.rimLight.w > 0.0) {
     color = color + material.rimLight.rgb * pow(clamp(1.0 - NdotV, 0.0, 1.0), material.rimLight.w);

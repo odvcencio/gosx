@@ -201,6 +201,12 @@ func (r *Renderer) drawDepthless(pass gpu.RenderPassEncoder, b engine.RenderBund
 	return r.drawBlended(pass, b, draws, &r.depthless)
 }
 
+// blendedWrites reports whether a see-through mesh writes depth. Clear glass does by
+// default, so its near side hides its far side.
+func blendedWrites(fp *materialFingerprint, option *bool) bool {
+	return turnedOn(option) || option == nil && fp.look&lookGlass != 0 && dequantize(fp.opacity) >= 1
+}
+
 func turnedOff(option *bool) bool { return option != nil && !*option }
 
 func turnedOn(option *bool) bool { return option != nil && *option }
@@ -215,7 +221,7 @@ func (r *Renderer) collectBlended(b engine.RenderBundle, viewProj mat4, additive
 	for i := range r.meshStates {
 		if st := &r.meshStates[i]; st.drawable && st.overlay == overlayNone && wanted(&st.fp) {
 			draws = append(draws, blendedDraw{
-				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, writes: turnedOn(st.depthWrite), id: b.InstancedMeshes[i].ID, fp: st.fp,
+				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, writes: blendedWrites(&st.fp, st.depthWrite), id: b.InstancedMeshes[i].ID, fp: st.fp,
 			})
 		}
 	}
@@ -228,7 +234,7 @@ func (r *Renderer) collectBlended(b engine.RenderBundle, viewProj mat4, additive
 				bounds := b.Objects[i].Bounds
 				draws = append(draws, blendedDraw{
 					depth: pointDepth(viewProj, (bounds.MinX+bounds.MaxX)/2, (bounds.MinY+bounds.MaxY)/2, (bounds.MinZ+bounds.MaxZ)/2),
-					index: i, object: true, writes: turnedOn(b.Objects[i].DepthWrite), id: b.Objects[i].ID, fp: fp,
+					index: i, object: true, writes: blendedWrites(&fp, b.Objects[i].DepthWrite), id: b.Objects[i].ID, fp: fp,
 				})
 			}
 		}

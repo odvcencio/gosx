@@ -273,7 +273,14 @@ type RenderMaterial struct {
 	SheenColor     *[3]float64 `json:"sheenColor,omitempty"`
 	SheenRoughness *float64    `json:"sheenRoughness,omitempty"`
 	Transmission   float64     `json:"transmission,omitempty"`
-	Iridescence    float64     `json:"iridescence,omitempty"`
+	// Thickness is the length of the way through the glass, before the scale of the
+	// mesh. Over AttenuationDistance white light takes AttenuationColor, which is
+	// linear. Dispersion splits the colors.
+	Thickness           float64     `json:"thickness,omitempty"`
+	AttenuationDistance float64     `json:"attenuationDistance,omitempty"`
+	AttenuationColor    *[3]float64 `json:"attenuationColor,omitempty"`
+	Dispersion          float64     `json:"dispersion,omitempty"`
+	Iridescence         float64     `json:"iridescence,omitempty"`
 	// IridescenceIOR is the refractive index of the film, 1.3 by default.
 	// IridescenceThicknessMax is its thickness in nanometers, 400 by default.
 	IridescenceIOR          *float64 `json:"iridescenceIOR,omitempty"`
