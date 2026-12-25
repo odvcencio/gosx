@@ -534,3 +534,19 @@ func TestModelIRKeepsTheCallersRecords(t *testing.T) {
 		t.Error("loading a model wrote into the caller's object list")
 	}
 }
+
+// TestModelBrushedMetalKeepsItsStrength turns a brushed material in the file.
+// The rotation turns the highlight and leaves its strength alone.
+func TestModelBrushedMetalKeepsItsStrength(t *testing.T) {
+	for _, turn := range []float64{0, math.Pi / 4, math.Pi / 2, 3} {
+		frame := bundleModel(scene.ModelIR{Src: writeModel(func(doc *gltfedit.Document) {
+			index, primitive := 0, quad(doc, 1)
+			primitive.Material = &index
+			doc.Meshes = []gltfedit.Mesh{{Primitives: []gltfedit.Primitive{primitive}}}
+			setSection(doc, "materials", fmt.Sprintf(`[{"extensions":{"KHR_materials_anisotropy":{"anisotropyStrength":0.8,"anisotropyRotation":%g}}}]`, turn))
+		})})
+		if m := frame.Materials[frame.InstancedMeshes[0].MaterialIndex]; m.Anisotropy != 0.8 || m.AnisotropyRotation != turn {
+			t.Errorf("turned by %g: strength %g, rotation %g", turn, m.Anisotropy, m.AnisotropyRotation)
+		}
+	}
+}
