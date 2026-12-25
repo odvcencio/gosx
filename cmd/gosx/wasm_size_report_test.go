@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,6 +107,13 @@ func TestWasmImportClosureReportRanksAndChecksRuntimeBlocks(t *testing.T) {
 	}
 	if len(engine.BlockedImports) != 1 || engine.CheckBlockedImports() == nil {
 		t.Fatalf("engine report = %+v", engine)
+	}
+	engine, err = BuildWasmImportClosureReport("engine", []GoImportPackage{{ImportPath: "image/png"}, {ImportPath: "m31labs.dev/gosx/render/bundle"}, {ImportPath: "m31labs.dev/gosx/render/boardgpu"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"image/png", "m31labs.dev/gosx/render/bundle"}; !slices.Equal(engine.BlockedImports, want) {
+		t.Fatalf("engine blocked imports = %v, want %v", engine.BlockedImports, want)
 	}
 	islands, err := BuildWasmImportClosureReport("islands", []GoImportPackage{{ImportPath: "m31labs.dev/gosx/ir"}})
 	if err != nil {
