@@ -67,6 +67,18 @@ struct Scene {
   fogParams        : vec4<f32>, // rgb = fog color, w = density, zero for no fog
   displayParams    : vec4<f32>, // x = 1 + tone curve to apply here, or 0, y = exposure, z = encode sRGB
   probeSH          : array<vec4<f32>, 7>, // spherical harmonics, see probeLight in probe_light.go
+  probeInfo        : vec4<f32>, // x = how many environment probes, y = 1 when panoramaTexture holds their BRDF table
+  probeVolumes     : array<ProbeVolume, 4>,
+};
+
+// ProbeVolume is an environment probe: light that was captured at one point, for the
+// surfaces in a box.
+struct ProbeVolume {
+  influenceMinFade      : vec4<f32>, // w = how far inside the box the light is complete
+  influenceMaxIntensity : vec4<f32>,
+  projectionMinCube     : vec4<f32>, // box of the walls that reflections show, w = which cube of the arrays
+  projectionMax         : vec4<f32>,
+  positionMaxLod        : vec4<f32>,
 };
 
 struct Material {
@@ -91,7 +103,7 @@ struct Material {
 @group(0) @binding(0) var<uniform> scene             : Scene;
 @group(0) @binding(1) var          shadowMap         : texture_depth_2d_array;
 @group(0) @binding(2) var          shadowSampler     : sampler_comparison;
-@group(0) @binding(3) var          envCubeTexture    : texture_cube<f32>;
+@group(0) @binding(3) var          envCubeTexture    : texture_cube_array<f32>;
 @group(0) @binding(4) var          envCubeSampler    : sampler;
 // The light array is a storage buffer, not a fixed uniform array, so no
 // compile-time light cap exists. The fragment loop bounds itself with
@@ -100,8 +112,9 @@ struct Material {
 @group(0) @binding(6) var          panoramaTexture   : texture_2d<f32>;
 @group(0) @binding(7) var          panoramaSampler   : sampler;
 // With baked image light, envCubeTexture holds the radiance and panoramaTexture
-// the BRDF table.
-@group(0) @binding(8) var          irradianceTexture : texture_cube<f32>;
+// the BRDF table. The first cube of each array lights the whole scene, and the
+// others belong to the environment probes.
+@group(0) @binding(8) var          irradianceTexture : texture_cube_array<f32>;
 // 64 by 64 entries: roughness by the square root of 1 - NdotV. It holds one
 // entry until the scene has a rect-area light.
 @group(0) @binding(9) var<storage, read> rectLTCTable : array<RectLTCFit>;
@@ -568,16 +581,16 @@ fn fuzzAlbedo(cosine : f32, roughness : f32) -> f32 {
 fn fuzzSurroundings(N : vec3<f32>) -> vec3<f32> {
   if (scene.envParams.w > 0.0) { return samplePanorama(N, scene.envParams.w - 1.0) * scene.envParams.x; }
   if (scene.envParams.w < 0.0) {
-    return textureSampleLevel(irradianceTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0.0).rgb * scene.envParams.x;
+    return textureSampleLevel(irradianceTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0, 0.0).rgb * scene.envParams.x;
   }
-  return textureSampleLevel(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0.0).rgb * scene.envParams.x * scene.envParams.z;
+  return textureSampleLevel(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0, 0.0).rgb * scene.envParams.x * scene.envParams.z;
 }
 
 // coatReflection is the environment that the clear coat mirrors.
 fn coatReflection(direction : vec3<f32>, coatRoughness : f32) -> vec3<f32> {
   if (scene.envParams.w > 0.0) { return samplePanorama(direction, coatRoughness * (scene.envParams.w - 1.0)) * scene.envParams.x; }
   let level = coatRoughness * max(-scene.envParams.w - 1.0, 0.0);
-  let light = textureSampleLevel(envCubeTexture, envCubeSampler, rotateEnvY(direction, scene.envParams.y), level).rgb * scene.envParams.x;
+  let light = textureSampleLevel(envCubeTexture, envCubeSampler, rotateEnvY(direction, scene.envParams.y), 0, level).rgb * scene.envParams.x;
   if (scene.envParams.w < 0.0) { return light; }
   return light * scene.envParams.z;
 }
@@ -674,14 +687,87 @@ fn multiscatter(single : vec3<f32>, F0 : vec3<f32>, dfg : vec2<f32>) -> vec3<f32
 fn bakedLight(N : vec3<f32>, mirrored : vec3<f32>, baseColor : vec3<f32>, metalness : f32, roughness : f32,
     F0 : vec3<f32>, F90 : f32, specF0 : vec3<f32>, specF90 : f32, dfg : vec2<f32>) -> vec3<f32> {
   let maxLod = -scene.envParams.w - 1.0;
-  let irradiance = textureSampleLevel(irradianceTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0.0).rgb;
-  let radiance = textureSampleLevel(envCubeTexture, envCubeSampler, rotateEnvY(mirrored, scene.envParams.y), roughness * maxLod).rgb;
+  let irradiance = textureSampleLevel(irradianceTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0, 0.0).rgb;
+  let radiance = textureSampleLevel(envCubeTexture, envCubeSampler, rotateEnvY(mirrored, scene.envParams.y), 0, roughness * maxLod).rgb;
+  return splitSum(irradiance, radiance, baseColor, metalness, F0, F90, specF0, specF90, dfg) * scene.envParams.x;
+}
+
+// insideBox is the distance to the nearest side of a box, negative outside.
+fn insideBox(P : vec3<f32>, low : vec3<f32>, high : vec3<f32>) -> f32 {
+  let margin = min(P - low, high - P);
+  return min(margin.x, min(margin.y, margin.z));
+}
+
+// wallDistance is how far a ray goes along one axis to the wall of the box ahead.
+fn wallDistance(start : f32, ray : f32, low : f32, high : f32) -> f32 {
+  if (abs(ray) < 0.000001) { return 1.0e20; }
+  if (ray > 0.0) { return (high - start) / ray; }
+  return (low - start) / ray;
+}
+
+// probeRay turns a ray that leaves P toward the point that it hits on the walls, as
+// seen from where the probe was captured. Outside of the walls the ray stays.
+fn probeRay(P : vec3<f32>, ray : vec3<f32>, probe : ProbeVolume) -> vec3<f32> {
+  let low = probe.projectionMinCube.xyz;
+  let high = probe.projectionMax.xyz;
+  let edge = insideBox(P, low, high);
+  if (edge <= 0.0) { return ray; }
+  let reach = min(wallDistance(P.x, ray.x, low.x, high.x), min(wallDistance(P.y, ray.y, low.y, high.y), wallDistance(P.z, ray.z, low.z, high.z)));
+  let hit = P + reach * ray - probe.positionMaxLod.xyz;
+  let turned = hit * inverseSqrt(max(dot(hit, hit), 1.0e-12));
+  return mix(ray, turned, smoothstep(0.0, probe.influenceMinFade.w, edge));
+}
+
+// splitSum is the light from all around on a surface, from what a diffuse and a
+// mirroring surface get and an entry of the BRDF table.
+fn splitSum(irradiance : vec3<f32>, radiance : vec3<f32>, baseColor : vec3<f32>, metalness : f32,
+    F0 : vec3<f32>, F90 : f32, specF0 : vec3<f32>, specF90 : f32, dfg : vec2<f32>) -> vec3<f32> {
   let single = F0 * dfg.x + vec3<f32>(F90 * dfg.y);
   let dielectric = specF0 * dfg.x + vec3<f32>(specF90 * dfg.y);
   let reflected = dielectric + multiscatter(dielectric, specF0, dfg);
   let kD = (1.0 - max(reflected.x, max(reflected.y, reflected.z))) * (1.0 - metalness);
   let specular = radiance * single + irradiance * multiscatter(single, F0, dfg);
-  return (irradiance * baseColor * kD + specular) * scene.envParams.x;
+  return irradiance * baseColor * kD + specular;
+}
+
+// probeDFG reads the BRDF table of the probes. A scene with a panorama has no place
+// for one, so there it is the fit.
+fn probeDFG(NdotV : f32, roughness : f32) -> vec2<f32> {
+  if (scene.probeInfo.y > 0.0) { return bakedDFG(NdotV, roughness); }
+  return approximateDFG(NdotV, roughness);
+}
+
+// probeLight blends the light of the environment probes over the light from around.
+// Where the boxes of two probes overlap, they share the surface.
+fn probeLight(around : vec3<f32>, P : vec3<f32>, N : vec3<f32>, V : vec3<f32>, NdotV : f32, baseColor : vec3<f32>, metalness : f32, roughness : f32,
+    F0 : vec3<f32>, F90 : f32, specF0 : vec3<f32>, specF90 : f32, coat : f32, coatRoughness : f32, ao : f32) -> vec3<f32> {
+  var covered = 0.0;
+  var irradiance = vec3<f32>(0.0);
+  var radiance = vec3<f32>(0.0);
+  var coatRadiance = vec3<f32>(0.0);
+  let mirrored = reflect(-V, N);
+  for (var i = 0; i < i32(scene.probeInfo.x); i = i + 1) {
+    let probe = scene.probeVolumes[i];
+    let edge = insideBox(P, probe.influenceMinFade.xyz, probe.influenceMaxIntensity.xyz);
+    if (edge <= 0.0) { continue; }
+    let weight = smoothstep(0.0, probe.influenceMinFade.w, edge);
+    let strength = weight * probe.influenceMaxIntensity.w;
+    let cube = i32(probe.projectionMinCube.w);
+    let ray = probeRay(P, mirrored, probe);
+    covered = covered + weight;
+    irradiance = irradiance + textureSampleLevel(irradianceTexture, envCubeSampler, N, cube, 0.0).rgb * strength;
+    radiance = radiance + textureSampleLevel(envCubeTexture, envCubeSampler, ray, cube, roughness * probe.positionMaxLod.w).rgb * strength;
+    if (coat > 0.0) {
+      coatRadiance = coatRadiance + textureSampleLevel(envCubeTexture, envCubeSampler, ray, cube, coatRoughness * probe.positionMaxLod.w).rgb * strength;
+    }
+  }
+  if (covered <= 0.0) { return around; }
+  var light = splitSum(irradiance, radiance, baseColor, metalness, F0, F90, specF0, specF90, probeDFG(NdotV, roughness));
+  if (coat > 0.0) {
+    let coatDFG = probeDFG(NdotV, coatRoughness);
+    light = mix(light, coatRadiance, (0.04 * coatDFG.x + coatDFG.y) * coat);
+  }
+  return around * max(1.0 - covered, 0.0) + light * ao / max(covered, 1.0);
 }
 
 // Point light distance falloff: the inverse power of the decay. A light with a
@@ -1378,9 +1464,9 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   // applies it once.
   let envDiffuse = ambientAround(N.y);
   let ambient = (envDiffuse * bodyColor + ambientAround(-N.y) * thinBody) * ao;
-  let cubeDiffuse = textureSample(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y)).rgb * (bodyColor + thinBody) * kD;
+  let cubeDiffuse = textureSample(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y), 0).rgb * (bodyColor + thinBody) * kD;
   let envReflect = rotateEnvY(mirrorRay, scene.envParams.y);
-  let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);
+  let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect, 0).rgb * F * (1.0 - roughness * 0.65);
   let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;
   var color = direct + ambient + cubeIBL + emissive;
   var around = ambient + cubeIBL;
@@ -1399,18 +1485,25 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   }
   if (coat > 0.0) {
     let mirrored = (envDiffuse + coatReflection(reflect(-V, coatN), coatRoughness)) * ao;
-    color = color + (mirrored - around) * coatEdge;
+    let coated = (mirrored - around) * coatEdge;
+    color = color + coated;
+    around = around + coated;
   }
   if (transmission > 0.0) {
     let glassEdge = fresnelRoughness(NdotV, specF0, specF90, roughness);
     if (scene.envParams.z == 0.0 && scene.envParams.w == 0.0) {
       // An environment image has its reflection above. Without one, glass mirrors
       // the ambient light.
-      color = color + transmission * glassEdge * surroundings(reflect(-V, N), roughness) * ao;
+      let mirrored = transmission * glassEdge * surroundings(reflect(-V, N), roughness) * ao;
+      color = color + mirrored;
+      around = around + mirrored;
     }
     var depth = material.glass.x * in.glassScale;
     if (hasLayerMap(MAPPED_THICKNESS)) { depth = depth * readLayerMap(MAPPED_THICKNESS, in.uv).g; }
     color = color + transmission * (vec3<f32>(1.0) - glassEdge) * throughGlass(in.worldPos, N, V, roughness, depth);
+  }
+  if (scene.probeInfo.x > 0.0) {
+    color = color - around + probeLight(around, in.worldPos, N, V, NdotV, bodyColor + thinBody, metalness, roughness, F0, F90, specF0, specF90, coat, coatRoughness, ao);
   }
   // Rim: light at the silhouette, on top of the lit surface.
   if (material.rimLight.w > 0.0) {

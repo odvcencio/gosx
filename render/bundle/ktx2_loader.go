@@ -24,48 +24,8 @@ func (r *Renderer) LoadKTX2Texture(data []byte) (*textureResources, error) {
 		}
 		return nil, fmt.Errorf("bundle.LoadKTX2Texture: unmapped VkFormat %d", img.Format)
 	}
-	if img.Width <= 0 || img.Height <= 0 || len(img.Levels) == 0 {
-		return nil, fmt.Errorf("bundle.LoadKTX2Texture: invalid texture geometry %dx%d with %d levels", img.Width, img.Height, len(img.Levels))
-	}
-	if img.Faces != 1 && img.Faces != 6 {
-		return nil, fmt.Errorf("bundle.LoadKTX2Texture: invalid face count %d, want 1 or 6", img.Faces)
-	}
-	if img.Faces == 6 {
-		if img.Width != img.Height {
-			return nil, fmt.Errorf("bundle.LoadKTX2Texture: cubemap faces must be square, got %dx%d", img.Width, img.Height)
-		}
-		if img.Depth > 1 {
-			return nil, fmt.Errorf("bundle.LoadKTX2Texture: 3D cubemaps are not supported, depth %d", img.Depth)
-		}
-	}
-	maxMips := ktx2MaxMipLevels(img.Width, img.Height, max(1, img.Depth))
-	if len(img.Levels) > maxMips {
-		return nil, fmt.Errorf("bundle.LoadKTX2Texture: %d mip levels exceed maximum %d for %dx%dx%d", len(img.Levels), maxMips, img.Width, img.Height, max(1, img.Depth))
-	}
-	// Preflight every level before allocating GPU storage: a container
-	// declaring a large image with a short payload must fail here, not
-	// after CreateTexture has allocated backing storage from the
-	// declared dimensions. Size products use uint64 with overflow
-	// checks so a hostile header cannot wrap them.
-	for level, mip := range img.Levels {
-		wantW, wantH := ktx2MipExtent(img.Width, level), ktx2MipExtent(img.Height, level)
-		if mip.Width != wantW || mip.Height != wantH {
-			return nil, fmt.Errorf("bundle.LoadKTX2Texture: mip level %d dimensions %dx%d do not match expected %dx%d", level, mip.Width, mip.Height, wantW, wantH)
-		}
-		rowPitch := mip.RowPitch(img.Format)
-		rowsPerImage := mip.BlockRows(img.Format)
-		if rowPitch <= 0 || rowsPerImage <= 0 {
-			return nil, fmt.Errorf("bundle.LoadKTX2Texture: unsupported upload layout for VkFormat %d", img.Format)
-		}
-		sliceBytes, ok := checkedMul64(uint64(rowPitch), uint64(rowsPerImage))
-		if !ok {
-			return nil, fmt.Errorf("bundle.LoadKTX2Texture: level %d size overflow", level)
-		}
-		need, ok2 := checkedMul64(sliceBytes, checkedMul3(uint64(max(1, mip.Depth)), uint64(max(1, mip.Layers)), uint64(max(1, mip.Faces))))
-		if !ok2 || need > uint64(len(mip.Bytes)) {
-			return nil, fmt.Errorf("bundle.LoadKTX2Texture: level %d has %d bytes, need at least %d",
-				level, len(mip.Bytes), need)
-		}
+	if err := checkKTX2(img); err != nil {
+		return nil, err
 	}
 
 	tex, err := r.device.CreateTexture(gpu.TextureDesc{
@@ -231,6 +191,54 @@ func ktx2TextureDimension(img *ktx2.Image) gpu.TextureDimension {
 		return gpu.TextureDimension3D
 	}
 	return gpu.TextureDimension2D
+}
+
+// checkKTX2 compares the sizes that the file declares with the data it holds.
+func checkKTX2(img *ktx2.Image) error {
+	if img.Width <= 0 || img.Height <= 0 || len(img.Levels) == 0 {
+		return fmt.Errorf("bundle.LoadKTX2Texture: invalid texture geometry %dx%d with %d levels", img.Width, img.Height, len(img.Levels))
+	}
+	if img.Faces != 1 && img.Faces != 6 {
+		return fmt.Errorf("bundle.LoadKTX2Texture: invalid face count %d, want 1 or 6", img.Faces)
+	}
+	if img.Faces == 6 {
+		if img.Width != img.Height {
+			return fmt.Errorf("bundle.LoadKTX2Texture: cubemap faces must be square, got %dx%d", img.Width, img.Height)
+		}
+		if img.Depth > 1 {
+			return fmt.Errorf("bundle.LoadKTX2Texture: 3D cubemaps are not supported, depth %d", img.Depth)
+		}
+	}
+	maxMips := ktx2MaxMipLevels(img.Width, img.Height, max(1, img.Depth))
+	if len(img.Levels) > maxMips {
+		return fmt.Errorf("bundle.LoadKTX2Texture: %d mip levels exceed maximum %d for %dx%dx%d", len(img.Levels), maxMips, img.Width, img.Height, max(1, img.Depth))
+	}
+	// Preflight every level before allocating GPU storage: a container
+	// declaring a large image with a short payload must fail here, not
+	// after CreateTexture has allocated backing storage from the
+	// declared dimensions. Size products use uint64 with overflow
+	// checks so a hostile header cannot wrap them.
+	for level, mip := range img.Levels {
+		wantW, wantH := ktx2MipExtent(img.Width, level), ktx2MipExtent(img.Height, level)
+		if mip.Width != wantW || mip.Height != wantH {
+			return fmt.Errorf("bundle.LoadKTX2Texture: mip level %d dimensions %dx%d do not match expected %dx%d", level, mip.Width, mip.Height, wantW, wantH)
+		}
+		rowPitch := mip.RowPitch(img.Format)
+		rowsPerImage := mip.BlockRows(img.Format)
+		if rowPitch <= 0 || rowsPerImage <= 0 {
+			return fmt.Errorf("bundle.LoadKTX2Texture: unsupported upload layout for VkFormat %d", img.Format)
+		}
+		sliceBytes, ok := checkedMul64(uint64(rowPitch), uint64(rowsPerImage))
+		if !ok {
+			return fmt.Errorf("bundle.LoadKTX2Texture: level %d size overflow", level)
+		}
+		need, ok2 := checkedMul64(sliceBytes, checkedMul3(uint64(max(1, mip.Depth)), uint64(max(1, mip.Layers)), uint64(max(1, mip.Faces))))
+		if !ok2 || need > uint64(len(mip.Bytes)) {
+			return fmt.Errorf("bundle.LoadKTX2Texture: level %d has %d bytes, need at least %d",
+				level, len(mip.Bytes), need)
+		}
+	}
+	return nil
 }
 
 func ktx2DepthOrArrayLayers(img *ktx2.Image) int {

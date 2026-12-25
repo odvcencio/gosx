@@ -75,7 +75,7 @@ func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {
 func TestEveryRenderBundleFieldIsDrawnOrReported(t *testing.T) {
 	listed := strings.Fields(
 		// Drawn, with the parts that are not drawn reported.
-		"Background Camera Lights Environment Materials Objects InstancedMeshes Points Labels Sprites ComputeParticles Surfaces Passes " +
+		"Background Camera Lights Environment EnvironmentProbes Materials Objects InstancedMeshes Points Labels Sprites ComputeParticles Surfaces Passes " +
 			"WorldPositions WorldColors WorldNormals WorldUVs Animations PostEffects " +
 			// Reported when present.
 			"Lines HTML MeshObjects " +

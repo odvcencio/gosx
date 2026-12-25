@@ -985,7 +985,7 @@ var litDivergentTerms = []divergentTerm{
 		id:      "environment-specular-roughness-factor",
 		effect:  "Follows from the row above. A rough native surface reflects a registered cube through a linear falloff instead of a prefiltered mip level, so a poster reads glossier than a split-sum fit would.",
 		verdict: "Record only. The factor is not defensible on its own, and neither is deleting it while the cube has no prefiltered levels. It retires when a prefiltered cube and a BRDF lookup table land, which is the same work that closes the row above.",
-		goLine:  "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);",
+		goLine:  "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect, 0).rgb * F * (1.0 - roughness * 0.65);",
 		jsLine:  "var color = ambient + Lo + emission;",
 	},
 	{
@@ -1556,7 +1556,7 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer replaces the underived roughness factor without updating the ledger",
 		side:    "go",
-		from:    "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);",
+		from:    "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect, 0).rgb * F * (1.0 - roughness * 0.65);",
 		to:      "let envSpecular = textureSampleLevel(envCubeTexture, envCubeSampler, envReflect, roughness * 6.0).rgb * F;",
 		wantRow: "environment-specular-roughness-factor",
 	},

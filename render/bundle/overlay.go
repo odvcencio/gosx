@@ -81,7 +81,7 @@ func (r *Renderer) prepareOverlays(b engine.RenderBundle) error {
 		}); err != nil {
 			return err
 		}
-		if err := r.bindLitVariant(v, name, b.Environment); err != nil {
+		if err := r.bindLitVariant(v, name, b.Environment, b.EnvironmentProbes); err != nil {
 			return err
 		}
 	}

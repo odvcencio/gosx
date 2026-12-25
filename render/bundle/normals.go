@@ -78,7 +78,7 @@ func (r *Renderer) prepareLitTarget(t *litTarget, b engine.RenderBundle, wanted 
 	}); err != nil {
 		return err
 	}
-	return r.bindLitVariant(&t.litVariant, t.name, b.Environment)
+	return r.bindLitVariant(&t.litVariant, t.name, b.Environment, b.EnvironmentProbes)
 }
 
 func (r *Renderer) drawsSolidMesh(b engine.RenderBundle) bool {

@@ -201,8 +201,8 @@ func TestEnvironmentMapRebuildsLitBindGroupWithCubeView(t *testing.T) {
 		t.Fatalf("lit bind group entries = %d, want 14", len(bg.desc.Entries))
 	}
 	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
-	if view.desc.Dimension != gpu.TextureViewDimensionCube {
-		t.Fatalf("environment view dimension = %v, want cube", view.desc.Dimension)
+	if view.desc.Dimension != gpu.TextureViewDimensionCubeArray {
+		t.Fatalf("environment view dimension = %v, want an array of cubes", view.desc.Dimension)
 	}
 }
 

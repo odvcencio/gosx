@@ -2800,6 +2800,9 @@ type sceneLighting struct {
 	behindLevels float32
 	irradiance   textureBinding
 	probeSH      [7][4]float32
+	// probeInfo and probeVolumes describe the environment probes.
+	probeInfo    [4]float32
+	probeVolumes [4]probeVolume
 	shadow       *Texture
 	shadowLayer  int
 
@@ -2886,6 +2889,10 @@ const sceneUniformSizeWithDisplay = 512
 
 // sceneUniformSizeWithProbes adds the seven vec4 of the light probes at 512.
 const sceneUniformSizeWithProbes = 624
+
+// sceneUniformSizeWithVolumes adds the environment probes at 624: a vec4 and four
+// volumes of five vec4.
+const sceneUniformSizeWithVolumes = 960
 
 // staticShadowLayer is the array layer of the shadow map that holds the static
 // layer. It follows the three cascade layers.
@@ -2986,6 +2993,12 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			if offset+sceneUniformSizeWithProbes <= len(buf.data) {
 				for i := range state.probeSH {
 					state.probeSH[i] = readVec4At(buf.data, offset+512+i*16)
+				}
+			}
+			if offset+sceneUniformSizeWithVolumes <= len(buf.data) {
+				state.probeInfo = readVec4At(buf.data, offset+624)
+				for i := range state.probeVolumes {
+					state.probeVolumes[i] = readProbeVolume(buf.data, offset+640+i*80)
 				}
 			}
 		case 5:
@@ -3860,10 +3873,8 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		}
 	}
 
-	// The emissive term is added after the light, so a dark face still glows.
-	color = add3(color, emissive)
-
 	// Glass shows the scene behind it.
+	var shown [3]float32
 	if transmission > 0 {
 		glassEdge := fresnelSchlickRoughness(specF0, specF90, NdotV, roughness)
 		var mirrored [3]float32
@@ -3874,9 +3885,19 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		}
 		through := p.throughGlass(f.world, N, V, roughness, m.mappedThickness(f.uv))
 		for i := range color {
-			color[i] += float32(transmission * (float32(glassEdge[i]*mirrored[i]*ao) + float32((1-glassEdge[i])*through[i])))
+			color[i] += float32(transmission * float32(glassEdge[i]*mirrored[i]*ao))
+			shown[i] = float32(transmission * float32((1-glassEdge[i])*through[i]))
 		}
 	}
+
+	if l.probeInfo[0] > 0 {
+		around := subVec3(color, direct)
+		color = add3(direct, l.probeLight(around, f.world, N, V, NdotV, evenBody, f0, f90, specF0, specF90, metalness, roughness, coat.strength, coat.roughness, ao))
+	}
+
+	// The emissive term is added after the light, so a dark face still glows.
+	color = add3(color, emissive)
+	color = add3(color, shown)
 
 	// Rim: light at the silhouette, on top of the lit surface.
 	if rim := m.rimLight; rim[3] > 0 {

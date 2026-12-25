@@ -157,7 +157,10 @@ type Renderer struct {
 	// 1x1 white fallback texture bound when a material has no Texture URL.
 	fallbackTexture     *textureResources
 	fallbackCubeTexture *textureResources
-	envBindGroupKey     string
+	imageProbes         imageProbes
+	// probeSets counts how often imageProbes was filled.
+	probeSets       int
+	envBindGroupKey string
 
 	// GPU-driven culling pipeline + layout. Per-mesh resources live in
 	// cullCache.
@@ -776,6 +779,7 @@ func (r *Renderer) Destroy() {
 		r.shadowTex = nil
 	}
 	r.destroyLocalShadows()
+	r.imageProbes.release()
 	if r.sceneUniformBuf != nil {
 		r.sceneUniformBuf.Destroy()
 	}
@@ -956,7 +960,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if b.Camera.Mode == "orthographic" {
 		orthographic = 1
 	}
-	env, err := r.environment(b.Environment)
+	env, err := r.environment(b.Environment, b.EnvironmentProbes)
 	if err != nil {
 		return err
 	}
@@ -982,6 +986,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		staticParams:        staticParams,
 		fogParams:           fogParams(b.Environment),
 		displayParams:       r.displayParams(b),
+		imageProbes:         r.probeBlock(env, b.EnvironmentProbes),
 		probes:              resolveProbeLight(b, env.levels != 0 || strings.TrimSpace(b.Environment.EnvMap) != ""),
 	}))
 	for i := 0; i < cascadeCount; i++ {
@@ -2517,10 +2522,17 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 	if r.local.texture == nil {
 		localMap = r.shadowArrayView
 	}
+	radiance, irradiance, panorama := env.cube.cubeArrayView(), env.irradiance.cubeArrayView(), env.panorama.view
+	if env.probes != nil {
+		radiance, irradiance = env.probes.radiance.view, env.probes.irradiance.view
+		if env.levels == 0 {
+			panorama = env.probes.brdf.view
+		}
+	}
 	// Without glass no shader reads the copy of the scene, so any texture will do.
 	behind, sampler := r.glassView, r.glassSampler
 	if behind == nil {
-		behind, sampler = env.panorama.view, r.panoramaSampler
+		behind, sampler = panorama, r.panoramaSampler
 	}
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
@@ -2528,12 +2540,12 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 			{Binding: 0, Buffer: r.sceneUniformBuf, Size: sceneUniformSize},
 			{Binding: 1, TextureView: r.shadowArrayView},
 			{Binding: 2, Sampler: r.shadowSampler},
-			{Binding: 3, TextureView: env.cube.view},
+			{Binding: 3, TextureView: radiance},
 			{Binding: 4, Sampler: r.materialSampler},
 			{Binding: 5, Buffer: r.lightStorageBuf, Size: r.lightStorageCap * lightRecordSize},
-			{Binding: 6, TextureView: env.panorama.view},
+			{Binding: 6, TextureView: panorama},
 			{Binding: 7, Sampler: r.panoramaSampler},
-			{Binding: 8, TextureView: env.irradiance.view},
+			{Binding: 8, TextureView: irradiance},
 			{Binding: 9, Buffer: r.rectTableBuf, Size: r.rectTableSize},
 			{Binding: 10, TextureView: localMap},
 			{Binding: 11, Buffer: r.local.records, Size: maxLocalShadowMaps * localShadowRecordSize},
@@ -2548,12 +2560,13 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 // (viewProj + 3 cascade lightViewProjs) = 256, plus 9 vec4 = 144 -> 400 bytes,
 // plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes,
 // plus the fog vec4 at 480 and the display vec4 at 496 -> 512 bytes, plus the
-// seven vec4 of the light probes at 512 -> 624 bytes.
+// seven vec4 of the light probes at 512 -> 624 bytes, plus the environment probes:
+// a vec4 at 624 and four volumes of five vec4 -> 960 bytes.
 //
 // lightParams was appended at 384, the static layer lanes at 400, fog at 480,
 // displayParams at 496 and the probes at 512. Every earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
 // activeLighting needs one added read and no edit to an existing one.
-const sceneUniformSize = 624
+const sceneUniformSize = 960
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2592,6 +2605,7 @@ type sceneUniformBlock struct {
 	// surfaces do so for their texture alone.
 	displayParams [4]float32
 	probes        probeLight
+	imageProbes   environmentProbeBlock
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2619,6 +2633,7 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	putFloat32s(out[base+224:base+240], s.fogParams[:])
 	putFloat32s(out[base+240:base+256], s.displayParams[:])
 	putFloat32s(out[base+256:base+368], s.probes[:])
+	s.imageProbes.pack(out[base+368:])
 	return out
 }
 

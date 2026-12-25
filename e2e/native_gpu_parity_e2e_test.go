@@ -292,6 +292,16 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	// The same balls under baked image light, bright on one side.
 	baked := reflected
 	baked.Environment.EnvironmentMap, baked.Environment.IBL = "", bakedStudio(t)
+	// Two rooms with image light of their own, which share the middle ball.
+	rooms := baked
+	rooms.Environment.IBL = scene.EnvironmentIBL{}
+	dim := 0.6
+	studio := bakedStudio(t)
+	rooms.Environment.Probes = []scene.EnvironmentProbe{
+		{ID: "left", Position: scene.Vec3(-1.5, 0.5, 0), IBL: studio, Influence: scene.ProbeBounds{Min: scene.Vec3(-2.3, -2, -2), Max: scene.Vec3(0.4, 2, 2)}},
+		{ID: "right", Position: scene.Vec3(1.5, -0.5, 1), IBL: studio, BlendDistance: 0.8, Intensity: &dim, Influence: scene.ProbeBounds{Min: scene.Vec3(-0.5, -2, -2), Max: scene.Vec3(3, 2, 2)},
+			Projection: &scene.ProbeBounds{Min: scene.Vec3(-1, -1, -3), Max: scene.Vec3(4, 3, 3)}},
+	}
 	// And under a light probe, with every band in use.
 	probes := reflected
 	probes.Environment.EnvironmentMap = ""
@@ -490,7 +500,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.InstancedMesh{ID: "wax", Count: 2, Geometry: scene.BoxGeometry{Width: 0.6, Height: 0.6, Depth: 0.6}, Material: scene.StandardMaterial{Color: "#ff6040", Subsurface: 0.8},
 			Positions: []scene.Vector3{{X: 1.6, Y: 0.8}, {X: 1.9, Y: -0.6, Z: -0.5}}})
 
-	return []nativeGPUFixture{{"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	return []nativeGPUFixture{{"rooms", rooms}, {"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 // nativeGPUPaintedModel writes a square whose corners differ in color and opacity.

@@ -31,7 +31,7 @@ var Native = map[Feature]NativeNote{
 	FeatureComputeParts:              {NativePartial, "a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes, alpha blending and fog are ignored"},
 	FeatureElioVFX:                   {NativeUnsupported, "the particle fountain is not simulated or drawn"},
 	FeatureEnvironmentMap:            {NativePartial, "PNG, JPEG, HDR and KTX2 images light the scene; WebP and AVIF images are replaced by colors made from the file name"},
-	FeatureEnvironmentProbes:         {NativeUnsupported, "no probe data is loaded or blended"},
+	FeatureEnvironmentProbes:         {NativePartial, "probes light their boxes beside baked image light, a panorama or ambient colors; beside a cube environment map they are ignored"},
 	FeatureGlobalIllumination:        {NativeUnsupported, "surfaces get no light from other surfaces"},
 	FeatureGPUBVH:                    {NativeUnsupported, "no triangle tree is built, because nothing traces rays"},
 	FeatureGPUCull:                   {NativePartial, "a built-in kernel culls instances; an authored kernel is ignored"},

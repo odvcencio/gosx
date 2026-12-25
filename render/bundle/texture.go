@@ -37,6 +37,8 @@ type textureResources struct {
 	mipLevelCount       int
 	// image is true for a decoded picture, and false for a KTX2 file.
 	image bool
+	// arrayView is the view of cubeArrayView.
+	arrayView gpu.TextureView
 }
 
 // checkerBytes generates a size×size sRGB checkerboard as RGBA8 bytes. Used
@@ -131,6 +133,7 @@ func (r *Renderer) evictTextureCacheEntries(key string) {
 	r.clearPlaceholder(key)
 	r.dropSpriteImage(key)
 	r.dropLayerMaps(key)
+	r.imageProbes.forget(key)
 	for _, k := range []string{key, materialTextureCacheKey(key, true)} {
 		if old := r.textureCache[k]; old != nil && old.tex != nil {
 			old.tex.Destroy()

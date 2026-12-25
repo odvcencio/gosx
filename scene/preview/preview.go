@@ -383,6 +383,9 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			SphericalHarmonics: frame.Environment.IBL.SphericalHarmonics,
 		}
 	}
+	probes, notes := environmentProbes(ir.Environment.Probes, textures.resolve)
+	frame.EnvironmentProbes = probes
+	frame.Diagnostics = append(frame.Diagnostics, notes...)
 	for _, object := range ir.Objects {
 		moveObject(&object, opts.Time)
 		object.ParentMatrix = parentMatrix(object.ParentNode, object.ParentMatrix)

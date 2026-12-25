@@ -79,9 +79,15 @@ func TestWave3ARenderJSONComputeGraphsEnvironmentAndShaderLib(t *testing.T) {
 		t.Fatalf("expected scene.preview.environment_fields_ignored diagnostic, got: %+v", result.Bundle.Diagnostics)
 	}
 	msg := result.Bundle.Diagnostics[idxEnv].Message
-	for _, field := range []string{"autoExposure", "clusteredLighting", "crowds", "haze", "ibl", "lightModel", "ocean", "probes", "sky", "terrain", "wind"} {
+	for _, field := range []string{"autoExposure", "clusteredLighting", "crowds", "haze", "ibl", "lightModel", "ocean", "sky", "terrain", "wind"} {
 		if !strings.Contains(msg, field) {
 			t.Errorf("ignored environment diagnostic missing %q: %s", field, msg)
 		}
+	}
+	// The probe of the document names no BRDF model.
+	if !slices.ContainsFunc(result.Bundle.Diagnostics, func(d engine.RenderDiagnostic) bool {
+		return d.Code == "scene.preview.environment_probe_ignored" && d.Target == "p1"
+	}) {
+		t.Errorf("the unusable probe is not reported: %+v", result.Bundle.Diagnostics)
 	}
 }
