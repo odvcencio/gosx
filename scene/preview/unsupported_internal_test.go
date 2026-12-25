@@ -335,6 +335,9 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 			if slices.Contains(paired, name) && !(record.name == "object" && len(name) == 1) || record.name+name == "lightKind" {
 				continue
 			}
+			if record.name == "object" && (strings.HasPrefix(name, "Shift") || strings.HasPrefix(name, "Drift")) {
+				continue // TestMovingMeshes covers these.
+			}
 			t.Run(record.name+"/"+name, func(t *testing.T) {
 				t.Parallel()
 				ir, base := probeScene(), base

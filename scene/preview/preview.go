@@ -318,7 +318,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	if frame.Background == "" {
 		frame.Background = "#0b0b0d"
 	}
-	groupMatrices, groupError := ir.ParentWorldMatrices(opts.Time)
+	groupMatrices, groupError := parentMatrices(ir, opts.Time)
 	if groupError != nil {
 		frame.Diagnostics = append(frame.Diagnostics, engine.RenderDiagnostic{Severity: "error", Code: "scene-group-invalid", Backend: "native", Message: groupError.Error()})
 		return frame
@@ -384,6 +384,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 		}
 	}
 	for _, object := range ir.Objects {
+		moveObject(&object, opts.Time)
 		object.ParentMatrix = parentMatrix(object.ParentNode, object.ParentMatrix)
 		vertices := objectVertices(object.Vertices)
 		if diagnostic, ok := meshDiagnostic(vertices, object.Kind, object.ID, object.VerticesURL); ok {

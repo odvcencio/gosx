@@ -164,6 +164,9 @@ func modelTemplate(model scene.ModelIR) scene.ObjectIR {
 	template.X, template.Y, template.Z = 0, 0, 0
 	template.RotationX, template.RotationY, template.RotationZ = 0, 0, 0
 	template.ScaleX, template.ScaleY, template.ScaleZ = 0, 0, 0
+	// The browser moves the lines of a file by the settings in the file only.
+	template.SpinX, template.SpinY, template.SpinZ = 0, 0, 0
+	template.ShiftX, template.ShiftY, template.ShiftZ = 0, 0, 0
 	return template
 }
 

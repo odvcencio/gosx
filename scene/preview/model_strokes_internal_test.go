@@ -203,3 +203,16 @@ func TestModelVertexColorsAreReported(t *testing.T) {
 		t.Errorf("reports: painted %v, plain %v", painted.Bundle.Diagnostics, plain.Bundle.Diagnostics)
 	}
 }
+
+// TestModelLinesSpinByTheirExtras: a file may turn its lines over time, and a model
+// adds no motion of its own to them.
+func TestModelLinesSpinByTheirExtras(t *testing.T) {
+	pathOf := func(extras string, seconds float64) engine.RenderBundle {
+		src := strokeModel(3, func(_ *gltfedit.Document, primitive *gltfedit.Primitive) { primitive.Extras = []byte(extras) })
+		return BundleIR(scene.SceneIR{Models: []scene.ModelIR{{ObjectIR: scene.ObjectIR{ID: "m", X: 5, SpinX: 1, ShiftX: 1}, Src: src}}}, Options{Time: seconds})
+	}
+	turned, spun := pathOf(`{"rotationZ":1.5}`, 0), pathOf(`{"rotationZ":0.5,"spinZ":0.5}`, 2)
+	if len(turned.WorldPositions) == 0 || !near(spun.WorldPositions, turned.WorldPositions) {
+		t.Errorf("after two seconds the lines are at %v, want %v", spun.WorldPositions, turned.WorldPositions)
+	}
+}
