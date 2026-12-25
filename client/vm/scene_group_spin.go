@@ -33,6 +33,7 @@ func sceneGroupWorldMatrices(props map[string]any, seconds float64) (map[string]
 		g.ScaleY = numberFromAny(r["scaleY"], 0)
 		g.ScaleZ = numberFromAny(r["scaleZ"], 0)
 		g.ParentMatrix = numberSliceFromAny(r["parentMatrix"])
+		g.Rest = numberSliceFromAny(r["rest"])
 	}
 	return scenehierarchy.WorldMatrices(groups, seconds)
 }

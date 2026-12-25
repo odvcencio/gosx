@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"m31labs.dev/gosx/motion"
+	"m31labs.dev/gosx/scene"
 )
 
 func TestSceneParentMatrixAppliesOutsideLeafLiveMotion(t *testing.T) {
@@ -178,5 +179,30 @@ func TestGroupSpinSharedBundleDoesNotBakeAnimatedParent(t *testing.T) {
 	}
 	if nodes[0].Props["parentMatrix"] != nil {
 		t.Fatal("rendering modified the authored node")
+	}
+}
+
+// A lamp or a sprite on a spinning mesh is authored in the world, and moves only
+// by what the mesh has moved since. A free sprite stands where both belong.
+func TestNodesOnAMeshArePlacedOnce(t *testing.T) {
+	for _, seconds := range []float64{0, 1, 2} {
+		angle := 0.5 + seconds*math.Pi/2
+		place := scene.Vec3(5+2*math.Cos(angle), 2*math.Sin(angle), 0)
+		props := scene.Props{Graph: scene.NewGraph(scene.Sprite{ID: "free", Src: "/flame.png", Position: place}, scene.Mesh{
+			ID: "post", Position: scene.Vec3(5, 0, 0), Rotation: scene.Rotate(0, 0, 0.5), Spin: scene.Euler{Z: math.Pi / 2},
+			Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: 1}, Material: scene.FlatMaterial{Color: "#ffffff"},
+			Children: []scene.Node{
+				scene.PointLight{ID: "lamp", Position: scene.Vec3(2, 0, 0), Intensity: 1},
+				scene.Sprite{ID: "flame", Src: "/flame.png", Position: scene.Vec3(2, 0, 0)},
+			},
+		})}.LegacyProps()
+		bundle := buildRenderBundle(props, nil, 320, 240, seconds, newSpinScratch())
+		if len(bundle.Diagnostics) > 0 || len(bundle.Lights) != 1 || len(bundle.Sprites) != 2 {
+			t.Fatalf("lights = %v, sprites = %v, diagnostics = %v", bundle.Lights, bundle.Sprites, bundle.Diagnostics)
+		}
+		light := bundle.Lights[0]
+		assertPointNear(t, point3{X: light.X, Y: light.Y, Z: light.Z}, point3{X: place.X, Y: place.Y, Z: place.Z}, 1e-12)
+		a, b := bundle.Sprites[0].Position, bundle.Sprites[1].Position
+		assertPointNear(t, point3{X: a.X, Y: a.Y}, point3{X: b.X, Y: b.Y}, 1e-9)
 	}
 }
