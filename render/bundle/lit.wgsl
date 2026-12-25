@@ -44,7 +44,7 @@ struct Material {
   specularParams : vec4<f32>, // xyz = effective dielectric F0, w = F90
   emissionColor  : vec4<f32>, // rgb = authored emissive color, w = 1 when there is one
   rimLight       : vec4<f32>, // rgb = linear color times strength, w = power
-  specularAA     : vec4<f32>, // x = variance, y = threshold, zw free
+  specularAA     : vec4<f32>, // x = variance, y = threshold, z = clear coat roughness, w free
 };
 
 @group(0) @binding(0) var<uniform> scene             : Scene;
@@ -334,6 +334,31 @@ fn geometrySmith(NdotV : f32, NdotL : f32, roughness : f32) -> f32 {
 fn fresnelSchlick(F0 : vec3<f32>, F90 : f32, VdotH : f32) -> vec3<f32> {
   let k = pow(clamp(1.0 - VdotH, 0.0, 1.0), 5.0);
   return F0 + (vec3<f32>(F90) - F0) * k;
+}
+
+// coatLobe is the highlight of the clear coat, a second GGX layer, before its
+// Fresnel term. It follows the surface without the normal map.
+fn coatLobe(N : vec3<f32>, V : vec3<f32>, L : vec3<f32>, H : vec3<f32>, NdotL : f32, coatRoughness : f32) -> f32 {
+  let roughness = max(coatRoughness, 0.06);
+  let a = roughness * roughness;
+  let a2 = a * a;
+  let nv = max(dot(N, V), 0.0);
+  let nl = max(dot(N, L), 0.0);
+  let lv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+  let ll = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+  let visibility = 0.5 / max(lv + ll, 1e-5);
+  var weight = 0.0;
+  if (NdotL > 0.0001) { weight = min(nl / max(NdotL, 0.01), 4.0); }
+  return distributionGGX(dot(N, H), roughness) * visibility * weight;
+}
+
+// coatReflection is the environment that the clear coat mirrors.
+fn coatReflection(direction : vec3<f32>, coatRoughness : f32) -> vec3<f32> {
+  if (scene.envParams.w > 0.0) { return samplePanorama(direction, coatRoughness * (scene.envParams.w - 1.0)) * scene.envParams.x; }
+  let level = coatRoughness * max(-scene.envParams.w - 1.0, 0.0);
+  let light = textureSampleLevel(envCubeTexture, envCubeSampler, rotateEnvY(direction, scene.envParams.y), level).rgb * scene.envParams.x;
+  if (scene.envParams.w < 0.0) { return light; }
+  return light * scene.envParams.z;
 }
 
 // specularRoughness widens the highlight where the normal turns fast from pixel
@@ -833,6 +858,19 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   if (scene.envParams.w < 0.0) { dfg = bakedDFG(NdotV, roughness); }
   let energy = vec3<f32>(1.0) + F0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
 
+  // The clear coat mirrors coatEdge of the light around the surface.
+  let coat = clamp(material.physicalParams.x, 0.0, 1.0);
+  let coatRoughness = clamp(material.specularAA.z, 0.04, 1.0);
+  var coatN = geomN;
+  if (backSide) { coatN = -coatN; }
+  var coatEdge = 0.0;
+  if (coat > 0.0) {
+    let coatNdotV = max(dot(coatN, V), 0.0);
+    var coatDFG = approximateDFG(coatNdotV, coatRoughness);
+    if (scene.envParams.w < 0.0) { coatDFG = bakedDFG(coatNdotV, coatRoughness); }
+    coatEdge = (0.04 * coatDFG.x + coatDFG.y) * coat;
+  }
+
   // Direct light: one Cook-Torrance lobe per scene light.
   //
   // The array holds every authored light, in bundle order, so a scene lit by a
@@ -923,7 +961,14 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
       shadow = sampleLocalShadow(light, in.worldPos);
     }
     let direct = (diffuse + specular) * radiance * NdotL * shadow;
-    directSum = directSum + direct;
+    if (coat <= 0.0) {
+      directSum = directSum + direct;
+      continue;
+    }
+    // The coat reflects first, and the surface below gets the rest.
+    let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * coat;
+    let coatLight = min(coatLobe(coatN, V, L, H, NdotL, coatRoughness) * Fc, 64.0);
+    directSum = directSum + direct * (1.0 - Fc) + coatLight * radiance * NdotL * shadow;
   }
   // direct names the summed direct light. The per-light line above keeps the
   // exact expression the browser copy and the CPU oracle in
@@ -950,16 +995,17 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);
   let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;
   var color = direct + ambient + cubeIBL + emissive;
+  var imageLight = vec3<f32>(0.0);
   if (scene.envParams.w > 0.0) {
-    color = color + panoramaLight(N, V, NdotV, baseColor, metalness, roughness, F0, F90, specF0, specF90) * ao;
+    imageLight = panoramaLight(N, V, NdotV, baseColor, metalness, roughness, F0, F90, specF0, specF90) * ao;
   } else if (scene.envParams.w < 0.0) {
-    color = color + bakedLight(N, V, baseColor, metalness, roughness, F0, F90, specF0, specF90, dfg) * ao;
+    imageLight = bakedLight(N, V, baseColor, metalness, roughness, F0, F90, specF0, specF90, dfg) * ao;
   }
-  // Clear coat: scale the lobe by 0.28, as both browser renderers do. The
-  // earlier gain of 1.0 made a coated highlight about 3.6 times too bright.
-  let clearcoat = clamp(material.physicalParams.x, 0.0, 1.0);
-  let clearcoatPower = mix(12.0, 96.0, 1.0 - roughness);
-  color = color + vec3<f32>(pow(NdotV, clearcoatPower) * clearcoat * 0.28);
+  color = color + imageLight;
+  if (coat > 0.0) {
+    let mirrored = (envDiffuse + coatReflection(reflect(-V, coatN), coatRoughness)) * ao;
+    color = color + (mirrored - ambient - cubeIBL - imageLight) * coatEdge;
+  }
   // Sheen: add the velvet term instead of blending toward it. The earlier
   // blend pulled the lit colour toward the velvet colour, so a fabric lost
   // brightness and saturation as sheen rose.

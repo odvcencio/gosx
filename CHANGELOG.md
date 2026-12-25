@@ -65,6 +65,8 @@
   - `RimStrength`, `RimColor` and `RimPower` of a `StandardMaterial` add light at the silhouette of a mesh. Before, native scenes reported the fields and left them out. `engine.RenderMaterial` has the same three fields.
 - **`SpecularAA` in the native renderer (`render/bundle`, `scene/preview`):**
   - A material with `SpecularAA` gets rougher where its normal turns fast, so highlights on small and curved parts don't flicker, as in the browser. Before, native scenes reported the field and left it out. The presets that set it look a little softer: `AnodizedMetalMaterial`, `CarPaintMaterial`, `CarbonFiberMaterial`, `CopperMaterial`, `GoldMaterial`, `JadeMaterial`, `MarbleMaterial`, `MatteClayMaterial`, `ObsidianMaterial` and `TitaniumMaterial`. `engine.RenderMaterial` has `SpecularAAVariance` and `SpecularAAThreshold`.
+- **Clear coat in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
+  - **This changes how existing native scenes look.** `Clearcoat` is a reflecting layer with its own `ClearcoatRoughness` now. Its highlight follows the light and it mirrors the surroundings. Before, a white spot faced the camera wherever the light was, and native scenes reported `ClearcoatRoughness` and left it out. `engine.RenderMaterial` has `ClearcoatRoughness`; zero is a polished coat.
 
 ### Fixed
 

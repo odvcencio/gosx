@@ -416,7 +416,18 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		over(mover("skinned-box", 0.2, 0.8, -1, scene.StandardMaterial{Color: "#40c0ff", Roughness: 0.8}), scene.OverlayAlways, 1),
 		over(mover("glass", 1, 0.6, -1.5, scene.StandardMaterial{Color: "#ffffff", Opacity: scene.Float(0.5)}), scene.OverlayAlways, 2),
 		over(tile("close", -1, 0.075), scene.OverlayBias, 0), over(tile("far", 1, -0.05), scene.OverlayBias, 0))
-	return []nativeGPUFixture{{"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// Balls with one layered material each.
+	layered := base
+	layered.Environment.AmbientIntensity = 0.8
+	ball := func(id string, x, y float64, m scene.StandardMaterial) scene.Mesh {
+		m.Color, m.Roughness = "#8040a0", 0.5
+		return scene.Mesh{ID: id, Geometry: scene.SphereGeometry{Radius: 0.6, Segments: 48}, Material: m, Position: scene.Vec3(x, y, 0)}
+	}
+	layered.Graph = scene.NewGraph(light,
+		ball("polished-coat", -2.2, 0.8, scene.StandardMaterial{Clearcoat: 1, ClearcoatRoughness: 0.1}),
+		ball("rough-coat", -0.7, 0.8, scene.StandardMaterial{Clearcoat: 0.7, ClearcoatRoughness: 0.5}),
+	)
+	return []nativeGPUFixture{{"layered", layered}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

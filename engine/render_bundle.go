@@ -317,6 +317,8 @@ type RenderMaterial struct {
 	// zero turns the filter off.
 	SpecularAAVariance  float64 `json:"specularAAVariance,omitempty"`
 	SpecularAAThreshold float64 `json:"specularAAThreshold,omitempty"`
+	// ClearcoatRoughness is the roughness of the layer that Clearcoat adds.
+	ClearcoatRoughness float64 `json:"clearcoatRoughness,omitempty"`
 }
 
 // RenderSurface is a textured world-space quad emitted alongside line geometry.

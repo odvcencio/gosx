@@ -303,6 +303,24 @@ var litSharedTerms = []sharedTerm{
 		jsPat:  `return 0\.5 / max\(lv \+ ll, 0\.00001\);`,
 	},
 	{
+		id:     "clearcoat-lobe",
+		effect: "A clear coat highlight sits in a different place, or keeps another strength at the edge.",
+		goPat:  `let Fc = \(0\.04 \+ 0\.96 \* pow\(1\.0 - VdotH, 5\.0\)\) \* coat;`,
+		jsPat:  `let Fc = \(0\.04 \+ 0\.96 \* pow\(1\.0 - VdotH, 5\.0\)\) \* layer\.coat;`,
+	},
+	{
+		id:     "clearcoat-energy",
+		effect: "A coated surface reflects more light than arrives on one backend, because the coat doesn't dim what lies below.",
+		goPat:  `directSum \+ direct \* \(1\.0 - Fc\) \+ coatLight \* radiance \* NdotL \* shadow;`,
+		jsPat:  `return GosxLit\(base \* \(1\.0 - Fc\) \+ coat, specOut \* \(1\.0 - Fc\) \+ coat\);`,
+	},
+	{
+		id:     "clearcoat-reflection",
+		effect: "A clear coat mirrors more of its surroundings on one backend.",
+		goPat:  `coatEdge = \(0\.04 \* coatDFG\.x \+ coatDFG\.y\) \* coat;`,
+		jsPat:  `let Ec = \(0\.04 \* dfg\.x \+ dfg\.y\) \* layer\.coat;`,
+	},
+	{
 		// Closed from litDivergentTerms. It follows Fdez-Aguera 2019. The
 		// browser reads the BRDF table of a scene with baked light, and both
 		// copies use a fit for every other scene.
@@ -897,24 +915,8 @@ var litDivergentTerms = []divergentTerm{
 		goLine:  "color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);",
 		jsLine:  "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
 	},
-	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated).
-	{
-		// Opened 2026-11-09 together with the row above. Until then both
-		// copies added a view-facing power lobe, and litSharedTerms pinned
-		// its range (12 to 96) and its gain (0.28).
-		id:      "clearcoat-lobe",
-		effect:  "A clear coat highlight sits in a different place. The browser coat follows the light; the native coat is brightest wherever the surface faces the camera.",
-		verdict: "Keep the browser form. Its coat is a second GGX lobe with F0 0.04 (IOR 1.5) and its own roughness, evaluated per light and per image light. The native lobe pow(NdotV, mix(12, 96, 1 - roughness)) ignores the light direction and reads the base roughness. Port gosxDirectBRDF and gosxCoatOver from WGSL_BRDF into litWGSL to close this row and the next.",
-		goLine:  "let clearcoatPower = mix(12.0, 96.0, 1.0 - roughness);",
-		jsLine:  "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;",
-	},
-	{
-		id:      "clearcoat-energy",
-		effect:  "A coated surface reflects more light than arrives under server side rendering. The browser dims the base by the light the coat reflects; the native copy adds the coat on top.",
-		verdict: "Keep the browser form: base * (1 - Fc) + coat conserves energy. The native gain of 0.28 was tuned to look right, not derived. This row closes with the row above.",
-		goLine:  "color = color + vec3f(pow(NdotV, clearcoatPower) * clearcoat * 0.28);",
-		jsLine:  "return GosxLit(base * (1.0 - Fc) + coat, specOut * (1.0 - Fc) + coat);",
-	},
+	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated),
+	// and so were clearcoat-lobe and clearcoat-energy.
 	{
 		id:      "anisotropy-lobe",
 		effect:  "Brushed/anisotropic specular highlights stretch asymmetrically in browser WebGPU while native stays isotropic with scaled roughness.",
@@ -1291,6 +1293,42 @@ var litSharedGuardMutations = []litGuardMutation{
 		wantRow: "specular-visibility-correlated",
 	},
 
+	{
+		name:    "browser reverts the clear coat to a view-facing power lobe",
+		side:    "js",
+		from:    "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;",
+		to:      "let Fc = pow(NoV, mix(12.0, 96.0, 1.0 - roughness)) * layer.coat;",
+		wantRow: "clearcoat-lobe",
+	},
+	{
+		name:    "native renderer reverts the clear coat to a view-facing power lobe",
+		side:    "go",
+		from:    "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * coat;",
+		to:      "let Fc = pow(NdotV, mix(12.0, 96.0, 1.0 - roughness)) * coat;",
+		wantRow: "clearcoat-lobe",
+	},
+	{
+		name:    "browser adds the clear coat on top of the base",
+		side:    "js",
+		from:    "return GosxLit(base * (1.0 - Fc) + coat, specOut * (1.0 - Fc) + coat);",
+		to:      "return GosxLit(base + coat, specOut + coat);",
+		wantRow: "clearcoat-energy",
+	},
+	{
+		name:    "native renderer adds the clear coat on top of the base",
+		side:    "go",
+		from:    "directSum = directSum + direct * (1.0 - Fc) + coatLight * radiance * NdotL * shadow;",
+		to:      "directSum = directSum + direct + coatLight * radiance * NdotL * shadow;",
+		wantRow: "clearcoat-energy",
+	},
+	{
+		name:    "native renderer mirrors all of the surroundings in the clear coat",
+		side:    "go",
+		from:    "coatEdge = (0.04 * coatDFG.x + coatDFG.y) * coat;",
+		to:      "coatEdge = coat;",
+		wantRow: "clearcoat-reflection",
+	},
+
 	// The mutations below cover the rows the scene light array added. Each one
 	// breaks a light term on one backend only, which is exactly how a scene
 	// starts shading differently under server side rendering than in a browser.
@@ -1410,34 +1448,6 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "ambient = ibl.color * env.envIntensity;",
 		to:      "ambient = ibl.specular * env.envIntensity;",
 		wantRow: "environment-map",
-	},
-	{
-		name:    "browser reverts the clear coat to a view-facing power lobe without updating the ledger",
-		side:    "js",
-		from:    "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;",
-		to:      "let Fc = pow(NoV, mix(12.0, 96.0, 1.0 - roughness)) * layer.coat;",
-		wantRow: "clearcoat-lobe",
-	},
-	{
-		name:    "native renderer widens the clear coat power range without updating the ledger",
-		side:    "go",
-		from:    "let clearcoatPower = mix(12.0, 96.0, 1.0 - roughness);",
-		to:      "let clearcoatPower = mix(12.0, 128.0, 1.0 - roughness);",
-		wantRow: "clearcoat-lobe",
-	},
-	{
-		name:    "browser adds the clear coat on top of the base without updating the ledger",
-		side:    "js",
-		from:    "return GosxLit(base * (1.0 - Fc) + coat, specOut * (1.0 - Fc) + coat);",
-		to:      "return GosxLit(base + coat, specOut + coat);",
-		wantRow: "clearcoat-energy",
-	},
-	{
-		name:    "native renderer reverts the clear coat gain to 1.0 without updating the ledger",
-		side:    "go",
-		from:    "color = color + vec3f(pow(NdotV, clearcoatPower) * clearcoat * 0.28);",
-		to:      "color = color + vec3f(pow(NdotV, clearcoatPower) * clearcoat);",
-		wantRow: "clearcoat-energy",
 	},
 	{
 		name:    "native renderer changes anisotropy roughness gain without updating the ledger",

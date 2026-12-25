@@ -128,22 +128,16 @@ var litSharedConstants = []litConstantRow{
 		pattern: `roughness \* \(1\.0 - abs\(anisotropy\) \* ([0-9.]+)\)`,
 	},
 	{
-		id:      "clearcoat-power-low",
-		effect:  "A rough coated surface spreads its highlight differently.",
-		value:   clearcoatPowerLow,
-		pattern: `mix\(([0-9.]+), 96\.0, 1\.0 - roughness\)`,
+		id:      "coat-roughness-floor",
+		effect:  "A polished clear coat turns into a pinpoint mirror on one backend only.",
+		value:   coatRoughnessFloor,
+		pattern: `max\(coatRoughness, ([0-9.]+)\)`,
 	},
 	{
-		id:      "clearcoat-power-high",
-		effect:  "A polished coated surface tightens its highlight differently.",
-		value:   clearcoatPowerHigh,
-		pattern: `mix\(12\.0, ([0-9.]+), 1\.0 - roughness\)`,
-	},
-	{
-		id:      "clearcoat-gain",
-		effect:  "A coated highlight reads about 3.6 times too bright on one backend.",
-		value:   clearcoatGain,
-		pattern: `pow\(NdotV, clearcoatPower\) \* clearcoat \* ([0-9.]+)\)`,
+		id:      "coat-light-limit",
+		effect:  "The highlight of a polished clear coat blooms more on one backend.",
+		value:   coatLightLimit,
+		pattern: `coatRoughness\) \* Fc, ([0-9.]+)\)`,
 	},
 	{
 		id:      "sheen-gain",
@@ -453,10 +447,10 @@ func TestLitProgramConstantGuardsDetectMutation(t *testing.T) {
 		wantRow string
 	}{
 		{
-			name:    "the shader widens the clear coat power range",
-			from:    "mix(12.0, 96.0, 1.0 - roughness)",
-			to:      "mix(12.0, 128.0, 1.0 - roughness)",
-			wantRow: "clearcoat-power-high",
+			name:    "the shader lowers the floor of the clear coat roughness",
+			from:    "max(coatRoughness, 0.06)",
+			to:      "max(coatRoughness, 0.01)",
+			wantRow: "coat-roughness-floor",
 		},
 		{
 			name:    "the shader lowers the sheen gain",

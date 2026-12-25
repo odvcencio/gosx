@@ -253,7 +253,7 @@ func TestPhysicallyBasedMaterialFieldsReachThePixels(t *testing.T) {
 			base:     engine.RenderMaterial{Kind: "standard", Color: "#4080c0", Roughness: 0.5},
 			mutate:   func(m *engine.RenderMaterial) { m.Clearcoat = 1 },
 			minDelta: 20,
-			why:      "a second tighter lobe adds a white coat over the whole surface",
+			why:      "a second GGX layer with its own roughness reflects the light and the surroundings",
 		},
 		{
 			feature:  "transmission",

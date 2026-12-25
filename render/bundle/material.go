@@ -46,6 +46,8 @@ type materialFingerprint struct {
 	rim [4]float32
 	// specularAA is the variance and the threshold of the highlight filter.
 	specularAA [2]float32
+	// coatRoughness is the roughness of the clear coat, or zero without one.
+	coatRoughness float32
 	// textureURL: "" means no texture; the fallback 1×1 white is bound so
 	// the bind group layout stays static.
 	textureURL string
@@ -358,6 +360,9 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		}
 	}
 	fp.rim = rimLight(mat)
+	if fp.clearcoat > 0 && mat.ClearcoatRoughness > 0 {
+		fp.coatRoughness = float32(min(mat.ClearcoatRoughness, 1))
+	}
 	if mat.SpecularAAVariance > 0 && mat.SpecularAAThreshold > 0 {
 		fp.specularAA = [2]float32{float32(min(mat.SpecularAAVariance, 1)), float32(min(mat.SpecularAAThreshold, 1))}
 	}
@@ -679,7 +684,7 @@ func validEmissionColor(color [4]float32) bool {
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
 //	128..144 emissionColor vec4 (authored emissive rgb, 1 when there is one)
 //	144..160 rimLight vec4 (linear rgb times strength, power)
-//	160..176 specularAA vec4 (variance, threshold, two free lanes)
+//	160..176 specularAA vec4 (variance, threshold, coat roughness, one free lane)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
@@ -716,8 +721,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		fp.emissionColor[0], fp.emissionColor[1], fp.emissionColor[2], fp.emissionColor[3],
 		// rimLight (rgb, power)
 		fp.rim[0], fp.rim[1], fp.rim[2], fp.rim[3],
-		// specularAA (variance, threshold)
-		fp.specularAA[0], fp.specularAA[1], 0, 0,
+		// specularAA (variance, threshold), coat roughness
+		fp.specularAA[0], fp.specularAA[1], fp.coatRoughness, 0,
 	}
 	out := make([]byte, materialUniformSize)
 	copy(out[:len(values)*4], float32sToBytes(values))

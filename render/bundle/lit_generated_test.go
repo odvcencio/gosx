@@ -70,8 +70,8 @@ import (
 // the function that reads them. The "probes" scene joined on that adapter.
 func TestGeneratedLitShadersPreserveMainBytes(t *testing.T) {
 	for _, shader := range []struct{ file, constant, embedded, hash string }{
-		{"lit.wgsl", "litWGSL", litWGSL, "2135d0fbd3ac8b557c55f55d5738e20a2bda4e90be05f9590e4d64e21ebf7808"},
-		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "06b230fba9e5ac1d340d009cd9de5c3b848410c46bfcacb2a88883d340fbf9f5"},
+		{"lit.wgsl", "litWGSL", litWGSL, "c48e60004ea6a1868deb2f26f1e33442239dc8f614ee7c5cc390876ce7b1a5f0"},
+		{"lit-skinned.wgsl", "skinnedLitWGSL()", skinnedLitWGSL(), "184d323788107159afcf0bf51d804a7653cfc161fd8e92a45e744432f8bf10fe"},
 		{"shadow.wgsl", "shadowWGSL", shadowWGSL, "cc73e433a85dad7d71839d1ea6fcfd698d8bdd54fc80a2b59fa1b3366cd22374"},
 		{"skinning.wgsl", "skinningWGSL / SkinningSource()", SkinningSource(), "ae3033817d6fbe0bf302a6133e512c4a06a34a419ecf4ea098a37f97ac4b633b"},
 	} {

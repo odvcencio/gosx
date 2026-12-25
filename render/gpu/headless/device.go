@@ -2459,6 +2459,7 @@ type materialState struct {
 	emissionColor  [4]float32
 	rimLight       [4]float32
 	specularAA     [2]float32
+	coatRoughness  float32
 	normalScale    float32
 	useVertexColor bool
 	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
@@ -2579,6 +2580,7 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			}
 			if len(data)-offset >= 176 {
 				state.specularAA = [2]float32{readFloat32At(data, offset+160), readFloat32At(data, offset+164)}
+				state.coatRoughness = readFloat32At(data, offset+168)
 			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
@@ -3338,11 +3340,9 @@ const (
 	roughnessFloor = float32(0.04)
 	// anisotropyRoughnessGain is how far anisotropy narrows the lobe.
 	anisotropyRoughnessGain = float32(0.28)
-	// clearcoatPowerLow and clearcoatPowerHigh bound the coat exponent.
-	clearcoatPowerLow  = float32(12)
-	clearcoatPowerHigh = float32(96)
-	// clearcoatGain scales the coat lobe.
-	clearcoatGain = float32(0.28)
+	// coatRoughnessFloor and coatLightLimit bound the highlight of the clear coat.
+	coatRoughnessFloor = float32(0.06)
+	coatLightLimit     = float32(64)
 	// sheenGain scales the velvet term.
 	sheenGain = float32(0.55)
 	// iridescencePhaseGreen, iridescencePhaseBlue and iridescenceFrequency set
@@ -3383,6 +3383,7 @@ const (
 // have maps of their own.
 func (p *litProgram) directLight(
 	f fragment,
+	coat clearCoat,
 	N, V, baseColor, f0 [3]float32,
 	f90 float32,
 	dielectricF0 [3]float32,
@@ -3463,6 +3464,10 @@ func (p *litProgram) directLight(
 		} else if light.firstMap > 0 {
 			shadow = p.lighting.sampleLocalShadow(light, f.world)
 		}
+		coatFresnel, coatLight := float32(0), float32(0)
+		if coat.strength > 0 {
+			coatFresnel, coatLight = coat.light(V, L, H, NdotL, VdotH)
+		}
 		for i := 0; i < 3; i++ {
 			// Energy conservation: the diffuse weight is a scalar built from
 			// the dielectric Fresnel alone, so the dielectric specular tint
@@ -3474,7 +3479,7 @@ func (p *litProgram) directLight(
 			// The falloff rides in the radiance, exactly as litWGSL puts it
 			// there, so the direct term is the same product in both copies.
 			radiance := float32(light.color[i] * light.intensity * attenuation)
-			sum[i] += float32((diffuse + specular) * radiance * NdotL * shadow)
+			sum[i] += float32((float32((diffuse+specular)*(1-coatFresnel)) + coatLight) * radiance * NdotL * shadow)
 		}
 	}
 	return sum
@@ -3656,18 +3661,24 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		dfg = l.bakedDFG(NdotV, roughness)
 	}
 
+	coat := clearCoat{strength: clamp01f(m.clearcoat), roughness: clampRange(m.coatRoughness, roughnessFloor, 1), normal: geomN}
+	if p.backSide {
+		coat.normal = scaleVec3(coat.normal, -1)
+	}
+
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
-	color := p.directLight(f, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
+	direct := p.directLight(f, coat, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
 
 	// Environment ambient: three independent terms, each gated by its own
 	// intensity only. The sky and ground intensities arrive premultiplied into
 	// the colour from resolveHemisphereAmbient in render/bundle/renderer.go.
+	color := direct
 	hemi := clamp01f(N[1]*0.5 + 0.5)
-	var ambient [3]float32
+	var ambient, envDiffuse [3]float32
 	for i := 0; i < 3; i++ {
-		envDiffuse := float32(l.ambientColor[i]*l.ambientColor[3]) +
+		envDiffuse[i] = float32(l.ambientColor[i]*l.ambientColor[3]) +
 			float32(l.skyColor[i]*hemi) + float32(l.groundColor[i]*(1-hemi))
-		ambient[i] = float32(envDiffuse * baseColor[i] * ao)
+		ambient[i] = float32(envDiffuse[i] * baseColor[i] * ao)
 		color[i] += ambient[i]
 	}
 
@@ -3699,17 +3710,18 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		}
 	}
 
+	if coat.strength > 0 {
+		// Only the light around is left to coat: directLight coated its own.
+		mirrored := l.coatReflection(reflect3(V, coat.normal), coat.roughness)
+		edge := l.coatEdge(coat, V)
+		for i := range color {
+			around := color[i] - direct[i]
+			color[i] += float32((float32((envDiffuse[i]+mirrored[i])*ao) - around) * edge)
+		}
+	}
+
 	// The emissive term is added after the light, so a dark face still glows.
 	color = add3(color, emissive)
-
-	// Clear coat: a second, tighter lobe over the whole surface.
-	if clearcoat := clamp01f(m.clearcoat); clearcoat > 0 {
-		power := mix(clearcoatPowerLow, clearcoatPowerHigh, 1-roughness)
-		lobe := float32(float32(det.Pow(float64(NdotV), float64(power))) * clearcoat * clearcoatGain)
-		color[0] += lobe
-		color[1] += lobe
-		color[2] += lobe
-	}
 
 	// Sheen: the velvet edge of a fabric, added rather than blended.
 	if sheen := clamp01f(m.sheen); sheen > 0 {
