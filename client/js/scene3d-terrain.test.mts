@@ -5,13 +5,15 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { createRequire } from "node:module";
+import { checkGPUBindings } from "./webgpu-binding-check.mts";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
 const { rendererConstants } = createRequire(import.meta.url)("./scene3d-shader-constants.ts");
 const read = (name: string) => fs.readFileSync(new URL("../runtime/scene3d/" + name, import.meta.url), "utf8");
 const transpile = (source: string) => ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
-const code = ["terrain.ts", "terrain-wgsl.ts", "terrain-glsl.ts"].map((name) => transpile(read(name))).join("\n");
+const code = ["terrain.ts", "terrain-wgsl.ts", "terrain-glsl.ts", "terrain-shadow.ts", "terrain-tiles.ts"].map((name) => transpile(read(name))).join("\n");
+const baseCode = ["terrain.ts", "terrain-wgsl.ts", "terrain-glsl.ts", "terrain-shadow.ts"].map((name) => transpile(read(name))).join("\n");
 const fixture = JSON.parse(fs.readFileSync(new URL("./testdata/scene3d-terrain-fixture.json", import.meta.url), "utf8"));
 
 type VMContext = import("node:vm").Context;
@@ -39,17 +41,37 @@ interface TerrainRuntime {
   SCENE_TERRAIN_VERTEX_GLSL: string;
   // Null until the samples of a terrain with a src have arrived, and for heights that do not decode.
   sceneTerrainModelFor(resources: object, ir: object): TerrainModel | null;
+  sceneTerrainTileDistance: any;
+  sceneTerrainTileModelFor: any;
+  sceneTerrainTileBlendSeam: any;
+  sceneTerrainActiveTiles: any;
+  sceneTerrainGPUDraw: any;
+  sceneTerrainGLDraw: any;
+  sceneTerrainGPUDispose: any;
+  sceneTerrainGLDispose: any;
+  sceneTerrainGPUModel: any;
+  sceneTerrainGLModel: any;
+  sceneTerrainGPUDisposeTile: any;
+  sceneTerrainGLDisposeTile: any;
+  sceneTerrainFrame: any;
+  sceneTerrainShadows: any;
   sceneWindUpdate(environment: object, time: number): Float32Array;
   sceneWindFor(batch?: object): Float32Array;
   sceneWindGust(state: ArrayLike<number>, x: number, z: number, t: number): number;
 }
 
-function runtime(): VMContext & { t: TerrainRuntime } {
-  const context: VMContext = vm.createContext({ window: {}, atob, Math, Float32Array, Float64Array, Uint8Array, Uint16Array, Number, Array, Object, String, JSON, Error, performance });
-  vm.runInContext(code + `
+function runtime(extra: Record<string, any> = {}, includeTiles = true): VMContext & { t: TerrainRuntime } {
+  const context: VMContext = vm.createContext({ window: { __gosx_scene3d_shadows_api: {} }, atob, Math, Float32Array, Float64Array, Uint8Array, Uint16Array, Number, Array, Object, String, JSON, Error, Map, Set, WeakSet, performance, ...extra });
+  vm.runInContext((includeTiles ? code : baseCode) + `
+    const _tt = window.__gosx_scene3d_terrain_tiles_api || {};
     globalThis.t = { sceneTerrainBuild, sceneTerrainSamples, sceneTerrainBytes, sceneTerrainHeight, sceneTerrainSelect,
       sceneTerrainRanges, sceneTerrainUniforms, sceneTerrainIndices, sceneTerrainPlanes, sceneTerrainFragmentWGSL,
       sceneTerrainFragmentGLSL, sceneTerrainVertexWGSL, SCENE_TERRAIN_VERTEX_GLSL, sceneTerrainModelFor,
+      sceneTerrainTileDistance: _tt.tileDistance, sceneTerrainTileModelFor: _tt.tileModelFor,
+      sceneTerrainTileBlendSeam: _tt.blendSeam, sceneTerrainActiveTiles: _tt.active,
+      sceneTerrainGPUDraw, sceneTerrainGLDraw, sceneTerrainGPUDispose, sceneTerrainGLDispose,
+      sceneTerrainGPUModel, sceneTerrainGLModel, sceneTerrainGPUDisposeTile: _tt.disposeGPUTile, sceneTerrainGLDisposeTile: _tt.disposeGLTile,
+      sceneTerrainFrame, sceneTerrainShadows,
       sceneWindUpdate, sceneWindFor, sceneWindGust };`, context);
   return context as VMContext & { t: TerrainRuntime };
 }
@@ -447,7 +469,7 @@ test("terrain layer height bands follow ir.heightOffset without rebuilding the c
 
 test("terrain shadow selection key and uniforms refresh when an origin shift mutates the cached model", () => {
   const shadowCode = transpile(read("terrain-shadow.ts"));
-  const context = vm.createContext({ window: { __gosx_scene3d_shadows_api: {} }, atob, Math, Float32Array, Float64Array, Uint8Array, Uint16Array, Number, Array, Object, String, JSON, Error, performance });
+  const context = vm.createContext({ window: { __gosx_scene3d_shadows_api: {} }, atob, Math, Float32Array, Float64Array, Uint8Array, Uint16Array, Number, Array, Object, String, JSON, Error, Map, Set, WeakSet, performance });
   vm.runInContext(code + "\n" + shadowCode + "\nglobalThis.ts = { sceneTerrainModelFor, sceneTerrainFrame, sceneTerrainUniforms, SCENE_TERRAIN_VEC4S, sceneTerrainNumber, sceneTerrainShadows };", context);
   const tsApi = context.ts;
   let glUniformUploads = 0;
@@ -497,4 +519,478 @@ test("terrain shadow selection key and uniforms refresh when an origin shift mut
   assert.equal(staticCalls, 2);
   assert.equal(modelCalls, 2);
   void glUniformUploads;
+});
+
+// ---- Multi-tile streaming helpers ----
+
+function makeTileIR(id: string, minX: number, minZ: number, size: number, heights: number[], extra: Record<string, any> = {}) {
+  const dim = Math.round(Math.sqrt(heights.length));
+  const levels = 2;
+  return {
+    id, columns: dim, rows: dim, heights: terrainHeightsBase64(heights),
+    minX, minZ, sizeX: size, sizeZ: size, baseY: 0, heightScale: 40,
+    minHeight: 0, maxHeight: 40, levels, spacing: size / (32 * 2 ** (levels - 1)),
+    lodErrors: [0, 0.2], ...extra,
+  };
+}
+
+function makeFakeGPUDevice() {
+  const createdTextures: any[] = [];
+  const createdBuffers: any[] = [];
+  const destroyedTextures: any[] = [];
+  const destroyedBuffers: any[] = [];
+  const queueWrites: any[] = [];
+  const textureWrites: any[] = [];
+  const device = checkGPUBindings({
+    createBuffer(desc: any) {
+      const buf = {
+        label: desc.label, size: desc.size, usage: desc.usage, destroyed: false,
+        destroy() { this.destroyed = true; destroyedBuffers.push(this); },
+      };
+      createdBuffers.push(buf);
+      return buf;
+    },
+    createTexture(desc: any) {
+      const tex = {
+        label: desc.label, size: desc.size, format: desc.format, destroyed: false,
+        createView() { return { tex: this }; },
+        destroy() { this.destroyed = true; destroyedTextures.push(this); },
+      };
+      createdTextures.push(tex);
+      return tex;
+    },
+    createSampler(desc: any) { return { ...desc }; },
+    createBindGroupLayout(desc: any) { return { ...desc }; },
+    createBindGroup(desc: any) { return { ...desc }; },
+    createPipelineLayout(desc: any) { return { ...desc }; },
+    createShaderModule(desc: any) { return { ...desc }; },
+    createRenderPipeline(desc: any) { return { ...desc }; },
+    queue: {
+      writeBuffer(buf: any, offset: number, data: any) { queueWrites.push({ buf, offset, label: buf.label }); },
+      writeTexture(dst: any, data: any) { textureWrites.push({ dst, label: dst.texture.label, size: data.byteLength }); },
+    },
+  });
+  return { device, createdTextures, createdBuffers, destroyedTextures, destroyedBuffers, queueWrites, textureWrites };
+}
+
+function makeFakeGPUPass() {
+  const draws: any[] = [];
+  const pass = {
+    setPipeline() {},
+    setBindGroup() {},
+    setVertexBuffer() {},
+    setIndexBuffer() {},
+    drawIndexed(indexCount: number, instanceCount: number) { draws.push({ indexCount, instanceCount }); },
+  };
+  return { pass, draws };
+}
+
+function makeFakeGL() {
+  const deletedTextures: any[] = [];
+  const deletedBuffers: any[] = [];
+  const deletedVAOs: any[] = [];
+  const draws: any[] = [];
+  const uniforms: any[] = [];
+  let nextId = 1;
+  const gl: Record<string, any> = {
+    VERTEX_SHADER: 1, FRAGMENT_SHADER: 2, COMPILE_STATUS: 3, LINK_STATUS: 4,
+    ARRAY_BUFFER: 5, ELEMENT_ARRAY_BUFFER: 6, DYNAMIC_DRAW: 7, STATIC_DRAW: 8,
+    FLOAT: 9, UNSIGNED_SHORT: 10, UNSIGNED_BYTE: 11, RGBA8: 12, RGBA: 13, R32F: 14, RED: 15,
+    TEXTURE_2D: 16, TEXTURE0: 100, TEXTURE_MIN_FILTER: 17, TEXTURE_MAG_FILTER: 18,
+    TEXTURE_WRAP_S: 19, TEXTURE_WRAP_T: 20, LINEAR: 21, LINEAR_MIPMAP_LINEAR: 22, NEAREST: 23,
+    CLAMP_TO_EDGE: 24, REPEAT: 25, BLEND: 26, CULL_FACE: 27, DEPTH_TEST: 28, LEQUAL: 29,
+    TRIANGLES: 30, MAX_COMBINED_TEXTURE_IMAGE_UNITS: 31, MAX_TEXTURE_IMAGE_UNITS: 32,
+    UNPACK_FLIP_Y_WEBGL: 33, UNPACK_PREMULTIPLY_ALPHA_WEBGL: 34, UNPACK_ALIGNMENT: 35,
+    deletedTextures, deletedBuffers, deletedVAOs, draws, uniforms,
+    createShader() { return { id: nextId++ }; },
+    shaderSource() {},
+    compileShader() {},
+    getShaderParameter() { return true; },
+    getShaderInfoLog() { return ""; },
+    deleteShader() {},
+    createProgram() { return { id: nextId++ }; },
+    attachShader() {},
+    bindAttribLocation() {},
+    linkProgram() {},
+    getProgramParameter() { return true; },
+    getProgramInfoLog() { return ""; },
+    deleteProgram() {},
+    getUniformLocation(_p: any, name: string) { return { name }; },
+    useProgram() {},
+    createVertexArray() { return { id: nextId++ }; },
+    bindVertexArray() {},
+    deleteVertexArray(v: any) { deletedVAOs.push(v); },
+    createBuffer() { return { id: nextId++ }; },
+    bindBuffer() {},
+    bufferData() {},
+    bufferSubData() {},
+    deleteBuffer(b: any) { deletedBuffers.push(b); },
+    enableVertexAttribArray() {},
+    vertexAttribPointer() {},
+    vertexAttribDivisor() {},
+    createTexture() { return { id: nextId++ }; },
+    bindTexture() {},
+    texImage2D() {},
+    texParameteri() {},
+    deleteTexture(t: any) { deletedTextures.push(t); },
+    createSampler() { return { id: nextId++ }; },
+    samplerParameteri() {},
+    bindSampler() {},
+    deleteSampler() {},
+    activeTexture() {},
+    uniform1i() {},
+    uniform3f() {},
+    uniform4fv(loc: any, data: Float32Array) { uniforms.push({ loc, minX: data[0], minZ: data[1], baseY: data[4] }); },
+    uniformMatrix4fv() {},
+    pixelStorei() {},
+    getParameter(p: number) {
+      if (p === 31) return 32;
+      if (p === 32) return 16;
+      if (p === 35) return 4;
+      return false;
+    },
+    disable() {},
+    enable() {},
+    depthMask() {},
+    depthFunc() {},
+    drawElementsInstanced(_mode: number, indexCount: number, _type: number, _offset: number, instanceCount: number) {
+      draws.push({ indexCount, instanceCount });
+    },
+  };
+  return gl;
+}
+
+test("multi-tile radius load and hysteresis eviction manage residency and dispose GPU resources", () => {
+  const { t } = runtime({
+    GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
+    GPUBufferUsage: { INDEX: 1, COPY_DST: 2, VERTEX: 4, UNIFORM: 8, STORAGE: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+  });
+  const tile = makeTileIR("t0", 0, 0, 64, new Array(9 * 9).fill(0));
+  const ir = { tiles: [tile], tileLoadRadius: 100, tileUnloadRadius: 200, layers: [], pixelError: 1, triplanarSlope: 35 };
+
+  // Distance to [0,64]x[0,64] AABB.
+  assert.equal(t.sceneTerrainTileDistance(tile, 32, 32), 0);
+  assert.equal(t.sceneTerrainTileDistance(tile, 164, 32), 100);
+  assert.equal(t.sceneTerrainTileDistance(tile, 264, 32), 200);
+
+  const { device, destroyedTextures, destroyedBuffers } = makeFakeGPUDevice();
+  const { pass, draws } = makeFakeGPUPass();
+  const res: any = {};
+  const attrs: Record<string, string> = {};
+  const makeOpts = (x: number, z: number) => ({
+    device, format: "bgra8unorm", samples: 1, specular: false, width: 1280, height: 720,
+    camera: { x, y: 20, z, fov: 60 }, viewProj: null, time: 0,
+    environment: { terrain: ir },
+    frameStructs: "struct FrameUniforms { cameraPos: vec3f };",
+    fragment: "fn gosxPBRColor(in: VertexOutput) -> vec4f {\n    var albedo = vec3f(1);\n    let V = normalize(frame.cameraPos - in.worldPos);\n}\n@fragment fn fragmentMain(in: VertexOutput) -> @location(0) vec4f { return gosxPBRColor(in); }",
+    frameLayout: {}, materialLayout: {}, frameGroup: {},
+    material: () => ({ data: new Uint8Array(256) }),
+    attr: (k: string, v: string) => { attrs[k] = v; },
+  });
+
+  // Far outside loadRadius: tile is not loaded.
+  assert.equal(t.sceneTerrainGPUDraw(res, pass, makeOpts(300, 32)), "ready");
+  assert.equal(res.tiles.size, 0);
+  assert.equal(draws.length, 0);
+
+  // Move inside loadRadius (distance 90 <= 100): loads and draws.
+  assert.equal(t.sceneTerrainGPUDraw(res, pass, makeOpts(154, 32)), "ready");
+  assert.equal(res.tiles.size, 1);
+  assert.equal(draws.length, 1);
+  assert.ok(res.count > 0);
+  const entry = res.tiles.get("t0");
+  assert.ok(entry && entry.heightTex && entry.normalTex && entry.splatTex && entry.patchBuffer && entry.uniform);
+
+  // Oscillate between load (100) and unload (200) radii: remains resident!
+  assert.equal(t.sceneTerrainGPUDraw(res, pass, makeOpts(214, 32)), "ready"); // d = 150
+  assert.equal(res.tiles.size, 1);
+  assert.equal(res.tiles.get("t0"), entry);
+  assert.equal(destroyedTextures.length, 0);
+  assert.equal(destroyedBuffers.length, 0);
+
+  assert.equal(t.sceneTerrainGPUDraw(res, pass, makeOpts(264, 32)), "ready"); // d = 200 (exact boundary)
+  assert.equal(res.tiles.size, 1);
+  assert.equal(destroyedTextures.length, 0);
+
+  // Move beyond unloadRadius (d = 210 > 200): evicts and disposes GPU textures/buffers.
+  assert.equal(t.sceneTerrainGPUDraw(res, pass, makeOpts(274, 32)), "ready");
+  assert.equal(res.tiles.size, 0);
+  assert.equal(res.count, 0);
+  assert.ok(entry.heightTex === null && entry.normalTex === null && entry.splatTex === null);
+  assert.ok(destroyedTextures.length >= 3, "tile height/normal/splat textures destroyed");
+  assert.ok(destroyedBuffers.length >= 2, "tile patch/uniform buffers destroyed");
+});
+
+test("adjacent resident tiles blend normals symmetrically along shared X and Z edges", () => {
+  const { t } = runtime();
+  const rampA: number[] = [];
+  const rampB: number[] = [];
+  const rampC: number[] = [];
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 5; c++) {
+      // A slopes up toward +X, B slopes down toward +X (sharp ridge at X=64).
+      rampA.push(Math.round(c / 4 * 65535));
+      rampB.push(Math.round((4 - c) / 4 * 65535));
+      // C sits north of A (+Z), sloping opposite in Z.
+      rampC.push(Math.round((4 - r) / 4 * 65535));
+    }
+  }
+  const tileA = makeTileIR("a", 0, 0, 64, rampA);
+  const tileB = makeTileIR("b", 64, 0, 64, rampB);
+  const tileC = makeTileIR("c", 0, 64, 64, rampC);
+
+  const res: any = {};
+  const { active } = t.sceneTerrainActiveTiles(res, { tiles: [tileA, tileB, tileC], tileLoadRadius: 500 }, { x: 32, z: 32 });
+  assert.equal(active.length, 3);
+  const mA = res.tiles.get("a").model;
+  const mB = res.tiles.get("b").model;
+  const mC = res.tiles.get("c").model;
+
+  // Shared X edge: A's col 4 vs B's col 0 must match byte-for-byte.
+  const dA = mA.normals[0].data, dB = mB.normals[0].data, dC = mC.normals[0].data;
+  for (let r = 0; r < 5; r++) {
+    const oA = (r * 5 + 4) * 4, oB = (r * 5 + 0) * 4;
+    assert.deepEqual(Array.from(dA.subarray(oA, oA + 4)), Array.from(dB.subarray(oB, oB + 4)), `X seam row ${r}`);
+  }
+  // Shared Z edge: A's row 4 vs C's row 0 must match byte-for-byte.
+  for (let c = 0; c < 5; c++) {
+    const oA = (4 * 5 + c) * 4, oC = (0 * 5 + c) * 4;
+    assert.deepEqual(Array.from(dA.subarray(oA, oA + 4)), Array.from(dC.subarray(oC, oC + 4)), `Z seam col ${c}`);
+  }
+  assert.equal(mA.normalsDirty, true);
+  assert.equal(mB.normalsDirty, true);
+  assert.equal(mC.normalsDirty, true);
+
+  // Calling blend a second time is idempotent and does not report changes.
+  mA.normalsDirty = mB.normalsDirty = false;
+  assert.equal(t.sceneTerrainTileBlendSeam(mA, mB), false);
+  assert.equal(mA.normalsDirty, false);
+  assert.equal(mB.normalsDirty, false);
+});
+
+test("floating-origin shifting rebases environment.terrain.tiles without mutating caller objects", () => {
+  const worldHostSource = transpile(read("world-host.ts"));
+  const context = vm.createContext({
+    window: { __gosx_scene3d_world_stream_api: {} as { host?: any }, __gosx_scene3d_api: { sceneRenderCamera: (c: any) => c }, __gosx_scene3d_floating_origin_api: { createFloatingOriginState: () => ({ update: () => ({ origin: [100, -10, 250] }) }) } },
+    Math, Float32Array, Float64Array, Uint8Array, Uint32Array, DataView, Array, Object, Map, Set, WeakMap, JSON, Error, String, Number, URL, URLSearchParams, console,
+  });
+  vm.runInContext(worldHostSource, context);
+  const host = context.window.__gosx_scene3d_world_stream_api.host;
+  const tile0 = { id: "t0", minX: 10, baseY: 5, minZ: 20, sizeX: 64, sizeZ: 64 };
+  const tile1 = { id: "t1", minX: 74, baseY: 12, minZ: 20, sizeX: 64, sizeZ: 64 };
+  const layers = [{ color: "#224422", minHeight: 10, maxHeight: 40 }, { color: "#888888" }];
+  const terrain = { tiles: [tile0, tile1], tileLoadRadius: 512, minX: 10, minZ: 20, baseY: 5, minHeight: 5, maxHeight: 52, layers };
+  const env = { terrain, floatingOrigin: { enabled: true } };
+  const result = host.frame({}, env, { x: 100, y: 0, z: 250, rotationX: 0, rotationY: 0 }, { objects: [] }, null);
+
+  assert.notEqual(result.environment, env);
+  assert.notEqual(result.environment.terrain, terrain);
+  assert.notEqual(result.environment.terrain.tiles, terrain.tiles);
+  assert.notEqual(result.environment.terrain.layers, terrain.layers);
+  assert.equal(result.environment.terrain.minX, -90);
+  assert.equal(result.environment.terrain.minZ, -230);
+  assert.equal(result.environment.terrain.baseY, 15);
+  assert.equal(result.environment.terrain.minHeight, 15);
+  assert.equal(result.environment.terrain.maxHeight, 62);
+  assert.equal(result.environment.terrain.layers[0].minHeight, 20);
+  assert.equal(result.environment.terrain.layers[0].maxHeight, 50);
+  assert.equal("minHeight" in result.environment.terrain.layers[1], false);
+  assert.equal("maxHeight" in result.environment.terrain.layers[1], false);
+  assert.deepEqual(
+    result.environment.terrain.tiles.map((ti: any) => ({ id: ti.id, minX: ti.minX, baseY: ti.baseY, minZ: ti.minZ })),
+    [
+      { id: "t0", minX: -90, baseY: 15, minZ: -230 },
+      { id: "t1", minX: -26, baseY: 22, minZ: -230 },
+    ],
+  );
+  // Caller objects remain untouched.
+  assert.equal(terrain.minX, 10);
+  assert.equal(terrain.baseY, 5);
+  assert.equal(terrain.minHeight, 5);
+  assert.equal(terrain.maxHeight, 52);
+  assert.equal(layers[0].minHeight, 10);
+  assert.equal(layers[0].maxHeight, 40);
+  assert.equal(tile0.minX, 10);
+  assert.equal(tile0.baseY, 5);
+  assert.equal(tile0.minZ, 20);
+  assert.equal(tile1.minX, 74);
+});
+
+test("active tiles do not inherit top-level splat across tiles that omit splat", () => {
+  const { t } = runtime();
+  const worldSplat = { columns: 2, rows: 2, data: "AAAA" };
+  const tileSplat = { columns: 1, rows: 1, data: "/wAA" };
+  const heights = new Array(25).fill(1000);
+  const shared = {
+    splat: worldSplat,
+    layers: [{ color: "#112233" }],
+    pixelError: 2,
+    tileLoadRadius: 512,
+    tiles: [
+      makeTileIR("no-splat", 0, 0, 64, heights),
+      makeTileIR("own-splat", 64, 0, 64, heights, { splat: tileSplat }),
+    ],
+  };
+  const res: any = {};
+  t.sceneTerrainActiveTiles(res, shared, { x: 32, z: 32 });
+  assert.equal(res.tiles.get("no-splat").model.ir.splat, undefined, "omitted tile splat must not inherit whole-world shared splat");
+  assert.equal(res.tiles.get("no-splat").model.ir.pixelError, 2);
+  assert.deepEqual(res.tiles.get("no-splat").model.ir.layers, shared.layers);
+  assert.equal(res.tiles.get("own-splat").model.ir.splat, tileSplat, "explicit tile splat is preserved");
+});
+
+test("tiled terrain surfaces per-tile modelError when all resident tiles fail", () => {
+  const { t } = runtime({
+    GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
+    GPUBufferUsage: { INDEX: 1, COPY_DST: 2, VERTEX: 4, UNIFORM: 8, STORAGE: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+  });
+  const badTile = { id: "bad", columns: 3, rows: 3, heights: "!!invalid!!", minX: 0, minZ: 0, sizeX: 64, sizeZ: 64, baseY: 0, heightScale: 10, minHeight: 0, maxHeight: 10, levels: 1, spacing: 2 };
+  const ir = { tiles: [badTile], tileLoadRadius: 512, layers: [], pixelError: 1, triplanarSlope: 35 };
+
+  const gpu = makeFakeGPUDevice();
+  const gpuAttrs: Record<string, string> = {};
+  assert.equal(t.sceneTerrainGPUDraw({}, makeFakeGPUPass().pass, {
+    device: gpu.device, format: "bgra8unorm", samples: 1, specular: false, width: 1280, height: 720,
+    camera: { x: 32, y: 20, z: 32, fov: 60 }, viewProj: null, time: 0,
+    environment: { terrain: ir },
+    attr: (k: string, v: string) => { gpuAttrs[k] = v; },
+  }), "failed");
+  assert.equal(gpuAttrs["data-gosx-scene3d-terrain-error"], "heights");
+
+  const gl = makeFakeGL();
+  const glAttrs: Record<string, string> = {};
+  assert.equal(t.sceneTerrainGLDraw({}, gl, {
+    environment: { terrain: ir }, camera: { x: 32, y: 20, z: 32, fov: 60 }, viewProj: null, height: 720, time: 0,
+    mount: { setAttribute: (k: string, v: string) => { glAttrs[k] = v; } },
+  }), "failed");
+  assert.equal(glAttrs["data-gosx-scene3d-terrain-error"], "heights");
+});
+
+test("tile cache reuses decoded model across origin shifts without re-uploading height texture", () => {
+  const { t } = runtime({
+    GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
+    GPUBufferUsage: { INDEX: 1, COPY_DST: 2, VERTEX: 4, UNIFORM: 8, STORAGE: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+  });
+  const heights = [0, 16384, 32768, 49152, 65535, 0, 16384, 32768, 49152];
+  const tile = makeTileIR("shift0", 100, 200, 64, heights, { baseY: 10 });
+  const shared = { layers: [], pixelError: 1, triplanarSlope: 35 };
+  const entry: any = {};
+
+  const first = t.sceneTerrainTileModelFor(entry, tile, shared);
+  const root = first.levels - 1;
+  const origMin = first.nodeMin[root][0];
+  const origMax = first.nodeMax[root][0];
+  const origWorldMin = first.baseY + origMin;
+  const origWorldMax = first.baseY + origMax;
+
+  const { device, textureWrites } = makeFakeGPUDevice();
+  t.sceneTerrainGPUModel(entry, device, first);
+  const heightUploadsBefore = textureWrites.filter((w) => w.label === "gosx-terrain-heights").length;
+  assert.equal(heightUploadsBefore, 1);
+
+  const shifted = { ...tile, minX: -900, minZ: -800, baseY: -40 };
+  const second = t.sceneTerrainTileModelFor(entry, shifted, shared);
+  assert.equal(second, first, "same model object reused on origin shift");
+  assert.equal(second.minX, -900);
+  assert.equal(second.minZ, -800);
+  assert.equal(second.baseY, -40);
+  assert.ok(Math.abs(second.nodeMin[root][0] - origMin) < 1e-4, "nodeMin stays relative to baseY");
+  assert.ok(Math.abs(second.nodeMax[root][0] - origMax) < 1e-4, "nodeMax stays relative to baseY");
+  assert.ok(Math.abs((second.baseY + second.nodeMin[root][0]) - (origWorldMin - 50)) < 1e-4, "world-space nodeMin shifts once by dy");
+  assert.ok(Math.abs((second.baseY + second.nodeMax[root][0]) - (origWorldMax - 50)) < 1e-4, "world-space nodeMax shifts once by dy");
+
+  t.sceneTerrainGPUModel(entry, device, second);
+  const heightUploadsAfter = textureWrites.filter((w) => w.label === "gosx-terrain-heights").length;
+  assert.equal(heightUploadsAfter, 1, "height texture is not re-uploaded on origin shift");
+});
+
+test("multi-tile WebGPU, WebGL2, and shadow draw helpers draw all resident tiles and aggregate patch counts", () => {
+  const { t } = runtime({
+    GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
+    GPUBufferUsage: { INDEX: 1, COPY_DST: 2, VERTEX: 4, UNIFORM: 8, STORAGE: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+  });
+  const tileA = makeTileIR("a", 0, 0, 64, new Array(25).fill(10000));
+  const tileB = makeTileIR("b", 64, 0, 64, new Array(25).fill(20000));
+  const ir = { tiles: [tileA, tileB], tileLoadRadius: 512, layers: [], pixelError: 1, triplanarSlope: 35 };
+
+  // WebGPU multi-tile draw + dispose.
+  const gpu = makeFakeGPUDevice();
+  const { pass, draws } = makeFakeGPUPass();
+  const gpuRes: any = {};
+  const gpuOpts = {
+    device: gpu.device, format: "bgra8unorm", samples: 1, specular: false, width: 1280, height: 720,
+    camera: { x: 64, y: 40, z: 32, fov: 60 }, viewProj: null, time: 0,
+    environment: { terrain: ir },
+    frameStructs: "struct FrameUniforms { cameraPos: vec3f };",
+    fragment: "fn gosxPBRColor(in: VertexOutput) -> vec4f {\n    var albedo = vec3f(1);\n    let V = normalize(frame.cameraPos - in.worldPos);\n}\n@fragment fn fragmentMain(in: VertexOutput) -> @location(0) vec4f { return gosxPBRColor(in); }",
+    frameLayout: {}, materialLayout: {}, frameGroup: {},
+    material: () => ({ data: new Uint8Array(256) }),
+  };
+  assert.equal(t.sceneTerrainGPUDraw(gpuRes, pass, gpuOpts), "ready");
+  assert.equal(draws.length, 2, "WebGPU draws both resident tiles");
+  assert.equal(gpuRes.count, draws[0].instanceCount + draws[1].instanceCount, "patch count is aggregated");
+
+  // WebGPU multi-tile shadow draw.
+  const shadows = t.sceneTerrainShadows([
+    () => {}, () => {}, () => {}, "", 2,
+    t.sceneTerrainModelFor, t.sceneTerrainFrame, t.sceneTerrainUniforms, 36, (v: any, f: number) => (Number.isFinite(Number(v)) ? Number(v) : f),
+    () => {}, t.sceneTerrainGPUModel, t.sceneTerrainVertexWGSL,
+  ]);
+  const gpuShadow = shadows.gpu(gpuRes, {
+    device: gpu.device, environment: { terrain: ir }, camera: { x: 64, y: 40, z: 32, fov: 60 }, height: 720,
+    shadowLayout: {}, create: (_d: any, _k: string, desc: any) => desc, require: (p: any) => p,
+  });
+  assert.ok(gpuShadow, "WebGPU shadow caster returned");
+  const shadowPass = makeFakeGPUPass();
+  gpuShadow.draw(shadowPass.pass, {}, 0);
+  assert.equal(shadowPass.draws.length, 2, "WebGPU shadow draws both tiles");
+
+  t.sceneTerrainGPUDispose(gpuRes);
+  assert.equal(gpuRes.tiles.size, 0, "GPU dispose clears all cached tiles");
+
+  // WebGL2 multi-tile draw + shadow + dispose.
+  const gl = makeFakeGL();
+  const glRes: any = {};
+  const glOpts = {
+    environment: { terrain: ir }, camera: { x: 64, y: 40, z: 32, fov: 60 }, viewProj: null, height: 720, time: 0,
+    fragment: () => "uniform sampler2D u_transmissionScene;\nuniform sampler2D u_thicknessMap;\nvoid main() {\n    vec3 V = normalize(u_cameraPosition - v_worldPosition);\n}",
+  };
+  assert.equal(t.sceneTerrainGLDraw(glRes, gl, glOpts), "ready");
+  assert.equal(gl.draws.length, 2, "WebGL2 draws both resident tiles");
+  assert.equal(glRes.count, gl.draws[0].instanceCount + gl.draws[1].instanceCount, "WebGL2 patch count aggregated");
+
+  const glShadows = t.sceneTerrainShadows([
+    () => {}, t.sceneTerrainGLModel, () => ({}), "", 2,
+    t.sceneTerrainModelFor, t.sceneTerrainFrame,
+    t.sceneTerrainUniforms, 36, (v: any, f: number) => (Number.isFinite(Number(v)) ? Number(v) : f),
+    () => {}, t.sceneTerrainGPUModel, t.sceneTerrainVertexWGSL,
+  ]);
+  const glShadow = glShadows.gl(glRes, gl, { environment: { terrain: ir }, camera: { x: 64, y: 40, z: 32, fov: 60 }, height: 720 });
+  assert.ok(glShadow, "WebGL2 shadow caster returned");
+  const drawsBefore = gl.draws.length;
+  glShadow.draw(new Float32Array(16));
+  assert.equal(gl.draws.length - drawsBefore, 2, "WebGL2 shadow draws both tiles");
+
+  t.sceneTerrainGLDispose(glRes);
+  assert.equal(glRes.tiles.size, 0, "GL dispose clears all cached tiles");
+});
+
+test("multi-tile terrain reports pending until lazy terrain-tiles chunk loads and built mount gates it on non-empty tiles", () => {
+  const { t } = runtime({
+    GPUTextureUsage: { TEXTURE_BINDING: 4, COPY_DST: 2 },
+    GPUBufferUsage: { INDEX: 1, COPY_DST: 2, VERTEX: 4, UNIFORM: 8, STORAGE: 16 },
+    GPUShaderStage: { VERTEX: 1, FRAGMENT: 2 },
+  }, false);
+  const ir = { tiles: [makeTileIR("a", 0, 0, 64, new Array(25).fill(1000))], tileLoadRadius: 512, layers: [], pixelError: 1, triplanarSlope: 35 };
+  const gpu = makeFakeGPUDevice();
+  assert.equal(t.sceneTerrainGPUDraw({}, makeFakeGPUPass().pass, { device: gpu.device, environment: { terrain: ir }, camera: { x: 0, y: 10, z: 0 }, time: 0 }), "pending");
+  assert.equal(t.sceneTerrainGLDraw({}, makeFakeGL(), { environment: { terrain: ir }, camera: { x: 0, y: 10, z: 0 }, height: 720, time: 0 }), "pending");
+  const { readBuilt } = createRequire(import.meta.url)("./built-runtime.ts");
+  const builtMount = readBuilt("bootstrap-feature-scene3d.js");
+  assert.match(builtMount, /"terrain-tiles","gosxScene3dTerrainTilesUrl"/);
+  assert.match(builtMount, /Array\.isArray\([^)]*\.terrain\?\.tiles\)&&[^)]*\.tiles\.length>0/);
 });

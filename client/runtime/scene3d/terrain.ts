@@ -530,72 +530,34 @@ function sceneTerrainBandDistance(mesh: any, cx: number, cy: number, cz: number)
 }
 
 function sceneTerrainBands(meshes: any[], camera: any, state?: Map<string, number> | null): any[] {
-  if (!Array.isArray(meshes) || !meshes.some(function(mesh: any) { return mesh && mesh.lodGroup; })) return meshes;
+  if (!Array.isArray(meshes) || !meshes.some((m: any) => m && m.lodGroup)) return meshes;
   const cx = sceneTerrainNumber(camera && camera.x, 0), cy = sceneTerrainNumber(camera && camera.y, 0), cz = sceneTerrainNumber(camera && camera.z, 0);
+  const lvlOf = (m: any) => Math.max(0, Math.floor(sceneTerrainNumber(m.lodLevel, 0)));
+  const inBand = (m: any, h: number) => {
+    const d = sceneTerrainBandDistance(m, cx, cy, cz), far = sceneTerrainNumber(m.lodMaxDistance, 0);
+    return d + 0.0001 >= sceneTerrainNumber(m.lodMinDistance, 0) - h && (!(far > 0) || d < far + h);
+  };
   if (!state || typeof state.get !== "function" || typeof state.set !== "function") {
-    return meshes.filter(function(mesh: any) {
-      if (!mesh || !mesh.lodGroup) return true;
-      const d = sceneTerrainBandDistance(mesh, cx, cy, cz);
-      const far = sceneTerrainNumber(mesh.lodMaxDistance, 0);
-      return d + 0.0001 >= sceneTerrainNumber(mesh.lodMinDistance, 0) && (!(far > 0) || d < far);
-    });
+    return meshes.filter((m: any) => !m || !m.lodGroup || inBand(m, 0));
   }
-  const active = new Map<string, number>();
-  const groups = new Map<string, { hysteresis: number; members: any[] }>();
-  for (let i = 0; i < meshes.length; i += 1) {
-    const mesh = meshes[i];
-    if (!mesh || !mesh.lodGroup) continue;
-    let group = groups.get(mesh.lodGroup);
-    if (!group) {
-      group = { hysteresis: 0, members: [] };
-      groups.set(mesh.lodGroup, group);
-    }
-    const h = sceneTerrainNumber(mesh.lodHysteresis, 0);
-    if (h > group.hysteresis) group.hysteresis = h;
-    group.members.push(mesh);
+  const active = new Map<string, number>(), groups = new Map<string, { hysteresis: number; members: any[] }>();
+  for (const m of meshes) {
+    if (!m || !m.lodGroup) continue;
+    let g = groups.get(m.lodGroup);
+    if (!g) groups.set(m.lodGroup, g = { hysteresis: 0, members: [] });
+    const h = sceneTerrainNumber(m.lodHysteresis, 0);
+    if (h > g.hysteresis) g.hysteresis = h;
+    g.members.push(m);
   }
-  groups.forEach(function(group, key) {
-    if (!(group.hysteresis > 0)) return;
-    const h = group.hysteresis;
-    const prevLevel = state.has(key) ? state.get(key)! : -1;
-    let chosen = -1;
-    if (prevLevel >= 0) {
-      for (let i = 0; i < group.members.length; i += 1) {
-        const m = group.members[i];
-        const lvl = Math.max(0, Math.floor(sceneTerrainNumber(m.lodLevel, 0)));
-        if (lvl !== prevLevel) continue;
-        const d = sceneTerrainBandDistance(m, cx, cy, cz);
-        const min = sceneTerrainNumber(m.lodMinDistance, 0);
-        const far = sceneTerrainNumber(m.lodMaxDistance, 0);
-        if (d + 0.0001 >= min - h && (!(far > 0) || d < far + h)) {
-          chosen = prevLevel;
-          break;
-        }
-      }
-    }
-    if (chosen < 0) {
-      for (let i = 0; i < group.members.length; i += 1) {
-        const m = group.members[i];
-        const d = sceneTerrainBandDistance(m, cx, cy, cz);
-        const min = sceneTerrainNumber(m.lodMinDistance, 0);
-        const far = sceneTerrainNumber(m.lodMaxDistance, 0);
-        if (d + 0.0001 >= min && (!(far > 0) || d < far)) {
-          const lvl = Math.max(0, Math.floor(sceneTerrainNumber(m.lodLevel, 0)));
-          if (chosen < 0 || lvl < chosen) chosen = lvl;
-        }
-      }
-    }
-    state.set(key, chosen);
-    active.set(key, chosen);
+  groups.forEach((g, key) => {
+    if (!(g.hysteresis > 0)) return;
+    const prev = state.has(key) ? state.get(key)! : -1;
+    let chosen = prev >= 0 && g.members.some((m) => lvlOf(m) === prev && inBand(m, g.hysteresis)) ? prev : -1;
+    if (chosen < 0) for (const m of g.members) if (inBand(m, 0)) { const l = lvlOf(m); if (chosen < 0 || l < chosen) chosen = l; }
+    state.set(key, chosen); active.set(key, chosen);
   });
-  return meshes.filter(function(mesh: any) {
-    if (!mesh || !mesh.lodGroup) return true;
-    if (active.has(mesh.lodGroup)) {
-      const want = active.get(mesh.lodGroup)!;
-      return want >= 0 && Math.max(0, Math.floor(sceneTerrainNumber(mesh.lodLevel, 0))) === want;
-    }
-    const d = sceneTerrainBandDistance(mesh, cx, cy, cz);
-    const far = sceneTerrainNumber(mesh.lodMaxDistance, 0);
-    return d + 0.0001 >= sceneTerrainNumber(mesh.lodMinDistance, 0) && (!(far > 0) || d < far);
+  return meshes.filter((m: any) => {
+    if (!m || !m.lodGroup) return true;
+    return active.has(m.lodGroup) ? active.get(m.lodGroup)! >= 0 && lvlOf(m) === active.get(m.lodGroup)! : inBand(m, 0);
   });
 }

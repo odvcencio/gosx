@@ -48,6 +48,10 @@ function sceneTerrainGLShadow(res: any, gl: any, o: any): any {
   const ir = o.environment && o.environment.terrain;
   if (!ir || ir.castShadow === false) return null;
   sceneTerrainGLStatic(res, gl);
+  if (Array.isArray(ir.tiles) && ir.tiles.length > 0) {
+    const tiles = (window as any).__gosx_scene3d_terrain_tiles_api;
+    return tiles ? tiles.shadowGL(res, gl, o, ir, sceneTerrainShadowSelection, sceneTerrainGLDepth, SCENE_TERRAIN_IDENTITY) : null;
+  }
   const model = sceneTerrainModelFor(res, ir);
   if (!model) return null;
   sceneTerrainGLModel(res, gl, model);
@@ -111,6 +115,10 @@ function sceneTerrainGPUShadow(res: any, o: any): any {
   const ir = o.environment && o.environment.terrain;
   if (!ir || ir.castShadow === false) return null;
   sceneTerrainGPUStatic(res, o.device);
+  if (Array.isArray(ir.tiles) && ir.tiles.length > 0) {
+    const tiles = (window as any).__gosx_scene3d_terrain_tiles_api;
+    return tiles ? tiles.shadowGPU(res, o, ir, sceneTerrainShadowSelection, sceneTerrainGPUDepth) : null;
+  }
   const model = sceneTerrainModelFor(res, ir);
   if (!model) return null;
   sceneTerrainGPUModel(res, o.device, model);

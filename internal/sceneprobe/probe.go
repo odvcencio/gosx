@@ -220,11 +220,11 @@ type LazyFields struct {
 type Probe struct {
 	experienceFields
 	LazyFields
-	ComputeChunk, DecompressChunk, WebGPU, WebGL bool            `json:"-"`
-	MaterialMotion                               bool            `json:"-"`
-	wboit, htmlSurface, domRegions, ocean        bool            `json:"-"`
-	lazyFlags                                    map[string]bool `json:"-"`
-	MaterialMotionProgram                        json.RawMessage `json:"materialMotionProgram,omitempty"`
+	ComputeChunk, DecompressChunk, WebGPU, WebGL        bool            `json:"-"`
+	MaterialMotion                                      bool            `json:"-"`
+	wboit, htmlSurface, domRegions, ocean, terrainTiles bool            `json:"-"`
+	lazyFlags                                           map[string]bool `json:"-"`
+	MaterialMotionProgram                               json.RawMessage `json:"materialMotionProgram,omitempty"`
 
 	Controls  string
 	Stats     Presence `json:"stats"`
@@ -604,6 +604,12 @@ func (p *Probe) NeedsTerrain() bool {
 	return p.Scene.NeedsTerrain()
 }
 
+// NeedsTerrainTiles reports whether the scene declares at least one
+// Environment.Terrain.Tiles entry, in either accepted props shape.
+func (p *Probe) NeedsTerrainTiles() bool {
+	return p != nil && (p.terrainTiles || p.Scene.NeedsTerrainTiles())
+}
+
 // NeedsCrowds reports whether the scene declares at least one
 // Environment.Crowds entry, in either accepted props shape.
 func (p *Probe) NeedsCrowds() bool {
@@ -836,6 +842,7 @@ func Decode(raw json.RawMessage) *Probe {
 		p.Err = json.Unmarshal(raw, p)
 	}
 	p.ocean = declaresOcean(raw)
+	p.terrainTiles = declaresTerrainTiles(raw)
 	if p.Err != nil {
 		return decodeFallback(raw, p)
 	}
@@ -1168,6 +1175,29 @@ func (p *Presence) UnmarshalJSON(raw []byte) error {
 	p.NonNull = !bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
 	p.Truthy = TruthyJSON(raw)
 	return nil
+}
+
+// declaresTerrainTiles reports whether either top-level environment.terrain or
+// nested scene.environment.terrain declares a non-empty tiles array.
+func declaresTerrainTiles(raw json.RawMessage) bool {
+	var body struct {
+		Environment struct {
+			Terrain struct {
+				Tiles []json.RawMessage `json:"tiles"`
+			} `json:"terrain"`
+		} `json:"environment"`
+		Scene struct {
+			Environment struct {
+				Terrain struct {
+					Tiles []json.RawMessage `json:"tiles"`
+				} `json:"terrain"`
+			} `json:"environment"`
+		} `json:"scene"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &body) != nil {
+		return false
+	}
+	return len(body.Environment.Terrain.Tiles) > 0 || len(body.Scene.Environment.Terrain.Tiles) > 0
 }
 
 // VolumetricFogProbe decodes environment.volumetricFog presence while honoring

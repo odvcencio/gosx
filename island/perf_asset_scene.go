@@ -188,6 +188,7 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["warmup"] = gates["warmup"] || p.NeedsShaderWarmup()
 		gates["text-atlas"] = gates["text-atlas"] || p.NeedsTextAtlases()
 		gates["terrain"] = gates["terrain"] || p.NeedsTerrain()
+		gates["terrain-tiles"] = gates["terrain-tiles"] || p.NeedsTerrainTiles()
 		gates["shadows"] = gates["shadows"] || p.NeedsShadowAtlas()
 		gates["webgl-ocean"] = gates["webgl-ocean"] || p.NeedsOcean()
 		gates["webgpu-ocean"] = gates["webgl-ocean"]

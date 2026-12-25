@@ -363,6 +363,7 @@ interface Window {
   __gosx_scene3d_webgl_ocean_api: any;
   __gosx_scene3d_webgpu_ocean_api: any;
   __gosx_scene3d_terrain_api: any;
+  __gosx_scene3d_terrain_tiles_api: any;
   __gosx_scene3d_crowd_api: any;
   __gosx_scene3d_hair_sss_wgpu_api: any;
   __gosx_scene3d_ribbon_api: any;

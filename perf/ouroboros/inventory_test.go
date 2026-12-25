@@ -655,6 +655,8 @@ func TestCompatibilityAuditReceiptAndReconciliation(t *testing.T) {
 		"__gosx_scene3d_webgpu_ocean_api",
 		// Authored shaders on instanced meshes, in the on-demand instanced-shaders chunk.
 		"__gosx_scene3d_instanced_shaders_api",
+		// Streamed multi-tile terrain, in the on-demand terrain-tiles chunk.
+		"__gosx_scene3d_terrain_tiles_api",
 		// Frame graph reuse for Selena post chains, and the Selena effect chunk that draws them.
 		"__gosx_scene3d_frame_graph_api", "__gosx_scene3d_selena_effect_api",
 		// World streaming and floating origins, in the on-demand world-stream chunk; the core asks for it each frame.

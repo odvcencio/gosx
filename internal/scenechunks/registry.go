@@ -446,6 +446,8 @@ func specs() []Spec {
 				"../runtime/scene3d/terrain.ts",
 				"../runtime/scene3d/terrain-wgsl.ts",
 				"../runtime/scene3d/terrain-glsl.ts"),
+			chunk("terrain-tiles", "__gosx_scene3d_terrain_tiles_api", "", "environment.terrain.tiles", 0, 0, true,
+				"../runtime/scene3d/terrain-tiles.ts"),
 			chunk("shadows", "__gosx_scene3d_shadows_api", "", "shadowAtlas, volumetric fog, a casting point light, or a casting light over terrain or moving vertices", 0, 0, true,
 				"bootstrap-src/26t-feature-scene3d-shadows-prefix.ts",
 				"bootstrap-src/15a2-scene-shadow-atlas-plan.ts",

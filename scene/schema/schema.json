@@ -1190,7 +1190,43 @@
             "haze": { "type": ["object", "null"], "additionalProperties": true },
             "volumetricFog": { "type": ["object", "null"], "additionalProperties": true },
             "autoExposure": { "type": ["object", "null"], "additionalProperties": true },
-            "terrain": { "type": ["object", "null"], "additionalProperties": true },
+            "terrain": {
+              "type": ["object", "null"],
+              "additionalProperties": true,
+              "properties": {
+                "tileLoadRadius": { "type": "number", "minimum": 0 },
+                "tileUnloadRadius": { "type": "number", "minimum": 0 },
+                "tiles": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true,
+                    "properties": {
+                      "id": { "type": "string" },
+                      "columns": { "type": "integer", "minimum": 2 },
+                      "rows": { "type": "integer", "minimum": 2 },
+                      "heights": { "type": "string" },
+                      "src": { "type": "string" },
+                      "minX": { "type": "number" },
+                      "minZ": { "type": "number" },
+                      "sizeX": { "type": "number", "minimum": 0 },
+                      "sizeZ": { "type": "number", "minimum": 0 },
+                      "baseY": { "type": "number" },
+                      "heightScale": { "type": "number", "minimum": 0 },
+                      "minHeight": { "type": "number" },
+                      "maxHeight": { "type": "number" },
+                      "levels": { "type": "integer", "minimum": 1 },
+                      "spacing": { "type": "number", "minimum": 0 },
+                      "lodErrors": {
+                        "type": "array",
+                        "items": { "type": "number", "minimum": 0 }
+                      },
+                      "splat": { "type": ["object", "null"], "additionalProperties": true }
+                    }
+                  }
+                }
+              }
+            },
             "wind": { "type": ["object", "null"], "additionalProperties": true },
             "crowds": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
             "fogColor": { "type": "string" },

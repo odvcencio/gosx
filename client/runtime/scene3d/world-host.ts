@@ -143,15 +143,30 @@
     const lift = (at: any) => (Number.isFinite(at) ? at + d[1] : at);
     const sizeX = Number.isFinite(ground.sizeX) ? ground.sizeX : 256;
     const sizeZ = Number.isFinite(ground.sizeZ) ? ground.sizeZ : sizeX;
-    return placed(host, ground, {
+    const fields: Item = {
       minX: (Number.isFinite(ground.minX) ? ground.minX : -sizeX / 2) + d[0],
       minZ: (Number.isFinite(ground.minZ) ? ground.minZ : -sizeZ / 2) + d[2],
       baseY: (Number.isFinite(ground.baseY) ? ground.baseY : 0) + d[1],
       minHeight: lift(ground.minHeight), maxHeight: lift(ground.maxHeight),
       layers: d[1] && Array.isArray(ground.layers)
-        ? ground.layers.map((layer: Item) => Object.assign({}, layer, { minHeight: lift(layer.minHeight), maxHeight: lift(layer.maxHeight) }))
+        ? ground.layers.map((layer: Item) => {
+          if (!layer || typeof layer !== "object") return layer;
+          const shifted: Item = Object.assign({}, layer);
+          if (Number.isFinite(layer.minHeight)) shifted.minHeight = layer.minHeight + d[1];
+          if (Number.isFinite(layer.maxHeight)) shifted.maxHeight = layer.maxHeight + d[1];
+          return shifted;
+        })
         : ground.layers,
-    });
+    };
+    if (Array.isArray(ground.tiles)) {
+      fields.tiles = ground.tiles.map((tile: Item) =>
+        Object.assign({}, tile, {
+          minX: (tile.minX || 0) + d[0],
+          baseY: (tile.baseY || 0) + d[1],
+          minZ: (tile.minZ || 0) + d[2],
+        }));
+    }
+    return placed(host, ground, fields);
   }
 
   function shiftProbe(probe: Item, d: Vec): Item {

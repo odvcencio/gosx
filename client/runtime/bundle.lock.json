@@ -755,8 +755,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-shadows.js",
-      "sha256": "cd1fc4974b7a2e0a749ce622ba1ea439dd42d59ab2533d19320c79d3d7cd2e2a",
-      "size": 28009,
+      "sha256": "7ed075f1fc13f345023505c9c9755fe484f207b347b9ab0f4b69aa961f6907fd",
+      "size": 28272,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -802,9 +802,17 @@
       "buildOnly": true
     },
     {
+      "path": "client/js/bootstrap-feature-scene3d-terrain-tiles.js",
+      "sha256": "fc9870fc13267470c983193968390508a1862984b4473fbdac2e50faf9911180",
+      "size": 15449,
+      "gzipSize": 0,
+      "brotliSize": 0,
+      "buildOnly": true
+    },
+    {
       "path": "client/js/bootstrap-feature-scene3d-terrain.js",
-      "sha256": "4d76b1ad2f7afc2ea4ccea20aab731690909298f2c4b20b87e0a5f96055f7c62",
-      "size": 43871,
+      "sha256": "e665e519941b996ca4e6e81b6e6e7f346c187bba922b974de77472b7ec8b4892",
+      "size": 44081,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -939,8 +947,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-world-stream.js",
-      "sha256": "b9ad97cced8dbf8354255c626b66b8ca0119b40383c4dfc9bfbd9b09e3256d0c",
-      "size": 47088,
+      "sha256": "f4f973493d71f534a18e407d9b8531b8756589439a2ce4fadeb310da3a3f8db5",
+      "size": 47356,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -971,8 +979,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "749b2d84a26d638d351aa77104bf322288980892c622bd1a8ac626dd0d47aa2b",
-      "size": 642841,
+      "sha256": "2d1f48773f945946b8f6f656140a7336fab1de56abd935daae2132ec69c9da28",
+      "size": 643108,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1043,15 +1051,15 @@
     },
     {
       "path": "client/js/bootstrap-src/chunks.json",
-      "sha256": "04ed3025ff991c3b92f55659bc847ce5aa5bfb8dcf5e50535643940d66ddbb9d",
-      "size": 56989,
+      "sha256": "1547e27347756d29cbf4540dac5e2bac9ec4e76a19c56b3a8d0ecd680c10a328",
+      "size": 57168,
       "gzipSize": 0,
       "brotliSize": 0
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "e2172a5a161a43907315a2de9fa9bfd6b02ebeb606e5f2ea51c9e4ec7e06f314",
-      "size": 2556373,
+      "sha256": "94dafe117a0aa972e637016c294f07751226dc622733b1400a626639eac23acf",
+      "size": 2556644,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1518,7 +1526,7 @@
     "client/runtime/scene3d/mount-backend.ts": "79c7a0f651eb60211e16a5f8138083ee28604e86d6b2c6477ed5d35df7a03bc4",
     "client/runtime/scene3d/mount-camera.ts": "a3fee2e8cbdc985aec33d1803d7f2ec2f20f4e2396ec126c946004653f1a70e9",
     "client/runtime/scene3d/mount-capability.ts": "1cad79631855f178b5816c999efcc2c2bbfab2c97291bf6653687a376670c669",
-    "client/runtime/scene3d/mount-chunks.ts": "a1c94d5a903d5980e8ecf9f538c2bd0c8547a6f83b947f4602b56b0224e047ab",
+    "client/runtime/scene3d/mount-chunks.ts": "f23aff1b5a6301c86869a4af159b0e92d9ddb1d851e200e303c960a8a35ee92c",
     "client/runtime/scene3d/mount-commands.ts": "a53ead68c6d994949bbcd9270b6d88204299204e544cafd5da22713f41de996e",
     "client/runtime/scene3d/mount-controls.ts": "45c3be759480cc0ba374504870d421861a1cc1b1a02b432571f3ba81b392a04d",
     "client/runtime/scene3d/mount-css-invalidation.ts": "30faaf9473b15b3d3eac345ff222ef2a49e28a3d3b65c6f93141feba88508f9d",
@@ -1626,10 +1634,11 @@
     "client/runtime/scene3d/taa-wgpu.ts": "c9eda1c0d12f9462ce8209e3b75c8f94a21752bd5ba9424ee5c3d3d087a77f01",
     "client/runtime/scene3d/taau-wgpu.ts": "b0a3fd00951d2a62d4764127bb0232e4f14118ea3b38370bcbad679c7a0ca6fe",
     "client/runtime/scene3d/temporal-camera.ts": "dbae5618cc8a5e32838dd3152e68a7beffada4b07287207e73ff3cdb830af190",
-    "client/runtime/scene3d/terrain-glsl.ts": "431c95a638c763eaf67f04777a4ee229f5c2647198e2703e247ef9567421f6e7",
-    "client/runtime/scene3d/terrain-shadow.ts": "8502b1bc5758ba09107dfd8c3e64174d41be9fa32d4f95bc154b8872f7592f2f",
-    "client/runtime/scene3d/terrain-wgsl.ts": "e0bf8f145697e8fe4e3951a6a5e02d9ac5cfca94444f4771dc63e05cb139a194",
-    "client/runtime/scene3d/terrain.ts": "3c90c73943626f323a64161d75a5fd4c7ced969f0c9d6cfa5b18be7b9c23d99a",
+    "client/runtime/scene3d/terrain-glsl.ts": "b15edac015a85612ca6c494feac76f18b40b1b00aa2f049b15dd80aa157b0a53",
+    "client/runtime/scene3d/terrain-shadow.ts": "a696bb3739636e856ef5632cfbb8b59a540b02873596cde9480227ed41b25575",
+    "client/runtime/scene3d/terrain-tiles.ts": "cfec41a950b6e11b8de626ed772071e07e164c5515cc39c813bb6a6f1ef39f9e",
+    "client/runtime/scene3d/terrain-wgsl.ts": "1a03ebce127c1ddb14f284ba9dc26bb4b867fbd032ff427e2f987acbfdc5e9be",
+    "client/runtime/scene3d/terrain.ts": "3f37333e15c075e0d746f00bfe41bd87b58c4b08b8d61aac4daecf9ec2286c9f",
     "client/runtime/scene3d/text-atlas.ts": "113eeaf7c8f1c8343101f9843283a0700ec25d851c06a58f83228d2a971bc17f",
     "client/runtime/scene3d/timeline.ts": "de6fc9b14120a5a7548e7ea1c08b7898681c7c3c4f2275d361b58f7f81c5da2e",
     "client/runtime/scene3d/vessel-cutaway.ts": "1e98c0f066cb87b720961c72c82eb150ca4604c6925ae131753632c4def76e32",
@@ -1770,7 +1779,7 @@
     "client/runtime/scene3d/webgpu-water-systems.ts": "105bcc3cce9b88f55fb1e9f3f03ea1e2f064615299a42975712d4ce82e384b46",
     "client/runtime/scene3d/webgpu-water.ts": "609b9c754e7393bfb15ed0e969d3efe928b20d31ac6ecafc097f0e387446fa50",
     "client/runtime/scene3d/webgpu.ts": "34bd20b51f2a1c78e1c18accde75cb727fb32a2fb46819a95cc55437358b8623",
-    "client/runtime/scene3d/world-host.ts": "11825958eef6a9a6e1e2f63e8dd7b7f95e23570b31a42984520334fc1212b97a",
+    "client/runtime/scene3d/world-host.ts": "1ff5b2353776fe6c4b69f0cf1e4ef289cdbb3fbeca67c0efd422de748f3c70b7",
     "client/runtime/scene3d/world-stream.ts": "b9a1f73fc78e5fcf0d49314d4fe90a6c908de2d67b990000fdd1cce94ecd88f5",
     "client/runtime/scene3d/xr-attach.ts": "8b0203a89cc9e55fc523d93f181bff812b6acdb24d223b9b8a34887bddc53789",
     "client/runtime/scene3d/xr-session.ts": "23ef6ae1cd4f10ab55a33d3417d91955f6fffc5e9cf1fb2008ec308dee63f823",

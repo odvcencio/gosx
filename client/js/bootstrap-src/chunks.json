@@ -1287,6 +1287,13 @@
       ]
     },
     {
+      "name": "bootstrap-feature-scene3d-terrain-tiles.js",
+      "sourceMap": "debug-only",
+      "sources": [
+        "../runtime/scene3d/terrain-tiles.ts"
+      ]
+    },
+    {
       "name": "bootstrap-feature-scene3d-shadows.js",
       "sourceMap": "debug-only",
       "sources": [
