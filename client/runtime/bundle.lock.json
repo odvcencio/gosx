@@ -571,8 +571,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-model-hydration.js",
-      "sha256": "b8be26b8752d680f9dc0cbf3fc5301160461878841fc5f463c32f6d75c1ef47b",
-      "size": 74416,
+      "sha256": "63d3639dfb937ed71474dba16aad7b646b7d05c6518e6b6594d7f208beaf6b8d",
+      "size": 74757,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "c0956fb858cd7990ae85d842a564e4a0a6e6857fe03755e5a33166c51d729404",
-      "size": 2554581,
+      "sha256": "e24264d7c586c5ef6714c7189e06370dd521aa8e507d7a22b5d9f2f9fecbe8b3",
+      "size": 2554922,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1504,7 +1504,7 @@
     "client/runtime/scene3d/instanced-data.ts": "aa6e447ca1594daf23dbdf5c1fd9132e3b7587232de1991cb4cc19128a020995",
     "client/runtime/scene3d/instanced-shaders.ts": "42386505d0446d5fd1c692ef4dbad6986f7fb700fa81f3fbe24e8e06d0d78b19",
     "client/runtime/scene3d/ml-shader-wgpu.ts": "87d498068f4b9b33994b24ee81096cb16dd93d171f4ac60d6079a808f7a9b752",
-    "client/runtime/scene3d/model-hydration.ts": "08072161b9a4a64ca044e8c3160d8c9f88859c234e88050e42abd286022d8e92",
+    "client/runtime/scene3d/model-hydration.ts": "e95661f7b15c6bde82c9f96461589dc78a3abbf51d7da7cbe4a42e9d0afbf641",
     "client/runtime/scene3d/model-looks.ts": "491f64b165f22952c1c256c09219ffb84755805fb0bae4f4b12caa7b4843d52e",
     "client/runtime/scene3d/model-pose-data.ts": "779aae429f328b2864967c259274c172ec21d5cfcef7cdde0b8377baf15c9ecb",
     "client/runtime/scene3d/model-preparation.ts": "1bde014a37d5900a0d1802728c34d07bf7f3f5a0dbf2b62aa9092c37fe8569c1",

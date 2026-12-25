@@ -70,8 +70,21 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     next[key] = override[sourceKey];
     if (material) material[key] = override[sourceKey];
   }
+  // Glass, ghost and glow are see-through by themselves. What the author leaves
+  // open comes from the kind, as on a mesh, and not from the file: undefined
+  // makes normalizeSceneObject take the kind's default. The file's cutoff would
+  // cut the faint surface away. Light that the file gives off itself stays.
+  function sceneSeeThroughOverride(raw: any, override: any) {
+    if (!["glass", "ghost", "glow"].includes(override?.materialKind)) return override;
+    const open: any = { opacity: undefined, blendMode: undefined, alphaCutoff: null, transmission: undefined };
+    const light = sceneObjectMaterialValue(raw, "emissiveColor");
+    if (!(Array.isArray(light) ? light.some((channel: number) => channel > 0) : sceneObjectMaterialValue(raw, "emissive") > 0)) {
+      Object.assign(open, { emissive: undefined, emissiveColor: undefined, emissiveMap: "" });
+    }
+    return Object.assign(open, override);
+  }
   function sceneApplyMaterialOverride(raw: any, model: any) {
-    const override = sceneModelMaterialOverrideSource(model);
+    const own = sceneModelMaterialOverrideSource(model), override = sceneSeeThroughOverride(raw, own);
     if (!override) return raw && typeof raw === "object" ? Object.assign({}, raw) : {};
     const next = raw && typeof raw === "object" ? Object.assign({}, raw) : {};
     const material = next.material && typeof next.material === "object" ? Object.assign({}, next.material) : null;
@@ -87,7 +100,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     // The loader takes pass, blend mode and depth write from the file's alpha
     // mode. A model's own pass, blend mode, or opacity on an opaque file
     // chooses them again, as on a mesh. A cut-out file stays cut out.
-    if (!(sceneObjectMaterialValue(next, "alphaCutoff") > 0) && (override.renderPass || override.blendMode ||
+    if (override !== own || !(sceneObjectMaterialValue(next, "alphaCutoff") > 0) && (override.renderPass || override.blendMode ||
         (raw?.renderPass === "opaque" && override.opacity != null && !(override.opacity >= 1)))) {
       if (!override.renderPass) delete next.renderPass;
       if (!override.blendMode) delete next.blendMode;

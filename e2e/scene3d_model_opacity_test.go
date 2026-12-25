@@ -18,7 +18,7 @@ const clearPNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAf
 
 // whiteQuad is a square of one unit with one white material of a glTF alpha
 // mode. A texture, if any, is a data URI.
-func whiteQuad(t *testing.T, alphaMode, texture string) []byte {
+func whiteQuad(t *testing.T, alphaMode, texture string, roughness float64) []byte {
 	t.Helper()
 	doc := gltfedit.New("gosx model opacity test")
 	accessor := func(values []float64) int {
@@ -33,7 +33,7 @@ func whiteQuad(t *testing.T, alphaMode, texture string) []byte {
 		"POSITION": accessor([]float64{-.5, -.5, 0, .5, -.5, 0, .5, .5, 0, -.5, -.5, 0, .5, .5, 0, -.5, .5, 0}),
 		"NORMAL":   accessor([]float64{0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1}),
 	}}}}}
-	look := map[string]any{"metallicFactor": 0, "roughnessFactor": 1}
+	look := map[string]any{"metallicFactor": 0, "roughnessFactor": roughness}
 	if texture != "" {
 		uvs, err := doc.AddAccessor([]float64{0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0}, "VEC2", gltfedit.ComponentFloat, false, 0)
 		if err != nil {
@@ -64,14 +64,16 @@ func whiteQuad(t *testing.T, alphaMode, texture string) []byte {
 // ordinary mesh. The model above must look like the mesh below it, on a
 // file with alphaMode OPAQUE and on one with BLEND.
 func TestScene3DModelOpacity(t *testing.T) {
-	assets := map[string][]byte{"/opaque.glb": whiteQuad(t, "OPAQUE", ""), "/blend.glb": whiteQuad(t, "BLEND", ""), "/clear.glb": whiteQuad(t, "BLEND", clearPNG)}
+	assets := map[string][]byte{"/opaque.glb": whiteQuad(t, "OPAQUE", "", 1), "/blend.glb": whiteQuad(t, "BLEND", "", 1), "/clear.glb": whiteQuad(t, "BLEND", clearPNG, 1),
+		// These share the roughness of a glass, ghost or glow mesh.
+		"/half.glb": whiteQuad(t, "OPAQUE", "", .5), "/cut.glb": whiteQuad(t, "MASK", "", .5)}
 	red := func(opacity float64, blend scene.MaterialBlendMode) scene.StandardMaterial {
 		return scene.StandardMaterial{Color: "#cc2200", Roughness: 1, Opacity: scene.Float(opacity), BlendMode: blend}
 	}
 	cases := []struct {
 		name, src string
 		instanced bool
-		material  scene.StandardMaterial
+		material  scene.Material
 		solid     bool
 	}{
 		{name: "opacity", src: "/opaque.glb", material: red(.5, "")},
@@ -80,6 +82,10 @@ func TestScene3DModelOpacity(t *testing.T) {
 		{name: "additive on a BLEND file", src: "/blend.glb", material: red(1, scene.BlendAdditive)},
 		{name: "instances", src: "/opaque.glb", instanced: true, material: red(.5, "")},
 		{name: "solid", src: "/opaque.glb", material: red(1, ""), solid: true},
+		{name: "glass", src: "/half.glb", material: scene.GlassMaterial{Color: "#cc2200"}},
+		{name: "ghost on a MASK file", src: "/cut.glb", material: scene.GhostMaterial{Color: "#cc2200"}},
+		{name: "glow", src: "/half.glb", material: scene.GlowMaterial{Color: "#661100"}},
+		{name: "ghost instances", src: "/half.glb", instanced: true, material: scene.GhostMaterial{Color: "#cc2200"}},
 	}
 	nodes := []scene.Node{
 		scene.AmbientLight{ID: "sky", Intensity: 1},
@@ -90,15 +96,15 @@ func TestScene3DModelOpacity(t *testing.T) {
 		scene.InstancedGLBMesh{ID: "reds", Src: "/clear.glb", Material: scene.StandardMaterial{Color: "#cc2200"}, Instances: []scene.MeshInstance{{ID: "one", Position: scene.Vector3{X: 3}, Scale: scene.Vector3{X: .5, Y: .3, Z: 1}}}},
 		scene.Mesh{ID: "back", Geometry: scene.BoxGeometry{Width: 7.4, Height: 4, Depth: .1}, Position: scene.Vector3{Z: -.5}, Material: scene.StandardMaterial{Color: "#0033cc", Roughness: 1}},
 	}
-	column := func(i int) float64 { return -3 + 1.2*float64(i) }
+	column := func(i int) float64 { return -3.15 + .7*float64(i) }
 	for i, c := range cases {
 		above, id := scene.Vector3{X: column(i), Y: .8}, fmt.Sprint("model", i)
 		if c.instanced {
-			nodes = append(nodes, scene.InstancedGLBMesh{ID: id, Src: c.src, Material: c.material, Instances: []scene.MeshInstance{{ID: "one", Position: above, Scale: scene.Vector3{X: 1, Y: 1, Z: 1}}}})
+			nodes = append(nodes, scene.InstancedGLBMesh{ID: id, Src: c.src, Material: c.material, Instances: []scene.MeshInstance{{ID: "one", Position: above, Scale: scene.Vector3{X: .6, Y: 1, Z: 1}}}})
 		} else {
-			nodes = append(nodes, scene.Model{ID: id, Src: c.src, Position: above, Material: c.material})
+			nodes = append(nodes, scene.Model{ID: id, Src: c.src, Position: above, Scale: scene.Vector3{X: .6, Y: 1, Z: 1}, Material: c.material})
 		}
-		nodes = append(nodes, scene.Mesh{ID: fmt.Sprint("mesh", i), Geometry: scene.BoxGeometry{Width: 1, Height: 1, Depth: .01}, Position: scene.Vector3{X: column(i), Y: -.8}, Material: c.material})
+		nodes = append(nodes, scene.Mesh{ID: fmt.Sprint("mesh", i), Geometry: scene.BoxGeometry{Width: .6, Height: 1, Depth: .01}, Position: scene.Vector3{X: column(i), Y: -.8}, Material: c.material})
 	}
 	props := scene.Props{Background: "#000000", Camera: scene.PerspectiveCamera{Position: scene.Vector3{Z: 6}, FOV: 50, Near: .1, Far: 30}, Graph: scene.NewGraph(nodes...)}
 

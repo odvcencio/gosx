@@ -264,6 +264,7 @@
 - **Turned brushed metal in glTF files (`client/runtime/scene3d`):** `anisotropyRotation` turns the highlight and no longer changes its strength. At 45 degrees the effect was gone, and at 90 degrees it pointed along the wrong axis. **Models with a rotation look different in the browser now.**
 - **Turned brushed metal in glTF files, native (`scene/preview`):** the rotation of `KHR_materials_anisotropy` turns the highlight and no longer changes its strength, as in the browser.
 - **See-through models (`client/runtime/scene3d`):** `Opacity` and `BlendMode` in the material of a glTF model work when the file's own material is opaque.
+- **Glass, ghost and glow on models (`client/runtime/scene3d`):** `GlassMaterial`, `GhostMaterial` and `GlowMaterial` show on glTF models as they do on meshes.
 
 ### Changed
 
