@@ -99,7 +99,8 @@ type Environment struct {
 	IBL EnvironmentIBL
 	// Probes supplies local image-based lighting volumes for the WebGPU PBR renderer.
 	Probes []EnvironmentProbe
-	// ClusteredLighting assigns finite-range lights to view-space cells on WebGPU.
+	// ClusteredLighting assigns finite-range lights to view-space cells on WebGPU
+	// and in the native renderer.
 	ClusteredLighting bool
 	// Sky selects the background source drawn behind the scene. A nil Sky
 	// keeps the flat Props.Background clear color. See sky.go.

@@ -679,7 +679,8 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		SkyColor: env.SkyColor, SkyIntensity: env.SkyIntensity, GroundColor: env.GroundColor,
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
-		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind)}
+		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind),
+		ClusteredLighting: env.ClusteredLighting}
 }
 
 func renderWind(w *scene.WindIR) *engine.RenderWind {

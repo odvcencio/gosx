@@ -45,6 +45,8 @@ func litFeatureScenes() map[litFeatures]engine.RenderBundle {
 	shadowed.Lights[0].CastShadow = true
 	image := with(engine.RenderMaterial{})
 	image.Environment.EnvMap = "studio.hdr"
+	clusters := with(engine.RenderMaterial{})
+	clusters.Environment.ClusteredLighting = true
 	probes := with(engine.RenderMaterial{})
 	probes.EnvironmentProbes = make([]engine.RenderEnvironmentProbe, 1)
 	return map[litFeatures]engine.RenderBundle{
@@ -54,6 +56,7 @@ func litFeatureScenes() map[litFeatures]engine.RenderBundle {
 		litRectLights:   with(engine.RenderMaterial{}, engine.RenderLight{Kind: "rect-area", Y: 2, Width: 1, Height: 1}),
 		litImageLight:   image,
 		litProbes:       probes,
+		litClusters:     clusters,
 		litRelief:       with(engine.RenderMaterial{HeightMap: "bumps.png", ParallaxScale: 0.05}),
 		litCoat:         with(engine.RenderMaterial{Clearcoat: 1}),
 		litSheen:        with(engine.RenderMaterial{Sheen: 1}),

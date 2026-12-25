@@ -200,8 +200,8 @@ func TestEnvironmentMapRebuildsLitBindGroupWithCubeView(t *testing.T) {
 	// sampler, the irradiance cube, the table of rectangular lights, the
 	// shadow maps of the lights without cascades with their records, and the copy
 	// of the scene behind glass with its sampler.
-	if len(bg.desc.Entries) != 14 {
-		t.Fatalf("lit bind group entries = %d, want 14", len(bg.desc.Entries))
+	if len(bg.desc.Entries) != 15 {
+		t.Fatalf("lit bind group entries = %d, want 15", len(bg.desc.Entries))
 	}
 	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
 	if view.desc.Dimension != gpu.TextureViewDimensionCubeArray {

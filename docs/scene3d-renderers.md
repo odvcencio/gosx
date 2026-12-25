@@ -28,7 +28,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 
 | Feature | WebGPU | WebGL2 | Canvas 2D | Native |
 | --- | --- | --- | --- | --- |
-| clustered-lighting | supported | unsupported | unsupported | unsupported |
+| clustered-lighting | supported | unsupported | unsupported | supported |
 | compute-particles | supported | unsupported | unsupported | partial |
 | elio-vfx | supported | unsupported | unsupported | unsupported |
 | environment-map | supported | supported | unsupported | partial |
@@ -63,7 +63,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 
 | Feature | Native | What happens |
 | --- | --- | --- |
-| clustered-lighting | unsupported | every light is shaded for every pixel, without light clusters |
 | compute-particles | partial | a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes, alpha blending and fog are ignored |
 | elio-vfx | unsupported | the particle fountain is not simulated or drawn |
 | environment-map | partial | PNG, JPEG, HDR and KTX2 images light the scene; WebP and AVIF images are replaced by colors made from the file name |

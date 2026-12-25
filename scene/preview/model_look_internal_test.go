@@ -156,3 +156,37 @@ func TestGearAndLinesTakeTheLookOfTheirModel(t *testing.T) {
 		t.Errorf("the lines are %+v, want additive ones without the pass of the file", ir.Objects)
 	}
 }
+
+// TestSeeThroughInstancesAreSortedByDistance: the order of the instances in a batch
+// does not change the picture, and a batch looks like separate models.
+func TestSeeThroughInstancesAreSortedByDistance(t *testing.T) {
+	file := lookSquare(`{"doubleSided":true,"pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0.5}}`)
+	half := 0.5
+	at := func(id string, z float64, tint int) scene.MeshInstanceIR {
+		return scene.MeshInstanceIR{ID: id, Y: 2.5, Z: z, Tint: tint}
+	}
+	batch := func(instances ...scene.MeshInstanceIR) *Result {
+		return overStripe(t, func(ir *scene.SceneIR) {
+			ir.InstancedGLBMeshes = []scene.InstancedGLBMeshIR{{ID: "b", Src: file, Color: "#ffffff", Opacity: &half, Palette: []string{"#ff0000", "#0000ff"}, Instances: instances}}
+		})
+	}
+	near, far := at("near", 4, 1), at("far", 3, 2)
+	first, second := batch(near, far), batch(far, near)
+	if d := firstDifference(first.Image.Pix, second.Image.Pix); d >= 0 {
+		t.Errorf("the order of the instances changes the picture at byte %d", d)
+	}
+	models := overStripe(t, func(ir *scene.SceneIR) {
+		for _, m := range []struct {
+			id, color string
+			z         float64
+		}{{"near", "#ff0000", 4}, {"far", "#0000ff", 3}} {
+			ir.Models = append(ir.Models, scene.ModelIR{ObjectIR: scene.ObjectIR{ID: m.id, Y: 2.5, Z: m.z, Color: m.color, Opacity: &half}, Src: file})
+		}
+	})
+	if d := firstDifference(first.Image.Pix, models.Image.Pix); d >= 0 {
+		t.Errorf("a batch and separate models differ at byte %d", d)
+	}
+	if p := first.Image.RGBAAt(16, 32); p.R <= p.B {
+		t.Errorf("the near red square does not lie over the far blue one: %v", p)
+	}
+}

@@ -27,13 +27,14 @@ const (
 	litFilm
 	litStretch
 	litGlass
+	litClusters
 	litLight // the color, which the passes for normals and strengths leave out
 )
 
 // litFeatureNames are the constants of the shader, in the order of the bits.
 var litFeatureNames = [...]string{
 	"USES_SHADOW", "USES_LOCAL_SHADOWS", "USES_RECT_LIGHTS", "USES_IMAGE_LIGHT", "USES_PROBES", "USES_RELIEF",
-	"USES_LAYER_MAPS", "USES_COAT", "USES_SHEEN", "USES_FILM", "USES_STRETCH", "USES_GLASS", "USES_LIGHT",
+	"USES_LAYER_MAPS", "USES_COAT", "USES_SHEEN", "USES_FILM", "USES_STRETCH", "USES_GLASS", "USES_CLUSTERS", "USES_LIGHT",
 }
 
 // litSource turns off the features that a lit shader does not need.
@@ -85,6 +86,9 @@ func (r *Renderer) sceneFeatures(b *engine.RenderBundle, shadowLight int) litFea
 	env := &b.Environment
 	if env.EnvMap+env.IBL.Radiance+env.IBL.Irradiance+env.IBL.BRDFLUT != "" {
 		features |= litImageLight
+	}
+	if env.ClusteredLighting {
+		features |= litClusters
 	}
 	if len(b.EnvironmentProbes) > 0 {
 		features |= litProbes

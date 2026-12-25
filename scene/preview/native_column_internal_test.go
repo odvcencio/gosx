@@ -2,6 +2,7 @@ package preview
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"strings"
 	"testing"
@@ -82,7 +83,21 @@ func customObject(ir *scene.SceneIR) {
 
 var nativeColumn = map[capability.Feature]columnCase{
 	capability.FeatureClusteredLighting: {
-		gap: func(ir *scene.SceneIR) { ir.Environment.ClusteredLighting = true }, report: "clusteredLighting"},
+		works: func(t *testing.T) {
+			ir := probeScene()
+			for i := range 20 {
+				ir.Lights = append(ir.Lights, scene.LightIR{ID: fmt.Sprint("lamp-", i), Kind: "point", Color: "#ffb060", Intensity: 1, Range: 2, Decay: 2, X: float64(i%5) - 2, Y: float64(i/5) - 2, Z: 1.2})
+			}
+			before := renderProbe(t, ir)
+			ir.Environment.ClusteredLighting = true
+			after := renderProbe(t, ir)
+			if !same(before, after) {
+				t.Error("light clusters change the picture")
+			}
+			if !after.Bundle.Environment.ClusteredLighting || len(after.Bundle.Diagnostics) != 0 {
+				t.Errorf("light clusters do not reach the renderer: %+v", after.Bundle.Diagnostics)
+			}
+		}},
 	capability.FeatureEnvironmentProbes: {
 		gap: func(ir *scene.SceneIR) { ir.Environment.Probes = []scene.EnvironmentProbe{{ID: "room"}} }, report: "environment_probe_ignored",
 		works: func(t *testing.T) {

@@ -107,6 +107,7 @@ type Renderer struct {
 	// again on the next frame.
 	lightStorageBuf gpu.Buffer
 	lightStorageCap int
+	clusters        clusterLights
 	rectTableBuf    gpu.Buffer // see ensureRectTable
 	rectTableSize   int
 	// Shadow-pass uniforms: one buffer per cascade, each holding the
@@ -760,6 +761,7 @@ func (r *Renderer) Destroy() {
 	if r.sceneUniformBuf != nil {
 		r.sceneUniformBuf.Destroy()
 	}
+	r.destroyClusters()
 	if r.rectTableBuf != nil {
 		r.rectTableBuf.Destroy()
 		r.rectTableBuf, r.rectTableSize = nil, 0
@@ -905,12 +907,21 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	lightBytes, lightCount := r.lightStorageBytes(r.lightRecords)
-	if lightCount > 0 && !bytes.Equal(r.lastLightBytes, lightBytes) {
+	lightsChanged := !bytes.Equal(r.lastLightBytes, lightBytes)
+	if lightCount > 0 && lightsChanged {
 		r.device.Queue().WriteBuffer(r.lightStorageBuf, 0, lightBytes)
 		r.lastLightBytes = append(r.lastLightBytes[:0], lightBytes...)
 	}
 	if shadowLightIndex >= lightCount {
 		shadowLightIndex = -1
+	}
+	clustered, err := r.prepareClusters(b, width, height, lightCount, lightsChanged)
+	if err != nil {
+		return err
+	}
+	var clusterRow [4]float32
+	if clustered {
+		clusterRow = clusterView(r.clusters.next.view)
 	}
 
 	static := r.resolveStaticShadow(b, lightDir, shadowLightIndex)
@@ -956,6 +967,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		displayParams:       r.displayParams(b),
 		imageProbes:         r.probeBlock(env, b.EnvironmentProbes),
 		wind:                windUniform(b.Environment.Wind, timeSeconds),
+		clusterView:         clusterRow,
 		probes:              resolveProbeLight(b, env.levels != 0 || strings.TrimSpace(b.Environment.EnvMap) != ""),
 	}))
 	for i := 0; i < cascadeCount; i++ {
@@ -991,6 +1003,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.recordCullPass(enc, b, frustum, cascades); err != nil {
 		return err
 	}
+	r.recordClusters(enc)
 	// External render-coupled compute that feeds culling/instancing.
 	if err := r.runExternalPasses(enc, compute.PhaseAfterCull); err != nil {
 		return err
@@ -1353,6 +1366,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.submitScratch[0] = nil
 	r.keepTemporal()
 	r.keepOcclusion()
+	r.keepClusters()
 	// The submitted commands now own the transient pass buffers' last use;
 	// unkeyed passes are re-uploaded next frame, so release them here.
 	r.releaseTransientPassBuffers()
@@ -2056,6 +2070,9 @@ func (r *Renderer) buildUniformBuffers() error {
 	r.sceneUniformBuf = scene
 	// The lit bind groups are built once, at startup, and they need a light
 	// buffer to point at from the first frame.
+	if err := r.ensureClusterLists(4); err != nil {
+		return err
+	}
 	if err := r.ensureRectTable(nil); err != nil {
 		return err
 	}
@@ -2468,6 +2485,7 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 			{Binding: 11, Buffer: r.local.records, Size: maxLocalShadowMaps * localShadowRecordSize},
 			{Binding: 12, TextureView: behind},
 			{Binding: 13, Sampler: sampler},
+			{Binding: 14, Buffer: r.clusters.lists, Size: r.clusters.listsSize},
 		},
 		Label: label,
 	})
@@ -2479,12 +2497,12 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 // plus the fog vec4 at 480 and the display vec4 at 496 -> 512 bytes, plus the
 // seven vec4 of the light probes at 512 -> 624 bytes, plus the environment probes:
 // a vec4 at 624 and four volumes of five vec4 -> 960 bytes, plus the two vec4 of
-// the wind at 960 -> 992 bytes.
+// the wind at 960 -> 992 bytes, plus the vec4 of the light clusters -> 1008 bytes.
 //
 // lightParams was appended at 384, the static layer lanes at 400, fog at 480,
 // displayParams at 496 and the probes at 512. Every earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
 // activeLighting needs one added read and no edit to an existing one.
-const sceneUniformSize = 992
+const sceneUniformSize = 1008
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2525,6 +2543,7 @@ type sceneUniformBlock struct {
 	probes        probeLight
 	imageProbes   environmentProbeBlock
 	wind          [2][4]float32
+	clusterView   [4]float32
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2555,6 +2574,7 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	s.imageProbes.pack(out[base+368:])
 	putFloat32s(out[base+704:base+720], s.wind[0][:])
 	putFloat32s(out[base+720:base+736], s.wind[1][:])
+	putFloat32s(out[base+736:base+752], s.clusterView[:])
 	return out
 }
 
