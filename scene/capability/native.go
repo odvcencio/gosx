@@ -27,7 +27,7 @@ type NativeNote struct {
 // TestNativeColumnMatchesTheRenderer in scene/preview renders every row, and
 // also checks that the renderer reports each gap.
 var Native = map[Feature]NativeNote{
-	FeatureClusteredLighting:         {NativeUnsupported, "every light is shaded for every pixel, without light clusters"},
+	FeatureClusteredLighting:         {NativeSupported, ""},
 	FeatureComputeParts:              {NativePartial, "a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes, alpha blending and fog are ignored"},
 	FeatureElioVFX:                   {NativeUnsupported, "the particle fountain is not simulated or drawn"},
 	FeatureEnvironmentMap:            {NativePartial, "PNG, JPEG, HDR and KTX2 images light the scene; WebP and AVIF images are replaced by colors made from the file name"},

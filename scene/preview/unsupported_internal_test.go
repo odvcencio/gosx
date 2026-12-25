@@ -327,6 +327,8 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"Thickness AttenuationDistance AttenuationColor Dispersion " +
 		// TestWindBendsAMesh and TestWindLeavesWhatDoesNotSway cover it.
 		"Wind " +
+		// It changes no picture. TestNativeColumnMatchesTheRenderer covers it.
+		"ClusteredLighting " +
 		// TestOneLevelOfDetailDraws covers these.
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter")
 	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")

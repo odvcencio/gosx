@@ -237,6 +237,10 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 		mesh.ID, mesh.DepthWrite = mesh.ID+"-depth", new(true)
 		frame.InstancedMeshes = append(frame.InstancedMeshes, mesh)
 	}
+	frame.Environment.ClusteredLighting = true
+	for range 16 { // enough lights for clusters
+		frame.Lights = append(frame.Lights, engine.RenderLight{Kind: "point", Color: "#ffffff", Intensity: 1, Range: 1})
+	}
 	for i := range frame.InstancedMeshes {
 		frame.InstancedMeshes[i].Transforms = slices.Clone(frame.InstancedMeshes[i].Transforms)
 	}
@@ -265,7 +269,8 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 		"bundle.postfx.temporal", "bundle.postfx.temporalStore", "bundle.postfx.final",
 		"bundle.motion", "bundle.motion.mask", "bundle.motion.skinned", "bundle.motion.skinned.mask",
 		"bundle.lit.normals", "bundle.lit.skinned.normals", "bundle.reflections.trace", "bundle.postfx.reflections",
-		"bundle.occlusion.gather", "bundle.occlusion.blend", "bundle.postfx.occlusion", "bundle.postfx.toneCurve"} {
+		"bundle.occlusion.gather", "bundle.occlusion.blend", "bundle.postfx.occlusion", "bundle.postfx.toneCurve",
+		"bundle.clusters.prepareLights", "bundle.clusters.buildGrid"} {
 		if !device.built[label] {
 			t.Errorf("the frame builds no pipeline %s", label)
 		}

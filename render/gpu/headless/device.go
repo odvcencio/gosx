@@ -3281,6 +3281,9 @@ func newLitProgram(lighting sceneLighting, material materialState) litProgram {
 // browser renderers and litWGSL carry the same two expressions.
 func pointLightAttenuation(dist, rangeLimit, decay float32) float32 {
 	if rangeLimit > 0 {
+		if dist >= rangeLimit {
+			return 0
+		}
 		ratio := clamp01f(1 - float32(det.Pow(float64(dist/rangeLimit), float64(rangeWindowExponent))))
 		return ratio * ratio / max32(float32(det.Pow(float64(dist), float64(decay))), attenuationFloor)
 	}
@@ -3563,6 +3566,9 @@ func (p *litProgram) directLight(
 			dist := length3(toLight)
 			L = scaleVec3(toLight, 1/max32(dist, 0.0001))
 			attenuation = pointLightAttenuation(dist, light.rangeLimit, light.decay)
+		}
+		if attenuation == 0 {
+			continue // out of its range or cone
 		}
 
 		H := normalize3(add3(V, L))

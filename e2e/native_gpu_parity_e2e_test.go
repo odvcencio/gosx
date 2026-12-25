@@ -509,7 +509,43 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	}
 	windy.Graph = scene.NewGraph(light, scene.Scatter{ID: "bank", Terrain: calm, Seed: 4, Species: []scene.ScatterSpecies{plant("reed", "#80b040", 0.9), plant("post", "#b0b0b0", 0)}})
 
-	return []nativeGPUFixture{{"windy", windy}, {"rooms", rooms}, {"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// A hall with small lamps. Seventy of them hang in one spot, more than a cell of
+	// 128 lights lists, so it falls back to all of them.
+	hall := base
+	hall.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: 3, Z: 7}, Rotation: scene.Euler{X: -0.4}, FOV: 55, Near: 0.1, Far: 40}
+	hall.Environment.ClusteredLighting = true
+	nodes := []scene.Node{light,
+		scene.PointLight{ID: "endless", Color: "#4060ff", Intensity: 0.4, Position: scene.Vector3{X: -3, Y: 1}},
+		scene.RectAreaLight{ID: "panel", Color: "#ffffff", Intensity: 1, Width: 1, Height: 1, Position: scene.Vector3{X: 3, Y: 1.5}, Direction: scene.Vector3{Y: -1}},
+		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 14, Height: 0.1, Depth: 20}, Position: scene.Vector3{Y: -1.05, Z: -4}, Material: material},
+		scene.Mesh{ID: "block", Geometry: scene.BoxGeometry{Width: 1.6, Height: 1.6, Depth: 1.6}, Position: scene.Vector3{Y: -0.2}, Rotation: scene.Euler{Y: 0.5}, Material: material},
+	}
+	colors := []string{"#ff5030", "#40ff60", "#5070ff", "#ffd040"}
+	lamp := func(i int, at scene.Vector3, reach float64) scene.Node {
+		if i%3 == 0 {
+			return scene.SpotLight{ID: fmt.Sprint("lamp-", i), Color: colors[i%4], Intensity: 5, Range: reach * 2, Decay: 1, Angle: 0.4 + 0.1*float64(i%4), Penumbra: 0.3, Position: at, Direction: scene.Vector3{X: 0.4 * float64(i%5-2), Y: -1, Z: 0.2}}
+		}
+		return scene.PointLight{ID: fmt.Sprint("lamp-", i), Color: colors[i%4], Intensity: 2, Range: reach, Decay: 1, Position: at}
+	}
+	for i := range 40 {
+		nodes = append(nodes, lamp(i, scene.Vector3{X: 1.5*float64(i%8) - 5.2, Y: -0.3 + 0.2*float64(i%3), Z: 3 - 3.4*float64(i/8)}, 1.3))
+	}
+	hallNear := hall
+	hallNear.Graph = scene.NewGraph(nodes...)
+	for i := range 70 {
+		node := scene.PointLight{ID: fmt.Sprint("swarm-", i), Color: colors[i%4], Intensity: 0.05, Range: 1.5, Decay: 1, Position: scene.Vector3{X: 1.6 + 0.01*float64(i%10), Y: -0.4, Z: 1 + 0.01*float64(i/10)}}
+		nodes = append(nodes, node)
+	}
+	hall.Graph = scene.NewGraph(nodes...)
+	// The same without perspective, and with lists of the longer kind.
+	flatHall := hall
+	flatHall.Camera, flatHall.OrthographicCamera = scene.PerspectiveCamera{}, &scene.OrthographicCamera{Position: hall.Camera.Position, Rotation: hall.Camera.Rotation, Left: -6, Right: 5, Bottom: -4, Top: 4.25, Near: 0.5, Far: 30}
+	for i := range 90 {
+		nodes = append(nodes, lamp(100+i, scene.Vector3{X: 0.7*float64(i%15) - 5, Y: 0.4, Z: 2 - 1.3*float64(i/15)}, 0.9))
+	}
+	flatHall.Graph = scene.NewGraph(nodes...)
+
+	return []nativeGPUFixture{{"hall", hallNear}, {"swarm", hall}, {"flathall", flatHall}, {"windy", windy}, {"rooms", rooms}, {"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 // nativeGPUPaintedModel writes a square whose corners differ in color and opacity.

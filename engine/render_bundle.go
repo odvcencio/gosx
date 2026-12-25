@@ -170,6 +170,10 @@ type RenderEnvironment struct {
 	Subsurface *RenderSubsurface `json:"subsurface,omitempty"`
 	// Wind bends the instanced meshes that have a Wind of their own.
 	Wind *RenderWind `json:"wind,omitempty"`
+	// ClusteredLighting shades a pixel only with the lights near it. It draws scenes
+	// of 16 to 256 lights faster and changes no picture. A light without a Range
+	// reaches every pixel.
+	ClusteredLighting bool `json:"clusteredLighting,omitempty"`
 }
 
 // RenderWind is the wind of a scene. It has no defaults: a Speed of zero is calm.

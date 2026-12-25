@@ -79,7 +79,7 @@ func TestWave3ARenderJSONComputeGraphsEnvironmentAndShaderLib(t *testing.T) {
 		t.Fatalf("expected scene.preview.environment_fields_ignored diagnostic, got: %+v", result.Bundle.Diagnostics)
 	}
 	msg := result.Bundle.Diagnostics[idxEnv].Message
-	for _, field := range []string{"autoExposure", "clusteredLighting", "crowds", "haze", "ibl", "lightModel", "ocean", "sky", "terrain"} {
+	for _, field := range []string{"autoExposure", "crowds", "haze", "ibl", "lightModel", "ocean", "sky", "terrain"} {
 		if !strings.Contains(msg, field) {
 			t.Errorf("ignored environment diagnostic missing %q: %s", field, msg)
 		}

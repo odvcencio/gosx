@@ -164,23 +164,28 @@ func computeMVP(cam engine.RenderCamera, width, height int) mat4 {
 	if cam.Mode == orthoCamera2DModeString {
 		return computeOrthoCamera2DMVP(cam, width, height)
 	}
+	proj, _, _ := cameraProjection(cam, width, height)
+	return mat4Mul(proj, cameraViewMatrix(cam))
+}
+
+// cameraProjection returns the projection of a 3D camera and its clip planes.
+func cameraProjection(cam engine.RenderCamera, width, height int) (proj mat4, near, far float32) {
 	if cam.Mode == "orthographic" {
-		return computeOrthographicMVP(cam, width, height)
+		return orthographicProjection(cam, width, height)
 	}
 	aspect := float32(1)
 	if height > 0 {
 		aspect = float32(width) / float32(height)
 	}
-	near := float32(cam.Near)
+	near = float32(cam.Near)
 	if near <= 0 {
 		near = 0.1
 	}
-	far := float32(cam.Far)
+	far = float32(cam.Far)
 	if far <= 0 {
 		far = 100
 	}
-	proj := mat4Perspective(float32(cameraFOV(cam)), aspect, near, far)
-	return mat4Mul(proj, cameraViewMatrix(cam))
+	return mat4Perspective(float32(cameraFOV(cam)), aspect, near, far), near, far
 }
 
 // cameraFOV returns the vertical angle of a perspective camera in radians.
@@ -195,11 +200,15 @@ func cameraFOV(cam engine.RenderCamera) float64 {
 // "orthographic" camera, using the same Left/Right/Top/Bottom/Zoom
 // definition pickRayForCamera uses, so rendering and picking agree.
 func computeOrthographicMVP(cam engine.RenderCamera, width, height int) mat4 {
+	proj, _, _ := orthographicProjection(cam, width, height)
+	return mat4Mul(proj, cameraViewMatrix(cam))
+}
+
+func orthographicProjection(cam engine.RenderCamera, width, height int) (proj mat4, near, far float32) {
 	l, r, b, t := scenelens.OrthoBounds(float64(cam.Left), float64(cam.Right), float64(cam.Bottom), float64(cam.Top), float64(cam.Zoom), float64(width), float64(height))
 	left, right, bottom, top := float32(l), float32(r), float32(b), float32(t)
-	near, far := orthographicDepthRange(cam)
-	proj := mat4OrthographicAsym(left, right, bottom, top, near, far)
-	return mat4Mul(proj, cameraViewMatrix(cam))
+	near, far = orthographicDepthRange(cam)
+	return mat4OrthographicAsym(left, right, bottom, top, near, far), near, far
 }
 
 // orthographicDepthRange returns the clip planes of an "orthographic" camera.

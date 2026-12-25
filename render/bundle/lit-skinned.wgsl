@@ -71,6 +71,7 @@ struct Scene {
   probeVolumes     : array<ProbeVolume, 4>,
   wind             : vec4<f32>, // xy = direction in XZ, z = speed, w = time
   windGust         : vec4<f32>, // x = strength, y = distance between gusts, z = their speed, w = flutter rate
+  clusterView      : vec4<f32>, // turns a world position into its depth for lightLists, or zero without clusters
 };
 
 // ProbeVolume is an environment probe: light that was captured at one point, for the
@@ -126,6 +127,8 @@ struct Material {
 // The opaque scene and smaller copies of it, for glass to look through.
 @group(0) @binding(12) var         behindTexture     : texture_2d<f32>;
 @group(0) @binding(13) var         behindSampler     : sampler;
+// Which lights reach each cell of the view, see cluster.go. One word without clusters.
+@group(0) @binding(14) var<storage, read> lightLists  : array<u32>;
 @group(1) @binding(0) var<uniform> material          : Material;
 @group(1) @binding(1) var          baseColorTexture  : texture_2d<f32>;
 @group(1) @binding(2) var          baseColorSampler  : sampler;
@@ -169,6 +172,7 @@ const USES_SHEEN : bool = true;
 const USES_FILM : bool = true;
 const USES_STRETCH : bool = true;
 const USES_GLASS : bool = true;
+const USES_CLUSTERS : bool = true;
 // Only the color needs light. The passes for the normals and for the light under
 // the surface turn it off.
 const USES_LIGHT : bool = true;
@@ -791,6 +795,30 @@ fn probeLight(around : vec3<f32>, P : vec3<f32>, N : vec3<f32>, V : vec3<f32>, N
   return around * max(1.0 - covered, 0.0) + light * ao / max(covered, 1.0);
 }
 
+// LightSpan is a range of slots in lightLists, or of lights when listed is false.
+struct LightSpan {
+  start  : u32,
+  end    : u32,
+  listed : bool,
+};
+
+// lightsAround finds the list of the cell that holds a pixel. Its header holds the
+// columns, the rows, the size of a cell in pixels, 1 for an orthographic camera, the
+// slices, the near plane, and how many slices a unit of depth or a doubling takes.
+fn lightsAround(pixel : vec2<f32>, worldPos : vec3<f32>, lightCount : u32) -> LightSpan {
+  if (!USES_CLUSTERS || dot(scene.clusterView.xyz, scene.clusterView.xyz) == 0.0) { return LightSpan(0u, lightCount, false); }
+  let near = bitcast<f32>(lightLists[5]);
+  let depth = max(dot(scene.clusterView.xyz, worldPos) + scene.clusterView.w, near);
+  var slice = depth - near;
+  if (lightLists[3] == 0u) { slice = log2(depth / near); }
+  let z = min(u32(slice * bitcast<f32>(lightLists[6])), lightLists[4] - 1u);
+  let x = min(u32(pixel.x) / lightLists[2], lightLists[0] - 1u);
+  let y = min(u32(pixel.y) / lightLists[2], lightLists[1] - 1u);
+  let list = lightLists[8u + (z * lightLists[1] + y) * lightLists[0] + x];
+  let start = list & 0xfffffu;
+  return LightSpan(start, start + (list >> 20u), true);
+}
+
 // Point light distance falloff: the inverse power of the decay. A light with a
 // range fades that out to nothing at the range, with the window three.js uses.
 // Both browser renderers carry this expression unchanged.
@@ -1371,7 +1399,10 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   let lightCount = min(u32(max(scene.lightParams.x, 0.0)), arrayLength(&lights));
   let shadowLightIndex = i32(scene.lightParams.y);
   let receives = receivesShadow();
-  for (var i = 0u; i < lightCount; i = i + 1u) {
+  let span = lightsAround(in.pos.xy, in.worldPos, lightCount);
+  for (var slot = span.start; slot < span.end; slot = slot + 1u) {
+    var i = slot;
+    if (USES_CLUSTERS && span.listed) { i = (lightLists[slot >> 1u] >> ((slot & 1u) * 16u)) & 0xffffu; }
     let light = lights[i];
     let kind = u32(light.position.w);
     let lightColor = light.color.rgb;

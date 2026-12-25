@@ -274,6 +274,7 @@ func (p *fakeComputePipeline) GetBindGroupLayout(int) gpu.BindGroupLayout { retu
 func (p *fakeComputePipeline) Destroy()                                   {}
 
 type fakeComputePass struct {
+	label        string // of the last pipeline
 	pipelineSet  bool
 	bindGroupSet bool
 	dispatches   []fakeDispatch
@@ -288,7 +289,12 @@ type fakeIndirectDispatch struct {
 	offset int
 }
 
-func (p *fakeComputePass) SetPipeline(gpu.ComputePipeline) { p.pipelineSet = true }
+func (p *fakeComputePass) SetPipeline(pipeline gpu.ComputePipeline) {
+	p.pipelineSet = true
+	if fp, ok := pipeline.(*fakeComputePipeline); ok {
+		p.label = fp.desc.Label
+	}
+}
 func (p *fakeComputePass) SetBindGroup(int, gpu.BindGroup) { p.bindGroupSet = true }
 func (p *fakeComputePass) DispatchWorkgroups(x, y, z int) {
 	p.dispatches = append(p.dispatches, fakeDispatch{x, y, z})
