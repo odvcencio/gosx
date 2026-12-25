@@ -10,13 +10,13 @@ import (
 
 // panoramaLight is the CPU copy of panoramaLight in litWGSL: the light that a
 // surface takes from an equirectangular environment image.
-func (l *sceneLighting) panoramaLight(N, V, baseColor, f0 [3]float32, f90 float32, specF0 [3]float32, specF90, metalness, roughness, NdotV float32) [3]float32 {
+func (l *sceneLighting) panoramaLight(N, mirrored, baseColor, f0 [3]float32, f90 float32, specF0 [3]float32, specF90, metalness, roughness, NdotV float32) [3]float32 {
 	maxLod := l.envParams[3] - 1
 	fresnel := fresnelSchlickRoughness(f0, f90, NdotV, roughness)
 	fdiel := fresnelSchlickRoughness(specF0, specF90, NdotV, roughness)
 	kD := float32((1 - max(fdiel[0], fdiel[1], fdiel[2])) * (1 - metalness))
 	diffuse := l.samplePanorama(N, maxLod)
-	specular := l.samplePanorama(reflect3(V, N), float32(roughness*maxLod))
+	specular := l.samplePanorama(mirrored, float32(roughness*maxLod))
 	fade := 1 - float32(roughness*envSpecularRoughFade)
 	var out [3]float32
 	for i := range out {
@@ -46,7 +46,7 @@ func (l *sceneLighting) samplePanorama(dir [3]float32, lod float32) [3]float32 {
 }
 
 // sampleLevel is textureSampleLevel with linear filters, for a sampler that
-// repeats along u and stops at the edges along v.
+// repeats along u, unless b is clamped, and stops at the edges along v.
 func (b textureBinding) sampleLevel(u, v, lod float32) [3]float32 {
 	if b.tex == nil || b.tex.width <= 0 || b.tex.height <= 0 {
 		return [3]float32{1, 1, 1}
@@ -70,6 +70,9 @@ func (b textureBinding) sampleOneLevel(u, v float32, level int) [3]float32 {
 	x0, y0 := math.Floor(float64(x)), math.Floor(float64(y))
 	tx, ty := x-float32(x0), y-float32(y0)
 	left, right := wrapTextureIndex(int(x0), width), wrapTextureIndex(int(x0)+1, width)
+	if b.clamped {
+		left, right = clampIndex(int(x0), width), clampIndex(int(x0)+1, width)
+	}
 	top, bottom := clampIndex(int(y0), height), clampIndex(int(y0)+1, height)
 	c00, c10 := b.tex.levelTexel(level, b.layer, left, top), b.tex.levelTexel(level, b.layer, right, top)
 	c01, c11 := b.tex.levelTexel(level, b.layer, left, bottom), b.tex.levelTexel(level, b.layer, right, bottom)

@@ -157,7 +157,7 @@ fn fs_main(in : VSOut) -> FSOut {
       color = color * (1.0 - 0.85 * sky.stars.w) + gosxNightSky(ray, sky.moon, sky.stars, sky.phase, pixelAngle) / max(sky.top.w, 0.001);
     }
   }
-  color = max(color * sky.top.w, vec3<f32>(0.0));
+  color = clamp(color * sky.top.w, vec3<f32>(0.0), vec3<f32>(65000.0));
   if (sky.output.x > 0.5) {
     color = vec3<f32>(encodeChannel(color.r), encodeChannel(color.g), encodeChannel(color.b));
   }

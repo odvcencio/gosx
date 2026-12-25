@@ -152,7 +152,7 @@ fn fs_main(@builtin(position) position : vec4<f32>) -> @location(0) vec4<f32> {
     // A see-through mesh moves here, and the history shows it where it was.
     weight = weight * 0.15;
   }
-  return vec4<f32>(mix(color, fromYCoCg(old), weight), nearest);
+  return vec4<f32>(mix(color, min(fromYCoCg(old), vec3<f32>(65000.0)), weight), nearest);
 }
 `
 

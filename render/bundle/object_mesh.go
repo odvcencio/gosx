@@ -147,7 +147,7 @@ func (r *Renderer) drawObjectMeshes(pass gpu.RenderPassEncoder, b engine.RenderB
 			continue
 		}
 		fp := resolveObjectMaterialFingerprint(b, b.Objects[i])
-		if fp.blended() && !painter {
+		if !painter && (fp.blended() || turnedOff(b.Objects[i].DepthWrite)) {
 			continue
 		}
 		if err := r.drawObjectMesh(pass, b, i, fp, nil); err != nil {

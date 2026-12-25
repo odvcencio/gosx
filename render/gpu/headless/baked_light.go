@@ -4,10 +4,10 @@ import "math"
 
 // bakedLight is the CPU copy of bakedLight in litWGSL: the split-sum light of the
 // baked radiance and irradiance cubes.
-func (l *sceneLighting) bakedLight(N, V, baseColor, f0 [3]float32, f90 float32, specF0 [3]float32, specF90, metalness, roughness float32, dfg [2]float32) [3]float32 {
+func (l *sceneLighting) bakedLight(N, mirrored, baseColor, f0 [3]float32, f90 float32, specF0 [3]float32, specF90, metalness, roughness float32, dfg [2]float32) [3]float32 {
 	rotation, maxLod := l.envParams[1], -l.envParams[3]-1
 	irradiance := l.irradiance.sampleCubeLevel(rotateEnvY(N, rotation), 0)
-	radiance := l.envCube.sampleCubeLevel(rotateEnvY(reflect3(V, N), rotation), float32(roughness*maxLod))
+	radiance := l.envCube.sampleCubeLevel(rotateEnvY(mirrored, rotation), float32(roughness*maxLod))
 	single, dielectric := singleScatter(f0, f90, dfg), singleScatter(specF0, specF90, dfg)
 	extra := multiscatter(dielectric, specF0, dfg)
 	kD := float32((1 - max(dielectric[0]+extra[0], dielectric[1]+extra[1], dielectric[2]+extra[2])) * (1 - metalness))

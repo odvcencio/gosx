@@ -183,7 +183,7 @@ func (d *decalPass) shade(box *decalInstance, x, y int) (out [4]float32, painted
 	}
 	for c := range base {
 		light := float32(base[c]*(d.ambient[c]+float32(d.sun[c]*facing))) + float32(d.sun[c]*shine) + float32(float32(glow[c]*d.emissive[c])*d.surface[1])
-		out[c] = float32(light * alpha)
+		out[c] = float32(min(light, maxLight) * alpha)
 	}
 	out[3] = alpha
 	return out, true

@@ -21,6 +21,7 @@ import (
 	"m31labs.dev/gosx/assetpipe/ibl"
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/csscolor"
 	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/render/gpu/headless"
 	"m31labs.dev/gosx/scene"
@@ -421,7 +422,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			RadialSegments: object.RadialSegments, TubularSegments: object.TubularSegments,
 			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: 1,
 			Transforms: objectMatrix(object), CastShadow: object.CastShadow, StaticShadow: object.StaticShadow, ReceiveShadow: object.ReceiveShadow,
-			Overlay: object.Overlay, OverlayOrder: object.OverlayOrder,
+			DepthWrite: object.DepthWrite, Overlay: object.Overlay, OverlayOrder: object.OverlayOrder,
 		})
 	}
 	for _, mesh := range ir.InstancedMeshes {
@@ -459,7 +460,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: count,
 			Transforms: append([]float64(nil), transforms...), Colors: instanceColors(mesh.Colors, count),
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
-			Overlay: mesh.Overlay, OverlayOrder: mesh.OverlayOrder,
+			DepthWrite: mesh.DepthWrite, Overlay: mesh.Overlay, OverlayOrder: mesh.OverlayOrder,
 		})
 	}
 	for _, points := range ir.Points {
@@ -746,11 +747,16 @@ func bakedLight(light scene.EnvironmentIBL) (engine.RenderIBL, bool) {
 }
 
 func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
-	return newMaterial(engine.RenderMaterial{
+	return newMaterial(withSpecularAA(o.SpecularAA, engine.RenderMaterial{
 		Kind: o.MaterialKind, Color: o.Color, Texture: o.Texture, Wireframe: boolValue(o.Wireframe),
 		BlendMode: o.BlendMode, RenderPass: o.RenderPass, Roughness: o.Roughness, Metalness: o.Metalness,
-		Clearcoat: o.Clearcoat, Sheen: o.Sheen, Transmission: o.Transmission,
-		Iridescence: o.Iridescence, Anisotropy: o.Anisotropy,
+		Clearcoat: o.Clearcoat, ClearcoatRoughness: o.ClearcoatRoughness, Sheen: o.Sheen, SheenColor: o.SheenColor, SheenRoughness: o.SheenRoughness, Transmission: o.Transmission,
+		Thickness: o.Thickness, AttenuationDistance: o.AttenuationDistance, AttenuationColor: o.AttenuationColor, Dispersion: o.Dispersion,
+		Iridescence: o.Iridescence, IridescenceIOR: o.IridescenceIOR, IridescenceThicknessMax: o.IridescenceThicknessMax, Anisotropy: o.Anisotropy, AnisotropyRotation: o.AnisotropyRotation,
+		ClearcoatRoughnessMap: o.ClearcoatRoughnessMap, ClearcoatNormalMap: o.ClearcoatNormalMap, ClearcoatNormalScale: o.ClearcoatNormalScale,
+		SheenColorMap: o.SheenColorMap, SheenRoughnessMap: o.SheenRoughnessMap,
+		IridescenceThicknessMin: o.IridescenceThicknessMin, IridescenceThicknessMap: o.IridescenceThicknessMap,
+		AnisotropyMap: o.AnisotropyMap, TransmissionMap: o.TransmissionMap, ThicknessMap: o.ThicknessMap,
 		IOR: o.IOR, SpecularIntensity: o.SpecularIntensity, SpecularColor: o.SpecularColor,
 		NormalMap: o.NormalMap, RoughnessMap: o.RoughnessMap, MetalnessMap: o.MetalnessMap, EmissiveMap: o.EmissiveMap,
 		ORMMap: o.ORMMap, HeightMap: o.HeightMap, ParallaxScale: o.ParallaxScale,
@@ -762,15 +768,21 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 		CustomFragmentWGSL: o.CustomFragmentWGSL, CustomUniforms: o.CustomUniforms,
 		ShaderBackend: o.ShaderBackend, ShaderLayout: o.ShaderLayout,
 		DoubleSided: boolValue(o.DoubleSided), EmissiveColor: o.EmissiveColor, NormalScale: o.NormalScale,
-	}, o.Opacity, o.Emissive, o.AlphaCutoff)
+		RimColor: o.RimColor, RimPower: o.RimPower, RimStrength: o.RimStrength,
+	}), o.Opacity, o.Emissive, o.AlphaCutoff)
 }
 
 func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
-	return newMaterial(engine.RenderMaterial{
+	return newMaterial(withSpecularAA(m.SpecularAA, engine.RenderMaterial{
 		Kind: m.MaterialKind, Color: m.Color, Texture: m.Texture, Wireframe: boolValue(m.Wireframe),
 		BlendMode: m.BlendMode, RenderPass: m.RenderPass, Roughness: m.Roughness, Metalness: m.Metalness,
-		Clearcoat: m.Clearcoat, Sheen: m.Sheen, Transmission: m.Transmission,
-		Iridescence: m.Iridescence, Anisotropy: m.Anisotropy,
+		Clearcoat: m.Clearcoat, ClearcoatRoughness: m.ClearcoatRoughness, Sheen: m.Sheen, SheenColor: m.SheenColor, SheenRoughness: m.SheenRoughness, Transmission: m.Transmission,
+		Thickness: m.Thickness, AttenuationDistance: m.AttenuationDistance, AttenuationColor: m.AttenuationColor, Dispersion: m.Dispersion,
+		Iridescence: m.Iridescence, IridescenceIOR: m.IridescenceIOR, IridescenceThicknessMax: m.IridescenceThicknessMax, Anisotropy: m.Anisotropy, AnisotropyRotation: m.AnisotropyRotation,
+		ClearcoatRoughnessMap: m.ClearcoatRoughnessMap, ClearcoatNormalMap: m.ClearcoatNormalMap, ClearcoatNormalScale: m.ClearcoatNormalScale,
+		SheenColorMap: m.SheenColorMap, SheenRoughnessMap: m.SheenRoughnessMap,
+		IridescenceThicknessMin: m.IridescenceThicknessMin, IridescenceThicknessMap: m.IridescenceThicknessMap,
+		AnisotropyMap: m.AnisotropyMap, TransmissionMap: m.TransmissionMap, ThicknessMap: m.ThicknessMap,
 		IOR: m.IOR, SpecularIntensity: m.SpecularIntensity, SpecularColor: m.SpecularColor,
 		NormalMap: m.NormalMap, RoughnessMap: m.RoughnessMap, MetalnessMap: m.MetalnessMap, EmissiveMap: m.EmissiveMap,
 		ORMMap: m.ORMMap, HeightMap: m.HeightMap, ParallaxScale: m.ParallaxScale,
@@ -782,7 +794,14 @@ func materialFromInstance(m scene.InstancedMeshIR) engine.RenderMaterial {
 		CustomFragmentWGSL: m.CustomFragmentWGSL, CustomUniforms: m.CustomUniforms,
 		ShaderBackend: m.ShaderBackend, ShaderLayout: m.ShaderLayout,
 		DoubleSided: boolValue(m.DoubleSided), EmissiveColor: m.EmissiveColor, NormalScale: m.NormalScale,
-	}, m.Opacity, m.Emissive, m.AlphaCutoff)
+	}), m.Opacity, m.Emissive, m.AlphaCutoff)
+}
+
+func withSpecularAA(aa *scene.GeometricSpecularAA, material engine.RenderMaterial) engine.RenderMaterial {
+	if aa != nil {
+		material.SpecularAAVariance, material.SpecularAAThreshold = aa.Variance, aa.Threshold
+	}
+	return material
 }
 
 // previewUnitFactor passes an authored occlusion or specular strength through only
@@ -1042,31 +1061,16 @@ func colorsToFloats(colors []string) []float64 {
 	return out
 }
 
-func parseColor(value string) (float64, float64, float64, float64) {
-	s := strings.TrimPrefix(strings.TrimSpace(value), "#")
-	if len(s) == 3 || len(s) == 4 {
-		var expanded strings.Builder
-		for _, ch := range s {
-			expanded.WriteRune(ch)
-			expanded.WriteRune(ch)
-		}
-		s = expanded.String()
+// parseColor reads any CSS color, also hex digits without "#". Anything else is white.
+func parseColor(value string) (r, g, b, a float64) {
+	rgba, ok := csscolor.Parse(value)
+	if !ok {
+		rgba, ok = csscolor.Parse("#" + strings.TrimSpace(value))
 	}
-	if len(s) != 6 && len(s) != 8 {
+	if !ok {
 		return 1, 1, 1, 1
 	}
-	parse := func(part string) float64 {
-		v, err := strconv.ParseUint(part, 16, 8)
-		if err != nil {
-			return 255
-		}
-		return float64(v) / 255
-	}
-	a := 1.0
-	if len(s) == 8 {
-		a = parse(s[6:8])
-	}
-	return parse(s[0:2]), parse(s[2:4]), parse(s[4:6]), a
+	return rgba[0], rgba[1], rgba[2], rgba[3]
 }
 
 func renderPostEffect(effect scene.PostEffectIR) (engine.RenderPostEffect, bool) {

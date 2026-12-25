@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/csscolor"
 	"m31labs.dev/gosx/render/compute"
 	"m31labs.dev/gosx/render/gpu"
 )
@@ -58,6 +59,7 @@ type Renderer struct {
 	unlitPipeline gpu.RenderPipeline
 	decalLayer
 	contactLayer
+	glassLayer
 	weightedLayer
 	overlayLayer
 	smaaLayer
@@ -260,6 +262,7 @@ type Renderer struct {
 	worldLineCache     *worldLineResources
 	materialCache      map[materialFingerprint]*materialResources
 	textureCache       map[string]*textureResources
+	layerMapStacks     map[string]*layerMapStack
 	cullCache          map[string]*cullResources
 	particleCache      map[string]*particleResources
 	skinCache          map[string]*skinResources
@@ -672,6 +675,10 @@ func (r *Renderer) Destroy() {
 		}
 	}
 	r.textureCache = nil
+	for _, stack := range r.layerMapStacks {
+		stack.tex.Destroy()
+	}
+	r.layerMapStacks = nil
 	for _, c := range r.cullCache {
 		destroyCullResources(c)
 	}
@@ -800,6 +807,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.destroyDecals()
 	r.destroyContacts()
+	r.destroyGlass()
 	r.destroySMAA()
 	r.destroyRays()
 	r.destroyMotionBlur()
@@ -808,6 +816,8 @@ func (r *Renderer) Destroy() {
 	r.earlyEdges.destroy()
 	r.destroyWeighted()
 	r.blended.destroy()
+	r.depthless.destroy()
+	r.depthWriting.destroy()
 	for i := range r.overlays {
 		r.overlays[i].destroy()
 	}
@@ -947,6 +957,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	envParams := environmentParams(b.Environment, env)
+	glassLevels := glassLevelCount(b, width, height)
 	if env.levels != 0 {
 		envParams[2], envParams[3] = 0, float32(env.levels)
 		ambientColor, skyColor, groundColor = [4]float32{}, [4]float32{}, [4]float32{}
@@ -955,7 +966,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		viewProj:            viewProj,
 		lightViewProjs:      cascades.viewProjs,
 		cameraPos:           [4]float32{float32(b.Camera.X), float32(b.Camera.Y), float32(b.Camera.Z), 1},
-		lightDir:            [4]float32{lightDir[0], lightDir[1], lightDir[2], 0},
+		lightDir:            [4]float32{lightDir[0], lightDir[1], lightDir[2], float32(glassLevels)},
 		lightColor:          lightColor,
 		ambientColor:        ambientColor,
 		skyColor:            skyColor,
@@ -1079,6 +1090,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		}
 		r.configureNativePostFX(nativePostFX)
 	}
+	if err := r.prepareGlass(glassLevels, width, height); err != nil {
+		return err
+	}
 	if err := r.bindEnvironment(env); err != nil {
 		return err
 	}
@@ -1191,7 +1205,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.SetBindGroup(0, r.litBindGrp)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.solid() || st.skinned {
+			if !st.solid() || st.skinned || turnedOff(st.depthWrite) {
 				continue
 			}
 			r.drawRigidMesh(mainPass, st, b.InstancedMeshes[i].ID, st.mat.bindGroup)
@@ -1201,7 +1215,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.SetBindGroup(0, r.skinnedLitBindGrp)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.solid() || !st.skinned {
+			if !st.solid() || !st.skinned || turnedOff(st.depthWrite) {
 				continue
 			}
 			bones, err := r.meshBones(b.InstancedMeshes[i], r.skinnedLitPipeline, 0)
@@ -1219,6 +1233,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.End()
 		return err
 	}
+	if err := r.drawDepthless(mainPass, b); err != nil {
+		mainPass.End()
+		return err
+	}
 	if len(b.Surfaces) > 0 {
 		r.pruneSurfaceCache(b.Surfaces)
 	}
@@ -1233,6 +1251,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.drawWorldLines(mainPass, surfacePassOpaque); err != nil {
 		mainPass.End()
 		return err
+	}
+	if glassLevels > 0 {
+		mainPass.End()
+		mainPass = r.recordGlass(enc, depthView)
 	}
 	for _, mode := range [...]string{surfacePassAlpha, surfacePassAdditive} {
 		if mode == surfacePassAdditive || !r.weightedActive {
@@ -2486,6 +2508,11 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 	if r.local.texture == nil {
 		localMap = r.shadowArrayView
 	}
+	// Without glass no shader reads the copy of the scene, so any texture will do.
+	behind, sampler := r.glassView, r.glassSampler
+	if behind == nil {
+		behind, sampler = env.panorama.view, r.panoramaSampler
+	}
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
 		Entries: []gpu.BindGroupEntry{
@@ -2501,6 +2528,8 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 			{Binding: 9, Buffer: r.rectTableBuf, Size: r.rectTableSize},
 			{Binding: 10, TextureView: localMap},
 			{Binding: 11, Buffer: r.local.records, Size: maxLocalShadowMaps * localShadowRecordSize},
+			{Binding: 12, TextureView: behind},
+			{Binding: 13, Sampler: sampler},
 		},
 		Label: label,
 	})
@@ -2521,11 +2550,13 @@ type sceneUniformBlock struct {
 	viewProj       mat4
 	lightViewProjs [cascadeCount]mat4
 	cameraPos      [4]float32
-	lightDir       [4]float32
-	lightColor     [4]float32
-	ambientColor   [4]float32
-	skyColor       [4]float32
-	groundColor    [4]float32
+	// lightDir.w is how many levels the copy of the opaque scene has, or zero when
+	// nothing in the scene is glass.
+	lightDir     [4]float32
+	lightColor   [4]float32
+	ambientColor [4]float32
+	skyColor     [4]float32
+	groundColor  [4]float32
 	// cascadeSplits.xyz are the view-space far distances for cascades 0/1/2.
 	// Cascade i covers the frustum slice [split_{i-1}, split_i] (split_{-1} =
 	// camera near). Cascade 2 extends to the camera far plane regardless.
@@ -3091,17 +3122,16 @@ func whiteColorsFor(vertexCount int) []byte {
 	return out
 }
 
-// parseBackground parses a #rrggbb clear-color string; malformed input falls
-// back to a visible near-black so bad data stays debuggable.
+// parseBackground reads a clear color. One that says nothing to look at becomes a
+// visible near-black, so bad data stays debuggable.
 func parseBackground(s string) gpu.Color {
-	if rgb, ok := tryParseCSSColor(s); ok {
-		return gpu.Color{R: float64(rgb[0]), G: float64(rgb[1]), B: float64(rgb[2]), A: 1}
+	if rgba, ok := csscolor.Parse(s); ok && rgba[3] > 0 {
+		return gpu.Color{R: rgba[0], G: rgba[1], B: rgba[2], A: 1}
 	}
 	return gpu.Color{R: 0.05, G: 0.06, B: 0.08, A: 1}
 }
 
-// parseCSSColor parses a #rrggbb string to a normalized RGB triplet; on
-// failure returns the provided fallback so call sites don't need to check.
+// parseCSSColor reads any CSS color that csscolor knows, or returns fallback.
 func parseCSSColor(s string, fallback [3]float32) [3]float32 {
 	if rgb, ok := tryParseCSSColor(s); ok {
 		return rgb
@@ -3109,37 +3139,7 @@ func parseCSSColor(s string, fallback [3]float32) [3]float32 {
 	return fallback
 }
 
-// tryParseCSSColor decodes "#rrggbb". It reads the hex digits directly instead
-// of going through fmt.Sscanf, which allocated a scan state on every call.
-// Frame parses the background plus several material and light colours, so this
-// used to be the largest remaining per-frame allocation source.
 func tryParseCSSColor(s string) ([3]float32, bool) {
-	if len(s) != 7 || s[0] != '#' {
-		return [3]float32{}, false
-	}
-	var channels [3]float32
-	for i := 0; i < 3; i++ {
-		hi, ok := hexNibble(s[1+i*2])
-		if !ok {
-			return [3]float32{}, false
-		}
-		lo, ok := hexNibble(s[2+i*2])
-		if !ok {
-			return [3]float32{}, false
-		}
-		channels[i] = float32(hi<<4|lo) / 255
-	}
-	return channels, true
-}
-
-func hexNibble(c byte) (byte, bool) {
-	switch {
-	case c >= '0' && c <= '9':
-		return c - '0', true
-	case c >= 'a' && c <= 'f':
-		return c - 'a' + 10, true
-	case c >= 'A' && c <= 'F':
-		return c - 'A' + 10, true
-	}
-	return 0, false
+	rgba, ok := csscolor.Parse(s)
+	return [3]float32{float32(rgba[0]), float32(rgba[1]), float32(rgba[2])}, ok
 }

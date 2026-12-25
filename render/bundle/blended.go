@@ -9,11 +9,12 @@ import (
 	"m31labs.dev/gosx/render/gpu"
 )
 
-// blendedLayer holds what the renderer needs to draw see-through meshes: two
-// pipelines that test depth without writing it, built on first use, and the draw
-// order of the current frame.
+// blendedLayer holds what the renderer needs to draw see-through meshes: the
+// pipelines, built on first use, and the draw order of the current frame.
 type blendedLayer struct {
 	blended      litVariant
+	depthWriting litVariant // blended, for meshes that turn DepthWrite on
+	depthless    litVariant // opaque, for meshes that turn it off
 	blendedDraws []blendedDraw
 }
 
@@ -22,6 +23,7 @@ type blendedDraw struct {
 	depth  float64
 	index  int
 	object bool
+	writes bool // depth
 	id     string
 	fp     materialFingerprint
 }
@@ -137,8 +139,77 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 	if err := r.bindLitVariant(&r.blended, "blended", b.Environment); err != nil {
 		return err
 	}
-	return r.drawBlended(pass, b, r.blendedDraws, &r.blended)
+	for rest := r.blendedDraws; len(rest) > 0; {
+		count := 1
+		for count < len(rest) && rest[count].writes == rest[0].writes {
+			count++
+		}
+		v := &r.blended
+		if rest[0].writes {
+			v = &r.depthWriting
+			if err := r.ensureDepthVariant(v, "blended.depth", b.Environment, premultipliedBlendState()); err != nil {
+				return err
+			}
+		}
+		if err := r.drawBlended(pass, b, rest[:count], v); err != nil {
+			return err
+		}
+		rest = rest[count:]
+	}
+	return nil
 }
+
+// ensureDepthVariant builds the pipelines for one side of DepthWrite: a mesh with a
+// blend state writes depth, an opaque one does not.
+func (r *Renderer) ensureDepthVariant(v *litVariant, name string, env engine.RenderEnvironment, blend *gpu.BlendState) error {
+	if err := r.ensureLitVariant(v, name, func(d *gpu.RenderPipelineDesc) {
+		d.Fragment.Targets[0].Blend = blend
+		d.DepthStencil.DepthWriteEnabled = blend != nil
+		d.DepthStencil.DepthCompare = gpu.CompareLessEqual
+	}); err != nil {
+		return err
+	}
+	return r.bindLitVariant(v, name, env)
+}
+
+// drawDepthless draws the opaque meshes that turn DepthWrite off. As in the browser
+// they come after the other opaque ones, in their authored order.
+func (r *Renderer) drawDepthless(pass gpu.RenderPassEncoder, b engine.RenderBundle) error {
+	draws := r.blendedDraws[:0]
+	for i := range r.meshStates {
+		if st := &r.meshStates[i]; st.solid() && turnedOff(st.depthWrite) {
+			draws = append(draws, blendedDraw{index: i, id: b.InstancedMeshes[i].ID, fp: st.fp})
+		}
+	}
+	if !IsOrthoCamera2D(b.Camera) {
+		for i := range b.Objects {
+			if !turnedOff(b.Objects[i].DepthWrite) || !nativeObjectDrawable(b, b.Objects[i]) {
+				continue
+			}
+			if fp := resolveObjectMaterialFingerprint(b, b.Objects[i]); !fp.blended() {
+				draws = append(draws, blendedDraw{index: i, object: true, id: b.Objects[i].ID, fp: fp})
+			}
+		}
+	}
+	r.blendedDraws = draws
+	if len(draws) == 0 {
+		return nil
+	}
+	if err := r.ensureDepthVariant(&r.depthless, "depthless", b.Environment, nil); err != nil {
+		return err
+	}
+	return r.drawBlended(pass, b, draws, &r.depthless)
+}
+
+// blendedWrites reports whether a see-through mesh writes depth. Clear glass does by
+// default, so its near side hides its far side.
+func blendedWrites(fp *materialFingerprint, option *bool) bool {
+	return turnedOn(option) || option == nil && fp.look&lookGlass != 0 && dequantize(fp.opacity) >= 1
+}
+
+func turnedOff(option *bool) bool { return option != nil && !*option }
+
+func turnedOn(option *bool) bool { return option != nil && *option }
 
 // collectBlended lists the see-through meshes of one kind in r.blendedDraws, the
 // farthest first, and returns their number.
@@ -150,7 +221,7 @@ func (r *Renderer) collectBlended(b engine.RenderBundle, viewProj mat4, additive
 	for i := range r.meshStates {
 		if st := &r.meshStates[i]; st.drawable && st.overlay == overlayNone && wanted(&st.fp) {
 			draws = append(draws, blendedDraw{
-				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, id: b.InstancedMeshes[i].ID, fp: st.fp,
+				depth: transformsDepth(viewProj, b.InstancedMeshes[i].Transforms, st.center), index: i, writes: blendedWrites(&st.fp, st.depthWrite), id: b.InstancedMeshes[i].ID, fp: st.fp,
 			})
 		}
 	}
@@ -163,7 +234,7 @@ func (r *Renderer) collectBlended(b engine.RenderBundle, viewProj mat4, additive
 				bounds := b.Objects[i].Bounds
 				draws = append(draws, blendedDraw{
 					depth: pointDepth(viewProj, (bounds.MinX+bounds.MaxX)/2, (bounds.MinY+bounds.MaxY)/2, (bounds.MinZ+bounds.MaxZ)/2),
-					index: i, object: true, id: b.Objects[i].ID, fp: fp,
+					index: i, object: true, writes: blendedWrites(&fp, b.Objects[i].DepthWrite), id: b.Objects[i].ID, fp: fp,
 				})
 			}
 		}
@@ -186,6 +257,10 @@ func (r *Renderer) drawBlended(pass gpu.RenderPassEncoder, b engine.RenderBundle
 		name, use = overlayVariantName(overlayAlways), overlayAlwaysBones
 	case &r.overlays[overlayBias-1]:
 		name, use = overlayVariantName(overlayBias), overlayBiasBones
+	case &r.depthless:
+		name, use = "depthless", depthlessBones
+	case &r.depthWriting:
+		name, use = "blended.depth", depthWritingBones
 	}
 	var current gpu.RenderPipeline
 	for i := range draws {

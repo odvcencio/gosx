@@ -258,27 +258,46 @@ type RenderMaterial struct {
 	Texture string `json:"texture,omitempty"`
 	// AlphaCutoff discards a surface or shadow fragment when texture alpha
 	// times opacity falls below the threshold. Zero disables the test.
-	AlphaCutoff       float64     `json:"alphaCutoff,omitempty"`
-	Opacity           float64     `json:"opacity,omitempty"`
-	Wireframe         bool        `json:"wireframe,omitempty"`
-	BlendMode         string      `json:"blendMode,omitempty"`
-	RenderPass        string      `json:"renderPass,omitempty"`
-	ShaderData        []float64   `json:"shaderData,omitempty"`
-	Emissive          float64     `json:"emissive,omitempty"`
-	Roughness         float64     `json:"roughness,omitempty"`
-	Metalness         float64     `json:"metalness,omitempty"`
-	Clearcoat         float64     `json:"clearcoat,omitempty"`
-	Sheen             float64     `json:"sheen,omitempty"`
-	Transmission      float64     `json:"transmission,omitempty"`
-	Iridescence       float64     `json:"iridescence,omitempty"`
-	Anisotropy        float64     `json:"anisotropy,omitempty"`
-	SpecularIntensity *float64    `json:"specularIntensity,omitempty"`
-	SpecularColor     *[3]float64 `json:"specularColor,omitempty"`
-	IOR               *float64    `json:"ior,omitempty"`
-	NormalMap         string      `json:"normalMap,omitempty"`
-	RoughnessMap      string      `json:"roughnessMap,omitempty"`
-	MetalnessMap      string      `json:"metalnessMap,omitempty"`
-	EmissiveMap       string      `json:"emissiveMap,omitempty"`
+	AlphaCutoff float64   `json:"alphaCutoff,omitempty"`
+	Opacity     float64   `json:"opacity,omitempty"`
+	Wireframe   bool      `json:"wireframe,omitempty"`
+	BlendMode   string    `json:"blendMode,omitempty"`
+	RenderPass  string    `json:"renderPass,omitempty"`
+	ShaderData  []float64 `json:"shaderData,omitempty"`
+	Emissive    float64   `json:"emissive,omitempty"`
+	Roughness   float64   `json:"roughness,omitempty"`
+	Metalness   float64   `json:"metalness,omitempty"`
+	Clearcoat   float64   `json:"clearcoat,omitempty"`
+	Sheen       float64   `json:"sheen,omitempty"`
+	// SheenColor is linear and white by default. SheenRoughness is 0.5 by default.
+	SheenColor     *[3]float64 `json:"sheenColor,omitempty"`
+	SheenRoughness *float64    `json:"sheenRoughness,omitempty"`
+	Transmission   float64     `json:"transmission,omitempty"`
+	// Thickness is the length of the way through the glass, before the scale of the
+	// mesh. Over AttenuationDistance white light takes AttenuationColor, which is
+	// linear. Dispersion splits the colors.
+	Thickness           float64     `json:"thickness,omitempty"`
+	AttenuationDistance float64     `json:"attenuationDistance,omitempty"`
+	AttenuationColor    *[3]float64 `json:"attenuationColor,omitempty"`
+	Dispersion          float64     `json:"dispersion,omitempty"`
+	Iridescence         float64     `json:"iridescence,omitempty"`
+	// IridescenceIOR is the refractive index of the film, 1.3 by default.
+	// IridescenceThicknessMax is its thickness in nanometers, 400 by default.
+	IridescenceIOR          *float64 `json:"iridescenceIOR,omitempty"`
+	IridescenceThicknessMax *float64 `json:"iridescenceThicknessMax,omitempty"`
+	Anisotropy              float64  `json:"anisotropy,omitempty"`
+	// IridescenceThicknessMin is the thickness where IridescenceThicknessMap is
+	// black, 100 nanometers by default.
+	IridescenceThicknessMin *float64 `json:"iridescenceThicknessMin,omitempty"`
+	// AnisotropyRotation turns the stretched highlight, in radians.
+	AnisotropyRotation float64     `json:"anisotropyRotation,omitempty"`
+	SpecularIntensity  *float64    `json:"specularIntensity,omitempty"`
+	SpecularColor      *[3]float64 `json:"specularColor,omitempty"`
+	IOR                *float64    `json:"ior,omitempty"`
+	NormalMap          string      `json:"normalMap,omitempty"`
+	RoughnessMap       string      `json:"roughnessMap,omitempty"`
+	MetalnessMap       string      `json:"metalnessMap,omitempty"`
+	EmissiveMap        string      `json:"emissiveMap,omitempty"`
 	// ORMMap supplies linear occlusion, roughness and metalness in RGB.
 	// Parallax reads HeightMap.r or, if omitted, ORMMap.a. White is the top.
 	ORMMap                      string         `json:"ormMap,omitempty"`
@@ -307,6 +326,32 @@ type RenderMaterial struct {
 	EmissiveColor *[3]float64 `json:"emissiveColor,omitempty"`
 	// NormalScale scales the tilt of NormalMap. Nil means 1.
 	NormalScale *float64 `json:"normalScale,omitempty"`
+	// RimStrength adds light at the silhouette, in the linear RGB of RimColor or in
+	// white. RimPower narrows it; zero means 2.
+	RimColor    *[3]float64 `json:"rimColor,omitempty"`
+	RimPower    float64     `json:"rimPower,omitempty"`
+	RimStrength float64     `json:"rimStrength,omitempty"`
+	// SpecularAAVariance and SpecularAAThreshold, both from 0 to 1, make the surface
+	// rougher where its normal turns fast, so that highlights don't flicker. Either
+	// zero turns the filter off.
+	SpecularAAVariance  float64 `json:"specularAAVariance,omitempty"`
+	SpecularAAThreshold float64 `json:"specularAAThreshold,omitempty"`
+	// ClearcoatRoughness is the roughness of the layer that Clearcoat adds.
+	ClearcoatRoughness float64 `json:"clearcoatRoughness,omitempty"`
+	// These maps scale the fields above for each pixel, in the channels that glTF
+	// gives them: the roughness and the thickness maps in green, the sheen roughness
+	// in alpha, the transmission in red. ClearcoatNormalMap bends the clear coat only,
+	// SheenColorMap holds sRGB colors, and AnisotropyMap a direction in red and green
+	// and the strength in blue.
+	ClearcoatRoughnessMap   string   `json:"clearcoatRoughnessMap,omitempty"`
+	ClearcoatNormalMap      string   `json:"clearcoatNormalMap,omitempty"`
+	ClearcoatNormalScale    *float64 `json:"clearcoatNormalScale,omitempty"`
+	SheenColorMap           string   `json:"sheenColorMap,omitempty"`
+	SheenRoughnessMap       string   `json:"sheenRoughnessMap,omitempty"`
+	IridescenceThicknessMap string   `json:"iridescenceThicknessMap,omitempty"`
+	AnisotropyMap           string   `json:"anisotropyMap,omitempty"`
+	TransmissionMap         string   `json:"transmissionMap,omitempty"`
+	ThicknessMap            string   `json:"thicknessMap,omitempty"`
 }
 
 // RenderSurface is a textured world-space quad emitted alongside line geometry.
@@ -509,6 +554,9 @@ type RenderInstancedMesh struct {
 	// the cascades. See scene.Mesh.StaticShadow.
 	StaticShadow  bool `json:"staticShadow,omitempty"`
 	ReceiveShadow bool `json:"receiveShadow,omitempty"`
+	// DepthWrite overrides whether the mesh hides what draws later behind it. By
+	// default an opaque one does and a see-through one does not.
+	DepthWrite *bool `json:"depthWrite,omitempty"`
 	// Overlay is "always" or "bias" for a mesh that draws over the rest of the
 	// scene, by OverlayOrder. See scene.OverlayMode.
 	Overlay      string `json:"overlay,omitempty"`

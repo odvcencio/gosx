@@ -509,7 +509,7 @@ func (e *CommandEncoder) BeginRenderPass(desc gpu.RenderPassDesc) gpu.RenderPass
 		case *SurfaceView:
 			fill(e.device.framebuffer, att.ClearValue)
 		case *TextureView:
-			clearTexture(view.owner, att.ClearValue)
+			clearTexture(view.attachedLevel(), att.ClearValue)
 		}
 	}
 	if att := desc.DepthStencilAttachment; att != nil && att.DepthLoadOp == gpu.LoadOpClear {
@@ -518,6 +518,15 @@ func (e *CommandEncoder) BeginRenderPass(desc gpu.RenderPassDesc) gpu.RenderPass
 		}
 	}
 	return &RenderPassEncoder{device: e.device, desc: desc}
+}
+
+// attachedLevel returns the texture with the mip level of the view as its only level.
+func (v *TextureView) attachedLevel() *Texture {
+	level := v.desc.BaseMipLevel
+	if v.owner == nil || level == 0 {
+		return v.owner
+	}
+	return &Texture{format: v.owner.format, data: v.owner.levelData(level), rgba: v.owner.levelRGBA(level)}
 }
 
 func (e *CommandEncoder) BeginComputePass() gpu.ComputePassEncoder {
@@ -643,10 +652,14 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 				r.desc.Label == "bundle.motionBlur.velocity" && r.blurVelocity(dst) ||
 				r.desc.Label == "bundle.motionBlur.tiles" && r.blurTiles(dst) ||
 				r.desc.Label == "bundle.motionBlur.neighbors" && r.blurNeighbors(dst) ||
+				r.desc.Label == "bundle.glass.level" && r.copyGlassLevel(dst) ||
 				r.desc.Label == "bundle.weighted.over" && r.layWeightedOver(dst) {
 				return
 			}
-			if shade := r.postFragment(dst); shade != nil {
+			if shade, custom := r.postFragment(dst); custom {
+				shadeRows(dst, shade, 0, 1) // nobody promised that it runs on several goroutines
+				return
+			} else if shade != nil {
 				runPostPass(dst, shade)
 				return
 			}
@@ -1062,6 +1075,9 @@ type rasterTarget struct {
 	depthSlope float32
 	width      int
 	height     int
+	// firstRow and rowStep pick the rows that this worker draws. A step below two
+	// means all of them.
+	firstRow, rowStep int
 }
 
 // instanceRecordStride is the byte size of one InstanceRecord in the cull
@@ -1507,7 +1523,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	}
 	// The blended pipelines run the same shader. Their descriptor holds what
 	// differs: the blend state and the depth write.
-	for _, variant := range [...]string{".blended", ".overlay.always", ".overlay.bias"} {
+	for _, variant := range [...]string{".blended.depth", ".blended", ".depthless", ".overlay.always", ".overlay.bias"} {
 		label = strings.TrimSuffix(label, variant)
 	}
 	label, normalsOnly := strings.CutSuffix(label, ".normals")
@@ -1615,6 +1631,8 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	var tri [3]clipVertex
 	var clipScratch [4]clipVertex
 	var basis affineBasis
+	batch := newTriangleBatch()
+	defer triangleBatches.Put(batch)
 	for inst := firstInstance; inst < firstInstance+instanceCount; inst++ {
 		model, ok := readMat4Stride(instanceBuf, inst, instanceStride)
 		if !ok {
@@ -1630,7 +1648,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		// matrix's orientation, as litWGSL does. Every other path keeps filling
 		// both windings.
 		if shading != nil {
-			shading.orientation = 0
+			shading.orientation, shading.glassScale = 0, 1
 			shading.instanceColor = [4]float32{1, 1, 1, 1}
 			if isLit {
 				shading.instanceColor = readInstanceColor(instanceBuf, inst, instanceStride)
@@ -1638,6 +1656,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 			if instanceBuf != nil {
 				basis = newAffineBasis(model)
 				shading.orientation = basis.orientation
+				if material.transmission > 0 {
+					shading.glassScale = glassScale(model)
+				}
 			}
 		}
 		// A cutout keeps both sides in a local shadow map.
@@ -1737,8 +1758,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 			if !valid {
 				continue
 			}
-			r.rasterizeClippedTriangle(target, tri, clipScratch[:0], shading)
+			batch.addClipped(target, tri, clipScratch[:0], shading)
 		}
+		batch.flush(target, shading)
 	}
 }
 
@@ -1752,8 +1774,8 @@ type clipVertex struct {
 	uv     [2]float32
 }
 
-// rasterizeClippedTriangle clips one triangle against the near plane and draws
-// the surviving polygon as a fan.
+// addClipped clips one triangle against the near plane and adds the surviving
+// polygon as a fan.
 //
 // The rasterizer used to drop any triangle with a vertex behind the camera,
 // because the projection of such a vertex has a non-positive w. That silently
@@ -1761,7 +1783,7 @@ type clipVertex struct {
 // enough to receive a shadow always has one corner behind the camera. No test
 // in this package could witness a shadow landing on a ground plane, and the
 // backend reported a black frame instead of failing.
-func (r *RenderPassEncoder) rasterizeClippedTriangle(
+func (b *triangleBatch) addClipped(
 	target rasterTarget, tri [3]clipVertex, scratch []clipVertex, shading *litProgram,
 ) {
 	poly := clipTriangleNearPlane(tri, scratch)
@@ -1784,7 +1806,7 @@ func (r *RenderPassEncoder) rasterizeClippedTriangle(
 			}
 		}
 		if ok && !triangleOutsideClip([3]float32{verts[0].depth, verts[1].depth, verts[2].depth}) {
-			rasterizeTriangle(target, verts, shading)
+			b.add(target, verts, shading)
 		}
 	}
 }
@@ -2351,8 +2373,9 @@ func readUV(buf *Buffer, vertex int) [2]float32 {
 // textureBinding is one bound texture view: the texture plus the array layer the
 // view selects, or -1 when the view covers the whole texture.
 type textureBinding struct {
-	tex   *Texture
-	layer int
+	tex     *Texture
+	layer   int
+	clamped bool // sampleLevel stops at the left and right edges too
 }
 
 func (b textureBinding) bound() bool { return b.tex != nil }
@@ -2440,14 +2463,29 @@ const (
 // a lane there and add a field here, or the rasterizer shades a material the
 // shader would shade differently and no golden frame can see the difference.
 type materialState struct {
-	look           uint8
-	baseColor      [3]float32
-	opacity        float32
-	alphaCutoff    float32
-	metalness      float32
-	roughness      float32
-	emissiveScale  float32
-	emissionColor  [4]float32
+	look          uint8
+	baseColor     [3]float32
+	opacity       float32
+	alphaCutoff   float32
+	metalness     float32
+	roughness     float32
+	emissiveScale float32
+	emissionColor [4]float32
+	rimLight      [4]float32
+	specularAA    [2]float32
+	coatRoughness float32
+	// layerMask holds the maps in layerMaps, one MAPPED_ bit of litWGSL each.
+	layerMask       uint32
+	layerMaps       *Texture
+	coatNormalScale float32
+	filmLeast       float32
+	// stretchTurn is the cosine and the sine of the turned anisotropy.
+	stretchTurn    [2]float32
+	sheen          fabricSheen
+	sheenParams    [4]float32
+	film           [2]float32
+	glass          [4]float32
+	glassColor     [3]float32
 	normalScale    float32
 	useVertexColor bool
 	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
@@ -2455,7 +2493,6 @@ type materialState struct {
 	emissive [3]float32
 
 	clearcoat    float32
-	sheen        float32
 	transmission float32
 	iridescence  float32
 	anisotropy   float32
@@ -2563,6 +2600,27 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 				color := readVec3At(data, offset+128)
 				state.emissionColor = [4]float32{color[0], color[1], color[2], readFloat32At(data, offset+140)}
 			}
+			if len(data)-offset >= 160 {
+				state.rimLight = readVec4At(data, offset+144)
+			}
+			if len(data)-offset >= 176 {
+				state.specularAA = [2]float32{readFloat32At(data, offset+160), readFloat32At(data, offset+164)}
+				state.coatRoughness = readFloat32At(data, offset+168)
+				turn := float64(readFloat32At(data, offset+172))
+				state.stretchTurn = [2]float32{float32(det.Cos(turn)), float32(det.Sin(turn))}
+			}
+			if len(data)-offset >= 192 {
+				state.sheenParams = readVec4At(data, offset+176)
+				state.sheen = newFabricSheen(state.sheenParams)
+			}
+			if len(data)-offset >= 208 {
+				state.film = [2]float32{readFloat32At(data, offset+192), readFloat32At(data, offset+196)}
+				state.filmLeast, state.layerMask = readFloat32At(data, offset+200), uint32(readFloat32At(data, offset+204))
+			}
+			if len(data)-offset >= 240 {
+				state.glass, state.glassColor = readVec4At(data, offset+208), readVec3At(data, offset+224)
+				state.coatNormalScale = readFloat32At(data, offset+236)
+			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
 			state.hasMetalMap = readFloat32At(data, offset+60) >= 0.5
@@ -2574,7 +2632,6 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			}
 			state.occlusionStrength = clamp01f(readFloat32At(data, offset+104))
 			state.clearcoat = readFloat32At(data, offset+80)
-			state.sheen = readFloat32At(data, offset+84)
 			state.transmission = readFloat32At(data, offset+88)
 			state.iridescence = readFloat32At(data, offset+92)
 			state.anisotropy = readFloat32At(data, offset+96)
@@ -2612,6 +2669,8 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.specIntensityMap = boundTexture(entry)
 		case 11:
 			state.specColorMap = boundTexture(entry)
+		case 12:
+			state.layerMaps = boundTexture(entry).tex
 		}
 	}
 	return state
@@ -2705,11 +2764,15 @@ type sceneLighting struct {
 	// panorama is the environment image. envParams.w is one more than its last mip
 	// level, or zero for a scene without one. With baked image light envParams.w
 	// is negative, envCube holds the radiance and panorama the BRDF table.
-	panorama    textureBinding
-	irradiance  textureBinding
-	probeSH     [7][4]float32
-	shadow      *Texture
-	shadowLayer int
+	panorama textureBinding
+	// behind is the copy of the opaque scene that glass shows, and behindLevels how
+	// many levels of it the frame has, or zero without glass.
+	behind       textureBinding
+	behindLevels float32
+	irradiance   textureBinding
+	probeSH      [7][4]float32
+	shadow       *Texture
+	shadowLayer  int
 
 	// lights holds every authored scene light, in bundle order. litWGSL reads
 	// the same records from a storage buffer at group 0 binding 5 and shades one
@@ -2872,6 +2935,7 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			}
 			state.cameraPos = readVec3At(buf.data, offset+256)
 			state.lightDir = readVec3At(buf.data, offset+272)
+			state.behindLevels = readFloat32At(buf.data, offset+284)
 			state.lightColor = readVec4At(buf.data, offset+288)
 			state.ambientColor = readVec4At(buf.data, offset+304)
 			state.skyColor = readVec4At(buf.data, offset+320)
@@ -2936,6 +3000,9 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 			}
 		case 11:
 			localShadows = entry
+		case 12:
+			state.behind = boundTexture(entry)
+			state.behind.clamped = true
 		}
 	}
 	if buf, ok := localShadows.Buffer.(*Buffer); ok {
@@ -3055,6 +3122,9 @@ type litProgram struct {
 	lights      []sceneLight
 	shadowLight int
 
+	// glassScale is that of the current instance.
+	glassScale float32
+
 	// backSide is true while the fill draws a triangle that faces away.
 	backSide bool
 }
@@ -3068,9 +3138,18 @@ func (p *litProgram) tint(solid [4]float32) [4]float32 {
 	return solid
 }
 
+// maxLight is the brightest color that a shader writes. The scene is drawn into half
+// floats, which end at 65504, and more would become infinite.
+const maxLight = 65000
+
+func limitLight(color [3]float32) [3]float32 {
+	return [3]float32{min(color[0], maxLight), min(color[1], maxLight), min(color[2], maxLight)}
+}
+
 // finish mirrors finish in litWGSL: an opaque material ignores its opacity, and
 // a blended one gives premultiplied color.
 func (p *litProgram) finish(color [3]float32, opacity float32) [4]float32 {
+	color = limitLight(color)
 	if p.material.look&lookBlended == 0 {
 		return [4]float32{color[0], color[1], color[2], 1}
 	}
@@ -3171,6 +3250,9 @@ type fragment struct {
 	uv              [2]float32
 	frame           tangentFrame
 	reliefDepth, ao float32
+	// turn is how fast the shaded normal changes from pixel to pixel: the squared
+	// lengths of both screen derivatives, added.
+	turn float32
 }
 
 // tangentFrame is the texture-space tangent of one triangle.
@@ -3316,26 +3398,9 @@ const (
 	dielectricF0 = float32(0.04)
 	// roughnessFloor stops a polished material collapsing to a pinpoint mirror.
 	roughnessFloor = float32(0.04)
-	// anisotropyRoughnessGain is how far anisotropy narrows the lobe.
-	anisotropyRoughnessGain = float32(0.28)
-	// clearcoatPowerLow and clearcoatPowerHigh bound the coat exponent.
-	clearcoatPowerLow  = float32(12)
-	clearcoatPowerHigh = float32(96)
-	// clearcoatGain scales the coat lobe.
-	clearcoatGain = float32(0.28)
-	// sheenGain scales the velvet term.
-	sheenGain = float32(0.55)
-	// iridescencePhaseGreen, iridescencePhaseBlue and iridescenceFrequency set
-	// the hue sweep. iridescenceTintBase and iridescenceTintGain set its depth.
-	iridescencePhaseGreen = float32(2.1)
-	iridescencePhaseBlue  = float32(4.2)
-	iridescenceFrequency  = float32(8.0)
-	iridescenceTintBase   = float32(0.65)
-	iridescenceTintGain   = float32(0.7)
-	// transmissionBaseGain and transmissionMixGain set how far a transmissive
-	// surface fades toward the ambient term.
-	transmissionBaseGain = float32(0.1)
-	transmissionMixGain  = float32(0.55)
+	// coatRoughnessFloor and coatLightLimit bound the highlight of the clear coat.
+	coatRoughnessFloor = float32(0.06)
+	coatLightLimit     = float32(64)
 	// envSpecularRoughFade is how fast a rough surface loses its cubemap
 	// reflection.
 	envSpecularRoughFade = float32(0.65)
@@ -3363,7 +3428,10 @@ const (
 // have maps of their own.
 func (p *litProgram) directLight(
 	f fragment,
-	N, V, baseColor, f0 [3]float32,
+	coat clearCoat,
+	fuzz *fabricSheen,
+	brushed *brushedHighlight,
+	N, V, baseColor, bodyColor, f0 [3]float32,
 	f90 float32,
 	dielectricF0 [3]float32,
 	dielectricF90 float32,
@@ -3428,12 +3496,15 @@ func (p *litProgram) directLight(
 		NdotH := max(0, dotVec3(N, H))
 		VdotH := max(0, dotVec3(V, H))
 
-		d := distributionGGX(NdotH, roughness)
-		g := geometrySmith(NdotV, NdotL, roughness)
 		fresnel := fresnelSchlick(f0, f90, VdotH)
 		fdiel := fresnelSchlick(dielectricF0, dielectricF90, VdotH)
 		dielectricMax := max32(fdiel[0], max32(fdiel[1], fdiel[2]))
-		dg := float32(d * g)
+		var dg float32
+		if brushed.strength > 0 {
+			dg = brushed.lobe(N, V, L, H, roughness)
+		} else {
+			dg = float32(distributionGGX(NdotH, roughness) * geometrySmith(NdotV, NdotL, roughness))
+		}
 
 		shadow := float32(1)
 		if p.material.look&lookNoShadow != 0 {
@@ -3443,18 +3514,27 @@ func (p *litProgram) directLight(
 		} else if light.firstMap > 0 {
 			shadow = p.lighting.sampleLocalShadow(light, f.world)
 		}
+		sheenScale, sheenLight := float32(1), float32(0)
+		if fuzz.peak > 0 && NdotL > 0 {
+			sheenScale = 1 - float32(fuzz.peak*max(fuzz.share, fuzz.albedo(NdotL)))
+			sheenLight = fuzz.lobe(NdotH, NdotV, NdotL)
+		}
+		coatFresnel, coatLight := float32(0), float32(0)
+		if coat.strength > 0 {
+			coatFresnel, coatLight = coat.light(V, L, H, NdotL, VdotH)
+		}
 		for i := 0; i < 3; i++ {
 			// Energy conservation: the diffuse weight is a scalar built from
 			// the dielectric Fresnel alone, so the dielectric specular tint
 			// no longer adds an inverse RGB tint to the diffuse lobe; the
 			// base colour still multiplies the diffuse term itself.
 			kD := float32((1 - dielectricMax) * (1 - metalness))
-			diffuse := float32(kD * baseColor[i] * invPi)
+			diffuse := float32(kD * bodyColor[i] * invPi)
 			specular := float32(dg * fresnel[i] * energy[i])
 			// The falloff rides in the radiance, exactly as litWGSL puts it
 			// there, so the direct term is the same product in both copies.
 			radiance := float32(light.color[i] * light.intensity * attenuation)
-			sum[i] += float32((diffuse + specular) * radiance * NdotL * shadow)
+			sum[i] += float32((float32((float32((diffuse+specular)*sheenScale)+float32(fuzz.color[i]*sheenLight))*(1-coatFresnel)) + coatLight) * radiance * NdotL * shadow)
 		}
 	}
 	return sum
@@ -3479,8 +3559,56 @@ func (p *litProgram) bentNormal(f fragment, geomN [3]float32) [3]float32 {
 	return N
 }
 
-func stretchedRoughness(roughness, anisotropy float32) float32 {
-	return clampRange(float32(roughness*(1-float32(absf(anisotropy)*anisotropyRoughnessGain))), roughnessFloor, 1)
+// filteredRoughness mirrors specularRoughness in litWGSL.
+func (m *materialState) filteredRoughness(f fragment, roughness float32) float32 {
+	kernel := min(float32(2*m.specularAA[0]*f.turn), m.specularAA[1])
+	if !(kernel > 0) {
+		return roughness
+	}
+	square := float32(roughness * roughness)
+	return float32(math.Sqrt(math.Sqrt(float64(min(float32(square*square)+kernel, 1)))))
+}
+
+// normalTurn measures fragment.turn as a GPU does, over the block of two by two
+// pixels that holds x and y.
+func (p *litProgram) normalTurn(verts [3]rasterVertex, frame tangentFrame, x, y int) float32 {
+	at := func(x, y int) [3]float32 {
+		f := surfacePoint(verts, x, y)
+		f.frame = frame
+		if p.material.parallaxScale > 0 && frame.valid {
+			p.displace(&f)
+		}
+		return p.bentNormal(f, normalize3(f.normal))
+	}
+	left, top := x&^1, y&^1
+	dx := subVec3(at(left+1, y), at(left, y))
+	dy := subVec3(at(x, top+1), at(x, top))
+	return dotVec3(dx, dx) + dotVec3(dy, dy)
+}
+
+// surfacePoint interpolates the triangle at a pixel, which may lie outside it.
+func surfacePoint(verts [3]rasterVertex, x, y int) (f fragment) {
+	a, b, c := [2]float32{verts[0].x, verts[0].y}, [2]float32{verts[1].x, verts[1].y}, [2]float32{verts[2].x, verts[2].y}
+	pixel := [2]float32{float32(x) + 0.5, float32(y) + 0.5}
+	weights := [3]float32{edge(b, c, pixel), edge(c, a, pixel), edge(a, b, pixel)}
+	total := float32(0)
+	for i := range weights {
+		weights[i] = float32(weights[i] * verts[i].invW)
+		total += weights[i]
+	}
+	if total == 0 {
+		return f
+	}
+	for i, vertex := range verts {
+		weight := weights[i] / total
+		for k := range f.world {
+			f.world[k] += float32(vertex.world[k] * weight)
+			f.normal[k] += float32(vertex.normal[k] * weight)
+		}
+		f.uv[0] += float32(vertex.uv[0] * weight)
+		f.uv[1] += float32(vertex.uv[1] * weight)
+	}
+	return f
 }
 
 // normalRoughness mirrors fs_normals in litWGSL.
@@ -3490,7 +3618,7 @@ func (p *litProgram) normalRoughness(f fragment) [4]float32 {
 	roughness := clampRange(m.roughness, roughnessFloor, 1)
 	if m.look&lookUnlit == 0 {
 		roughness, _, _ = m.surfaceFactors(f.uv)
-		roughness = stretchedRoughness(roughness, clampSignedUnit(m.anisotropy))
+		roughness = m.filteredRoughness(f, clampRange(roughness, roughnessFloor, 1))
 	}
 	return [4]float32{float32(n[0]*0.5) + 0.5, float32(n[1]*0.5) + 0.5, float32(n[2]*0.5) + 0.5, roughness}
 }
@@ -3550,8 +3678,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	// occlusion channel.
 	roughness, metalness, ao := m.surfaceFactors(f.uv)
 	f.ao = ao
-	anisotropy := clampSignedUnit(m.anisotropy)
-	roughness = stretchedRoughness(roughness, anisotropy)
+	roughness = m.filteredRoughness(f, clampRange(roughness, roughnessFloor, 1))
 
 	// F0 is the effective dielectric F0 the material preparation uploaded
 	// (min(IOR F0 * colour, 1) * intensity), and F90 its grazing reflectance
@@ -3567,6 +3694,12 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	if metalness >= 1 {
 		f0 = baseColor
 		f90 = 1
+	}
+	if iridescence := clamp01f(m.iridescence); iridescence > 0.0001 {
+		film := m.filmReflectance(f0, NdotV, m.filmThickness(f.uv))
+		for i := range f0 {
+			f0[i] = mix(f0[i], film[i], iridescence)
+		}
 	}
 	// Fresnel at the primary light. The image-based terms at the end reuse it,
 	// so a cubemap keeps the exact response it had before the light array
@@ -3584,18 +3717,34 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		dfg = l.bakedDFG(NdotV, roughness)
 	}
 
+	coat := clearCoat{strength: clamp01f(m.clearcoat), roughness: m.mappedCoatRoughness(f.uv), normal: geomN}
+	if p.backSide {
+		coat.normal = scaleVec3(coat.normal, -1)
+	}
+	coat.normal = m.mappedCoatNormal(f, geomN, coat.normal)
+
+	fuzz := m.mappedSheen(f.uv).seen(NdotV)
+	stretch, turn := m.mappedStretch(f.uv)
+	brushed := newBrushedHighlight(stretch, turn, f.frame, geomN, N)
+	mirrorRay := reflect3(V, brushed.bentNormal(N, V, roughness))
+
+	// What passes through the surface scatters no light in it.
+	transmission := float32(clamp01f(m.transmission) * (1 - metalness) * m.mappedTransmission(f.uv))
+	bodyColor := scaleVec3(baseColor, 1-transmission)
+
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
-	color := p.directLight(f, N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
+	direct := p.directLight(f, coat, &fuzz, &brushed, N, V, baseColor, bodyColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
 
 	// Environment ambient: three independent terms, each gated by its own
 	// intensity only. The sky and ground intensities arrive premultiplied into
 	// the colour from resolveHemisphereAmbient in render/bundle/renderer.go.
+	color := direct
 	hemi := clamp01f(N[1]*0.5 + 0.5)
-	var ambient [3]float32
+	var ambient, envDiffuse [3]float32
 	for i := 0; i < 3; i++ {
-		envDiffuse := float32(l.ambientColor[i]*l.ambientColor[3]) +
+		envDiffuse[i] = float32(l.ambientColor[i]*l.ambientColor[3]) +
 			float32(l.skyColor[i]*hemi) + float32(l.groundColor[i]*(1-hemi))
-		ambient[i] = float32(envDiffuse * baseColor[i] * ao)
+		ambient[i] = float32(envDiffuse[i] * bodyColor[i] * ao)
 		color[i] += ambient[i]
 	}
 
@@ -3604,69 +3753,69 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	if l.envParams[2] != 0 && l.envCube.bound() {
 		rotation := l.envParams[1]
 		diffuseEnv := l.envCube.sampleCube(rotateEnvY(N, rotation))
-		reflected := reflect3(V, N)
+		reflected := mirrorRay
 		specularEnv := l.envCube.sampleCube(rotateEnvY(reflected, rotation))
 		gain := float32(l.envParams[0] * l.envParams[2] * ao)
 		roughFade := 1 - float32(roughness*envSpecularRoughFade)
 		for i := 0; i < 3; i++ {
-			cubeDiffuse := float32(diffuseEnv[i] * baseColor[i] * kD)
+			cubeDiffuse := float32(diffuseEnv[i] * bodyColor[i] * kD)
 			cubeSpecular := float32(specularEnv[i] * fresnel[i] * roughFade)
 			color[i] += float32((cubeDiffuse + cubeSpecular) * gain)
 		}
 	}
 
 	if l.envParams[3] > 0 {
-		light := l.panoramaLight(N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
+		light := l.panoramaLight(N, mirrorRay, bodyColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
 		for i := range color {
 			color[i] += float32(light[i] * ao)
 		}
 	} else if l.envParams[3] < 0 {
-		light := l.bakedLight(N, V, baseColor, f0, f90, specF0, specF90, metalness, roughness, dfg)
+		light := l.bakedLight(N, mirrorRay, bodyColor, f0, f90, specF0, specF90, metalness, roughness, dfg)
 		for i := range color {
 			color[i] += float32(light[i] * ao)
+		}
+	}
+
+	if fuzz.peak > 0 {
+		light := l.sheenSurroundings(N)
+		for i := range color {
+			around := color[i] - direct[i]
+			color[i] += float32(fuzz.color[i]*fuzz.share*(envDiffuse[i]+light[i])*ao) - float32(around*fuzz.peak*fuzz.share)
+		}
+	}
+	if coat.strength > 0 {
+		// Only the light around is left to coat: directLight coated its own.
+		mirrored := l.coatReflection(reflect3(V, coat.normal), coat.roughness)
+		edge := l.coatEdge(coat, V)
+		for i := range color {
+			around := color[i] - direct[i]
+			color[i] += float32((float32((envDiffuse[i]+mirrored[i])*ao) - around) * edge)
 		}
 	}
 
 	// The emissive term is added after the light, so a dark face still glows.
 	color = add3(color, emissive)
 
-	// Clear coat: a second, tighter lobe over the whole surface.
-	if clearcoat := clamp01f(m.clearcoat); clearcoat > 0 {
-		power := mix(clearcoatPowerLow, clearcoatPowerHigh, 1-roughness)
-		lobe := float32(float32(det.Pow(float64(NdotV), float64(power))) * clearcoat * clearcoatGain)
-		color[0] += lobe
-		color[1] += lobe
-		color[2] += lobe
-	}
-
-	// Sheen: the velvet edge of a fabric, added rather than blended.
-	if sheen := clamp01f(m.sheen); sheen > 0 {
-		facing := 1 - NdotV
-		velvet := float32(facing * facing * facing * sheen)
-		for i := 0; i < 3; i++ {
-			color[i] += float32(baseColor[i] * velvet * sheenGain)
+	// Glass shows the scene behind it.
+	if transmission > 0 {
+		glassEdge := fresnelSchlickRoughness(specF0, specF90, NdotV, roughness)
+		var mirrored [3]float32
+		if l.envParams[2] == 0 && l.envParams[3] == 0 {
+			// An environment image has its reflection above. Without one, glass
+			// mirrors the ambient light.
+			mirrored = l.surroundings(reflect3(V, N), roughness)
+		}
+		through := p.throughGlass(f.world, N, V, roughness, m.mappedThickness(f.uv))
+		for i := range color {
+			color[i] += float32(transmission * (float32(glassEdge[i]*mirrored[i]*ao) + float32((1-glassEdge[i])*through[i])))
 		}
 	}
 
-	// Iridescence: a thin-film hue sweep that grows toward the silhouette.
-	if iridescence := clamp01f(m.iridescence); iridescence > 0 {
-		facing := 1 - NdotV
-		weight := float32(iridescence * facing * facing)
-		phases := [3]float32{0, iridescencePhaseGreen, iridescencePhaseBlue}
+	// Rim: light at the silhouette, on top of the lit surface.
+	if rim := m.rimLight; rim[3] > 0 {
+		weight := float32(det.Pow(float64(clamp01f(1-NdotV)), float64(rim[3])))
 		for i := 0; i < 3; i++ {
-			iri := 0.5 + 0.5*float32(det.Cos(float64(phases[i]+NdotV*iridescenceFrequency)))
-			color[i] = mix(color[i], float32(color[i]*(iridescenceTintBase+float32(iri*iridescenceTintGain))), weight)
-		}
-	}
-
-	// Transmission. This is the same single-pixel approximation litWGSL and both
-	// browser renderers use: fade the shaded colour toward the ambient term plus
-	// a tenth of the base colour. None of the four renderers refracts, because
-	// refraction needs a second pass over the whole scene.
-	if transmission := float32(clamp01f(m.transmission) * (1 - metalness)); transmission > 0 {
-		weight := float32(transmission * transmissionMixGain)
-		for i := 0; i < 3; i++ {
-			color[i] = mix(color[i], ambient[i]+float32(baseColor[i]*transmissionBaseGain), weight)
+			color[i] += float32(rim[i] * weight)
 		}
 	}
 
@@ -3956,9 +4105,9 @@ type rasterVertex struct {
 // shadow lands on.
 func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litProgram) {
 	// The texture-space basis is a property of the triangle, so solve it once
-	// outside the pixel loop, and only for a normal or height map.
+	// outside the pixel loop, and only for a material that reads it.
 	var frame tangentFrame
-	if shading != nil && !shading.depthOnly && (shading.material.hasNormalMap || shading.material.parallaxScale > 0) {
+	if shading != nil && !shading.depthOnly && (shading.material.hasNormalMap || shading.material.parallaxScale > 0 || shading.material.anisotropy != 0 || shading.material.hasLayerMap(litmaps.MappedCoatNormal)) {
 		frame = triangleTangent(verts)
 	}
 	pts := [3][2]float32{
@@ -3984,15 +4133,12 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 			return
 		}
 	}
-	minX := max(0, int(math.Floor(float64(min3(pts[0][0], pts[1][0], pts[2][0])))))
-	minY := max(0, int(math.Floor(float64(min3(pts[0][1], pts[1][1], pts[2][1])))))
-	maxX := min(target.width-1, int(math.Ceil(float64(max3(pts[0][0], pts[1][0], pts[2][0])))))
-	maxY := min(target.height-1, int(math.Ceil(float64(max3(pts[0][1], pts[1][1], pts[2][1])))))
+	minX, minY, maxX, maxY := triangleBox(target, &verts)
 	if maxX < minX || maxY < minY {
 		return
 	}
 	bias := target.triangleBias(pts, [3]float32{verts[0].depth, verts[1].depth, verts[2].depth}, area)
-	for y := minY; y <= maxY; y++ {
+	for y := target.firstRowFrom(minY); y <= maxY; y += max(target.rowStep, 1) {
 		for x := minX; x <= maxX; x++ {
 			p := [2]float32{float32(x) + 0.5, float32(y) + 0.5}
 			w0 := edge(pts[1], pts[2], p)
@@ -4049,6 +4195,9 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 					if shading.material.parallaxScale > 0 && frame.valid {
 						shading.displace(&frag)
 					}
+					if aa := shading.material.specularAA; aa[0] > 0 && aa[1] > 0 {
+						frag.turn = shading.normalTurn(verts, frame, x, y)
+					}
 				}
 				if m := &shading.material; m.alphaCutoff > 0 && m.opacity*shading.instanceColor[3]*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
 					continue
@@ -4077,6 +4226,14 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 			}
 		}
 	}
+}
+
+// triangleBox returns the pixels that a triangle can cover, the last ones included.
+func triangleBox(target rasterTarget, v *[3]rasterVertex) (minX, minY, maxX, maxY int) {
+	return max(0, int(math.Floor(float64(min3(v[0].x, v[1].x, v[2].x))))),
+		max(0, int(math.Floor(float64(min3(v[0].y, v[1].y, v[2].y))))),
+		min(target.width-1, int(math.Ceil(float64(max3(v[0].x, v[1].x, v[2].x))))),
+		min(target.height-1, int(math.Ceil(float64(max3(v[0].y, v[1].y, v[2].y)))))
 }
 
 // ndcToDepth maps a clip-space depth into the zero-to-one range a depth texture
@@ -4679,8 +4836,6 @@ func clampRange(v, low, high float32) float32 {
 	}
 	return v
 }
-
-func clampSignedUnit(v float32) float32 { return clampRange(v, -1, 1) }
 
 // readFloat32At reads one float and returns zero when the offset falls outside
 // the buffer. A unit test binds a uniform buffer shorter than the shader struct

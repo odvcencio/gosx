@@ -37,6 +37,8 @@ type meshFrameState struct {
 	fp     materialFingerprint
 	haveFP bool
 
+	// depthWrite is the authored override, or nil.
+	depthWrite *bool
 	// overlay takes the mesh out of the ordinary passes, see drawOverlays.
 	overlay overlayMode
 
@@ -140,7 +142,7 @@ func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
 				st.haveSkinHash = true
 			}
 		}
-		st.overlay = overlayModeOf(im.Overlay)
+		st.overlay, st.depthWrite = overlayModeOf(im.Overlay), im.DepthWrite
 		fp := r.materialFPs.lookup(b.Materials, im.MaterialIndex).receiving(im.ReceiveShadow)
 		if !st.haveFP || st.mat == nil || st.fp != fp {
 			mat, err := r.ensureMaterial(fp)
@@ -381,7 +383,7 @@ func putFloat32s(dst []byte, src []float32) {
 	}
 }
 
-// solid says if the mesh draws with the opaque ones, which write depth.
+// solid says if the mesh is an opaque one.
 func (st *meshFrameState) solid() bool {
 	return st.drawable && st.overlay == overlayNone && !st.fp.blended()
 }

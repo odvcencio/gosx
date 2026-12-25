@@ -146,7 +146,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "roughness-floor",
 		effect: "A polished material turns into a pinpoint mirror on one backend only.",
-		goPat:  `clamp\(roughness \* \(1\.0 - abs\([A-Za-z.]+\) \* [0-9.]+\), ([0-9.]+), 1\.0\)`,
+		goPat:  `clamp\(material\.pbrParams\.y \* orm\.g, ([0-9.]+), 1\.0\)`,
 		jsPat:  `roughness = clamp\(roughness, ([0-9.]+), 1\.0\);`,
 		want:   "0.04",
 	},
@@ -178,7 +178,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "lambert-diffuse-normalization",
 		effect: "Diffuse brightness shifts by a factor of pi.",
-		goPat:  `kD \* baseColor / 3\.141592653589793`,
+		goPat:  `let bodyColor = baseColor \* \(1\.0 - transmission\);[\s\S]*kD \* bodyColor / 3\.141592653589793`,
 		jsPat:  `kD \* albedo \* \(1\.0 - transmission\) / PI`,
 	},
 	{
@@ -189,6 +189,12 @@ var litSharedTerms = []sharedTerm{
 		effect: "A metal becomes translucent on one backend.",
 		goPat:  `clamp\(material\.physicalParams\.z, 0\.0, 1\.0\) \* \(1\.0 - metalness\)`,
 		jsPat:  `var surfaceTransmission = material\.transmission;[\s\S]*let transmission = lobes\.y \* \(1\.0 - metalness\);`,
+	},
+	{
+		id:     "volume-transmission",
+		effect: "Glass stops bending the scene behind it on one backend, or shows it at another strength.",
+		goPat:  `color = color \+ transmission \* \(vec3f\(1\.0\) - glassEdge\) \* throughGlass\(in\.worldPos, N, V, roughness, depth\);`,
+		jsPat:  `color = color \+ transmission \* \(vec3f\(1\.0\) - Ft\) \* volumeTransmission\(in\.worldPos, N, V, roughness, volumePathLength\);`,
 	},
 	{
 		id:     "hemisphere-normal-blend",
@@ -240,7 +246,7 @@ var litSharedTerms = []sharedTerm{
 		// select(1.0, 1.0 - metalness, env.lightModel == 1u).
 		id:     "ambient-scaled-by-base-colour",
 		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
-		goPat:  `let ambient = envDiffuse \* baseColor \* ao;`,
+		goPat:  `let ambient = envDiffuse \* bodyColor \* ao;`,
 		jsPat:  `GosxLit\(\(envDiffuse \* frontAlbedo \+ \(eA \+ mix\(eS, eG, hemi\)\) \* tint\) \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\) \+ envHemiSpec, envHemiSpec\)`,
 	},
 	{
@@ -290,7 +296,7 @@ var litSharedTerms = []sharedTerm{
 		// pins that each intensity still arrives exactly once.
 		id:     "ambient-three-term-sum",
 		effect: "One intensity gates a colour it does not own, so the whole scene reads darker on one backend.",
-		goPat:  `let envDiffuse = scene\.ambientColor\.rgb \* scene\.ambientColor\.a\n\+ scene\.skyColor\.rgb \* hemi\n\+ scene\.groundColor\.rgb \* \(1\.0 - hemi\);`,
+		goPat:  `let hemi = clamp\(up \* 0\.5 \+ 0\.5, 0\.0, 1\.0\);\nreturn scene\.ambientColor\.rgb \* scene\.ambientColor\.a\n\+ scene\.skyColor\.rgb \* hemi\n\+ scene\.groundColor\.rgb \* \(1\.0 - hemi\);[\s\S]*let envDiffuse = ambientAround\(N\.y\);`,
 		jsPat:  `let eA = env\.ambientColor \* env\.ambientIntensity; let eS = env\.skyColor \* env\.skyIntensity; let eG = env\.groundColor \* env\.groundIntensity; let hemi = N\.y \* 0\.5 \+ 0\.5; let envDiffuse = eA \+ mix\(eG, eS, hemi\);`,
 	},
 	{
@@ -301,6 +307,61 @@ var litSharedTerms = []sharedTerm{
 		effect: "Specular brightness diverges at grazing angles when one backend reverts to uncorrelated Schlick-GGX or re-introduces a separate 4*NdotV*NdotL divide.",
 		goPat:  `return 0\.5 / max\(ggxV \+ ggxL, 1e-5\);`,
 		jsPat:  `return 0\.5 / max\(lv \+ ll, 0\.00001\);`,
+	},
+	{
+		id:     "clearcoat-lobe",
+		effect: "A clear coat highlight sits in a different place, or keeps another strength at the edge.",
+		goPat:  `let Fc = \(0\.04 \+ 0\.96 \* pow\(1\.0 - VdotH, 5\.0\)\) \* coat;`,
+		jsPat:  `let Fc = \(0\.04 \+ 0\.96 \* pow\(1\.0 - VdotH, 5\.0\)\) \* layer\.coat;`,
+	},
+	{
+		id:     "clearcoat-energy",
+		effect: "A coated surface reflects more light than arrives on one backend, because the coat doesn't dim what lies below.",
+		goPat:  `directSum \+ lit \* \(1\.0 - Fc\) \+ coatLight \* radiance \* NdotL \* shadow;`,
+		jsPat:  `return GosxLit\(base \* \(1\.0 - Fc\) \+ coat, specOut \* \(1\.0 - Fc\) \+ coat\);`,
+	},
+	{
+		id:     "clearcoat-reflection",
+		effect: "A clear coat mirrors more of its surroundings on one backend.",
+		goPat:  `coatEdge = \(0\.04 \* coatDFG\.x \+ coatDFG\.y\) \* coat;`,
+		jsPat:  `let Ec = \(0\.04 \* dfg\.x \+ dfg\.y\) \* layer\.coat;`,
+	},
+	{
+		id:     "sheen-lobe",
+		effect: "Fabric loses its bright edge on one backend, or glows more than the light allows.",
+		goPat:  `direct \* \(1\.0 - fuzzPeak \* max\(fuzzShare, fuzzAlbedo\(NdotL, fuzzRoughness\)\)\)\s*\+ fuzz \* fuzzLobe\(`,
+		jsPat:  `let sheenScale = 1\.0 - sheenPeak \* max\(gosxSheenAlbedo\(NdotV, gosxSheenRoughness\), gosxSheenAlbedo\(NdotL, gosxSheenRoughness\)\);`,
+	},
+	{
+		id:     "sheen-distribution",
+		effect: "The bright edge of fabric is wider on one backend.",
+		goPat:  `\(2\.0 \+ 1\.0 / alpha\) \* pow\(sin2h, 0\.5 / alpha\) / 6\.283185307179586`,
+		jsPat:  `\(2\.0 \+ invR\) \* pow\(sin2h, invR \* 0\.5\) / \(2\.0 \* PI\)`,
+	},
+	{
+		id:     "anisotropy-lobe",
+		effect: "The highlight of brushed metal is longer on one backend, or round.",
+		goPat:  `let at = max\(mix\(a, 1\.0, strength \* strength\), 0\.0016\);`,
+		jsPat:  `let at = max\(mix\(a, 1\.0, s \* s\), 0\.0016\);`,
+	},
+	{
+		id:     "anisotropy-reflection",
+		effect: "Brushed metal smears its surroundings on one backend only.",
+		goPat:  `normalize\(mix\(N, normalize\(bent\), strength \* clamp\(1\.0 - roughness, 0\.0, 1\.0\)\)\)`,
+		jsPat:  `let weight = s \* clamp\(1\.0 - roughness, 0\.0, 1\.0\);`,
+	},
+	{
+		id:     "iridescence-lobe",
+		effect: "An oil film or a soap bubble shows its colors on one backend only.",
+		goPat:  `F0 = mix\(F0, filmReflectance\(outsideIOR, F0, NdotV, thickness\), iridescence\);`,
+		jsPat:  `F0 = mix\(F0, gosxThinFilm\(mix\(1\.0, 1\.5, clamp\(surfaceClearcoat, 0\.0, 1\.0\)\), material\.iridescenceIOR, lobes\.z, F0, NoV\), iridescence\);`,
+	},
+	{
+		id:     "iridescence-spectrum",
+		effect: "A film of the same thickness has another color on one backend.",
+		goPat:  `vec3f\((1\.6810e\+06, 1\.7953e\+06, 2\.2084e\+06)\) \* phase \+ shift`,
+		jsPat:  `let pos = vec3f\((1\.6810e\+06, 1\.7953e\+06, 2\.2084e\+06)\);`,
+		want:   "1.6810e+06, 1.7953e+06, 2.2084e+06",
 	},
 	{
 		// Closed from litDivergentTerms. It follows Fdez-Aguera 2019. The
@@ -890,52 +951,8 @@ type divergentTerm struct {
 // pass. A row that names a term neither copy carries any more is a guard that
 // stopped guarding.
 var litDivergentTerms = []divergentTerm{
-	{
-		id:      "volume-transmission",
-		effect:  "Browser glass refracts the captured opaque scene with Fresnel and spatial thickness absorption; native glass still mixes a surface tint.",
-		verdict: "Keep browser screen-space volume transmission. Native rendering has no opaque-scene capture or volume material carrier yet; it needs a separate implementation before this gap can close.",
-		goLine:  "color = mix(color, ambient + baseColor * 0.1, transmission * 0.55);",
-		jsLine:  "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
-	},
-	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated).
-	{
-		// Opened 2026-11-09 together with the row above. Until then both
-		// copies added a view-facing power lobe, and litSharedTerms pinned
-		// its range (12 to 96) and its gain (0.28).
-		id:      "clearcoat-lobe",
-		effect:  "A clear coat highlight sits in a different place. The browser coat follows the light; the native coat is brightest wherever the surface faces the camera.",
-		verdict: "Keep the browser form. Its coat is a second GGX lobe with F0 0.04 (IOR 1.5) and its own roughness, evaluated per light and per image light. The native lobe pow(NdotV, mix(12, 96, 1 - roughness)) ignores the light direction and reads the base roughness. Port gosxDirectBRDF and gosxCoatOver from WGSL_BRDF into litWGSL to close this row and the next.",
-		goLine:  "let clearcoatPower = mix(12.0, 96.0, 1.0 - roughness);",
-		jsLine:  "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;",
-	},
-	{
-		id:      "clearcoat-energy",
-		effect:  "A coated surface reflects more light than arrives under server side rendering. The browser dims the base by the light the coat reflects; the native copy adds the coat on top.",
-		verdict: "Keep the browser form: base * (1 - Fc) + coat conserves energy. The native gain of 0.28 was tuned to look right, not derived. This row closes with the row above.",
-		goLine:  "color = color + vec3f(pow(NdotV, clearcoatPower) * clearcoat * 0.28);",
-		jsLine:  "return GosxLit(base * (1.0 - Fc) + coat, specOut * (1.0 - Fc) + coat);",
-	},
-	{
-		id:      "anisotropy-lobe",
-		effect:  "Brushed/anisotropic specular highlights stretch asymmetrically in browser WebGPU while native stays isotropic with scaled roughness.",
-		verdict: "Keep the browser form. Browser WebGPU uses Burley/Heitz tangent-frame anisotropic GGX (gosxAnisotropicGGX); native lit.go scales scalar roughness by 0.28 because its vertex format has no tangent attribute.",
-		goLine:  "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);",
-		jsLine:  "let at = max(mix(a, 1.0, s * s), 0.0016);",
-	},
-	{
-		id:      "sheen-lobe",
-		effect:  "Fabric sheen grazes with Charlie/Estevez-Kulla microflake scattering in browser WebGPU instead of a view-facing pow3 tint.",
-		verdict: "Keep the browser form. Browser WebGPU evaluates gosxSheenLobe with directional albedo conservation; native lit.go uses a pow(1 - NdotV, 3) * 0.55 approximation.",
-		goLine:  "color = color + baseColor * velvet * 0.55;",
-		jsLine:  "let sheenSpec = gosxSheenLobe(N, V, L, gosxSheenColor, gosxSheenRoughness);",
-	},
-	{
-		id:      "iridescence-lobe",
-		effect:  "Thin-film iridescence computes wavelength phase interference over IOR/thickness in browser WebGPU instead of a cosine tint ramp.",
-		verdict: "Keep the browser form. Browser WebGPU evaluates Belcour-Barla gosxThinFilm interference into F0; native lit.go applies a cosine tint ramp.",
-		goLine:  "color = mix(color, color * (vec3f(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));",
-		jsLine:  "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
-	},
+	// Closed rows specular-geometry-term and specular-denominator were moved to litSharedTerms (specular-visibility-correlated),
+	// and so were clearcoat-lobe, clearcoat-energy, sheen-lobe, anisotropy-lobe, iridescence-lobe and volume-transmission.
 	{
 		// Browser WebGPU now consumes the generated assetpipe split-sum
 		// radiance/irradiance/LUT products. This row remains because the native
@@ -1202,8 +1219,8 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the pi normalization from the diffuse lobe",
 		side:    "go",
-		from:    "kD * baseColor / 3.141592653589793",
-		to:      "kD * baseColor",
+		from:    "kD * bodyColor / 3.141592653589793",
+		to:      "kD * bodyColor",
 		wantRow: "lambert-diffuse-normalization",
 	},
 	{
@@ -1272,7 +1289,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the base colour from the ambient term",
 		side:    "go",
-		from:    "let ambient = envDiffuse * baseColor * ao;",
+		from:    "let ambient = envDiffuse * bodyColor * ao;",
 		to:      "let ambient = envDiffuse;",
 		wantRow: "ambient-scaled-by-base-colour",
 	},
@@ -1291,6 +1308,119 @@ var litSharedGuardMutations = []litGuardMutation{
 		wantRow: "specular-visibility-correlated",
 	},
 
+	{
+		name:    "browser reverts the clear coat to a view-facing power lobe",
+		side:    "js",
+		from:    "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;",
+		to:      "let Fc = pow(NoV, mix(12.0, 96.0, 1.0 - roughness)) * layer.coat;",
+		wantRow: "clearcoat-lobe",
+	},
+	{
+		name:    "native renderer reverts the clear coat to a view-facing power lobe",
+		side:    "go",
+		from:    "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * coat;",
+		to:      "let Fc = pow(NdotV, mix(12.0, 96.0, 1.0 - roughness)) * coat;",
+		wantRow: "clearcoat-lobe",
+	},
+	{
+		name:    "browser adds the clear coat on top of the base",
+		side:    "js",
+		from:    "return GosxLit(base * (1.0 - Fc) + coat, specOut * (1.0 - Fc) + coat);",
+		to:      "return GosxLit(base + coat, specOut + coat);",
+		wantRow: "clearcoat-energy",
+	},
+	{
+		name:    "native renderer adds the clear coat on top of the base",
+		side:    "go",
+		from:    "directSum = directSum + lit * (1.0 - Fc) + coatLight * radiance * NdotL * shadow;",
+		to:      "directSum = directSum + lit + coatLight * radiance * NdotL * shadow;",
+		wantRow: "clearcoat-energy",
+	},
+	{
+		name:    "native renderer mirrors all of the surroundings in the clear coat",
+		side:    "go",
+		from:    "coatEdge = (0.04 * coatDFG.x + coatDFG.y) * coat;",
+		to:      "coatEdge = coat;",
+		wantRow: "clearcoat-reflection",
+	},
+
+	{
+		name:    "native renderer adds sheen without dimming what lies below",
+		side:    "go",
+		from:    "direct * (1.0 - fuzzPeak * max(fuzzShare, fuzzAlbedo(NdotL, fuzzRoughness)))",
+		to:      "direct",
+		wantRow: "sheen-lobe",
+	},
+	{
+		name:    "browser adds sheen without dimming what lies below",
+		side:    "js",
+		from:    "let sheenScale = 1.0 - sheenPeak * max(gosxSheenAlbedo(NdotV, gosxSheenRoughness), gosxSheenAlbedo(NdotL, gosxSheenRoughness));",
+		to:      "let sheenScale = 1.0;",
+		wantRow: "sheen-lobe",
+	},
+	{
+		name:    "native renderer widens the edge of fabric",
+		side:    "go",
+		from:    "pow(sin2h, 0.5 / alpha)",
+		to:      "pow(sin2h, 0.25 / alpha)",
+		wantRow: "sheen-distribution",
+	},
+	{
+		name:    "browser drops the stretch of brushed metal",
+		side:    "js",
+		from:    "let at = max(mix(a, 1.0, s * s), 0.0016);",
+		to:      "let at = max(a, 0.0016);",
+		wantRow: "anisotropy-lobe",
+	},
+	{
+		name:    "native renderer drops the stretch of brushed metal",
+		side:    "go",
+		from:    "let at = max(mix(a, 1.0, strength * strength), 0.0016);",
+		to:      "let at = max(a, 0.0016);",
+		wantRow: "anisotropy-lobe",
+	},
+	{
+		name:    "native renderer mirrors a sharp image in brushed metal",
+		side:    "go",
+		from:    "strength * clamp(1.0 - roughness, 0.0, 1.0)",
+		to:      "0.0",
+		wantRow: "anisotropy-reflection",
+	},
+	{
+		name:    "browser drops the iridescent film",
+		side:    "js",
+		from:    "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
+		to:      "if (iridescence > 0.0001) { F0 = F0; }",
+		wantRow: "iridescence-lobe",
+	},
+	{
+		name:    "native renderer drops the iridescent film",
+		side:    "go",
+		from:    "F0 = mix(F0, filmReflectance(outsideIOR, F0, NdotV, thickness), iridescence);",
+		to:      "F0 = F0;",
+		wantRow: "iridescence-lobe",
+	},
+	{
+		name:    "native renderer shifts the colors of a film",
+		side:    "go",
+		from:    "vec3f(1.6810e+06, 1.7953e+06, 2.2084e+06) * phase",
+		to:      "vec3f(1.6810e+06, 1.6953e+06, 2.2084e+06) * phase",
+		wantRow: "iridescence-spectrum",
+	},
+	{
+		name:    "browser reverts volume transmission to a colour mix",
+		side:    "js",
+		from:    "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
+		to:      "color = mix(color, ambient + albedo * 0.1, transmission * 0.55);",
+		wantRow: "volume-transmission",
+	},
+	{
+		name:    "native renderer drops the light behind glass",
+		side:    "go",
+		from:    "color = color + transmission * (vec3f(1.0) - glassEdge) * throughGlass(",
+		to:      "color = mix(color, ambient, transmission); let unused = throughGlass(",
+		wantRow: "volume-transmission",
+	},
 	// The mutations below cover the rows the scene light array added. Each one
 	// breaks a light term on one backend only, which is exactly how a scene
 	// starts shading differently under server side rendering than in a browser.
@@ -1391,13 +1521,6 @@ var litSharedGuardMutations = []litGuardMutation{
 // divergence on one backend only, or move it further apart.
 var litDivergentGuardMutations = []litGuardMutation{
 	{
-		name:    "browser reverts volume transmission to a colour mix",
-		side:    "js",
-		from:    "color = color + transmission * (vec3f(1.0) - Ft) * volumeTransmission(in.worldPos, N, V, roughness, volumePathLength);",
-		to:      "color = mix(color, ambient + albedo * 0.1, transmission * 0.55);",
-		wantRow: "volume-transmission",
-	},
-	{
 		name:    "native renderer drops the environment-map tap to reach parity without updating the ledger",
 		side:    "go",
 		from:    "let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;",
@@ -1410,76 +1533,6 @@ var litDivergentGuardMutations = []litGuardMutation{
 		from:    "ambient = ibl.color * env.envIntensity;",
 		to:      "ambient = ibl.specular * env.envIntensity;",
 		wantRow: "environment-map",
-	},
-	{
-		name:    "browser reverts the clear coat to a view-facing power lobe without updating the ledger",
-		side:    "js",
-		from:    "let Fc = (0.04 + 0.96 * pow(1.0 - VdotH, 5.0)) * layer.coat;",
-		to:      "let Fc = pow(NoV, mix(12.0, 96.0, 1.0 - roughness)) * layer.coat;",
-		wantRow: "clearcoat-lobe",
-	},
-	{
-		name:    "native renderer widens the clear coat power range without updating the ledger",
-		side:    "go",
-		from:    "let clearcoatPower = mix(12.0, 96.0, 1.0 - roughness);",
-		to:      "let clearcoatPower = mix(12.0, 128.0, 1.0 - roughness);",
-		wantRow: "clearcoat-lobe",
-	},
-	{
-		name:    "browser adds the clear coat on top of the base without updating the ledger",
-		side:    "js",
-		from:    "return GosxLit(base * (1.0 - Fc) + coat, specOut * (1.0 - Fc) + coat);",
-		to:      "return GosxLit(base + coat, specOut + coat);",
-		wantRow: "clearcoat-energy",
-	},
-	{
-		name:    "native renderer reverts the clear coat gain to 1.0 without updating the ledger",
-		side:    "go",
-		from:    "color = color + vec3f(pow(NdotV, clearcoatPower) * clearcoat * 0.28);",
-		to:      "color = color + vec3f(pow(NdotV, clearcoatPower) * clearcoat);",
-		wantRow: "clearcoat-energy",
-	},
-	{
-		name:    "native renderer changes anisotropy roughness gain without updating the ledger",
-		side:    "go",
-		from:    "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.28), 0.04, 1.0);",
-		to:      "roughness = clamp(roughness * (1.0 - abs(anisotropy) * 0.30), 0.04, 1.0);",
-		wantRow: "anisotropy-lobe",
-	},
-	{
-		name:    "browser drops anisotropic GGX stretch without updating the ledger",
-		side:    "js",
-		from:    "let at = max(mix(a, 1.0, s * s), 0.0016);",
-		to:      "let at = max(a, 0.0016);",
-		wantRow: "anisotropy-lobe",
-	},
-	{
-		name:    "native renderer reverts sheen to blend without updating the ledger",
-		side:    "go",
-		from:    "color = color + baseColor * velvet * 0.55;",
-		to:      "color = mix(color, color + baseColor * velvet, sheen * 0.35);",
-		wantRow: "sheen-lobe",
-	},
-	{
-		name:    "browser drops Charlie sheen lobe without updating the ledger",
-		side:    "js",
-		from:    "let sheenSpec = gosxSheenLobe(N, V, L, gosxSheenColor, gosxSheenRoughness);",
-		to:      "let sheenSpec = vec3f(0.0);",
-		wantRow: "sheen-lobe",
-	},
-	{
-		name:    "native renderer changes iridescence curve without updating the ledger",
-		side:    "go",
-		from:    "color = mix(color, color * (vec3f(0.65) + iri * 0.7), iridescence * pow(1.0 - NdotV, 2.0));",
-		to:      "color = mix(color, color * iri, iridescence * pow(1.0 - NdotV, 2.0));",
-		wantRow: "iridescence-lobe",
-	},
-	{
-		name:    "browser drops Belcour thin-film iridescence without updating the ledger",
-		side:    "js",
-		from:    "if (iridescence > 0.0001) { F0 = mix(F0, gosxThinFilm(mix(1.0, 1.5, clamp(surfaceClearcoat, 0.0, 1.0)), material.iridescenceIOR, lobes.z, F0, NoV), iridescence); }",
-		to:      "if (iridescence > 0.0001) { F0 = F0; }",
-		wantRow: "iridescence-lobe",
 	},
 	{
 		name:    "native renderer replaces the underived roughness factor without updating the ledger",

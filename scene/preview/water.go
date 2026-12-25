@@ -33,7 +33,7 @@ func appendNativeWaterPreview(frame *engine.RenderBundle, materials map[string]i
 	appendWaterBox(frame, water.ID+"-native-floor", poolMaterialIndex, 0, -depth-0.035, 0, float64(width*2.08), 0.07, float64(length*2.08))
 	wallMaterial := engine.RenderMaterial{
 		Key: "native-water-wall:" + water.ID, Kind: "glass", Color: firstWaterColor(water.DeepColor, "#0d5270"),
-		Opacity: 0.48, BlendMode: "alpha", RenderPass: "alpha", Roughness: 0.2, Transmission: 0.35, Clearcoat: 0.3,
+		Opacity: 0.48, BlendMode: "alpha", RenderPass: "alpha", Roughness: 0.2, Clearcoat: 0.3,
 	}
 	wallMaterialIndex := ensureMaterial(frame, materials, wallMaterial)
 	wallThickness := math.Max(float64(math.Min(width, length)*0.055), 0.035)
@@ -46,7 +46,7 @@ func appendNativeWaterPreview(frame *engine.RenderBundle, materials map[string]i
 	surfaceMaterial := engine.RenderMaterial{
 		Key: "native-water-surface:" + water.ID, Kind: "glass", Color: firstWaterColor(water.ShallowColor, "#7ad1eb"),
 		Opacity: 0.68, BlendMode: "alpha", RenderPass: "alpha", Roughness: 0.08,
-		Clearcoat: 0.92, Transmission: 0.78, Iridescence: 0.08,
+		Clearcoat: 0.92, Iridescence: 0.08,
 	}
 	surfaceMaterialIndex := ensureMaterial(frame, materials, surfaceMaterial)
 	cellWidth := width * 2 / float64(grid)

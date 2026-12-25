@@ -21,11 +21,7 @@ func (r *RenderPassEncoder) resolveTemporal(dst postTarget) bool {
 	t := temporalResolve{color: color, depth: depth, history: history, vectors: postBindTexture(r.bindGroup, 5), w: dst.w, h: dst.h,
 		inverseW: rows[4], current: rows[5], previous: rows[6], jitter: rows[7], params: rows[8]}
 	copy(t.toPrevious[:], rows[:4])
-	for y := range dst.h {
-		for x := range dst.w {
-			writeTextureHalf(dst.tex, -1, x, y, t.pixel(x, y))
-		}
-	}
+	halfPass(dst, t.pixel)
 	return true
 }
 
@@ -148,6 +144,6 @@ func (t *temporalResolve) pixel(x, y int) [4]float32 {
 	if covered {
 		weight = float32(weight * 0.15)
 	}
-	kept := fromYCoCg(old)
+	kept := limitLight(fromYCoCg(old))
 	return [4]float32{mix(color[0], kept[0], weight), mix(color[1], kept[1], weight), mix(color[2], kept[2], weight), nearest}
 }

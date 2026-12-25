@@ -253,7 +253,7 @@ func TestPhysicallyBasedMaterialFieldsReachThePixels(t *testing.T) {
 			base:     engine.RenderMaterial{Kind: "standard", Color: "#4080c0", Roughness: 0.5},
 			mutate:   func(m *engine.RenderMaterial) { m.Clearcoat = 1 },
 			minDelta: 20,
-			why:      "a second tighter lobe adds a white coat over the whole surface",
+			why:      "a second GGX layer with its own roughness reflects the light and the surroundings",
 		},
 		{
 			feature:  "transmission",
@@ -267,7 +267,7 @@ func TestPhysicallyBasedMaterialFieldsReachThePixels(t *testing.T) {
 			base:     engine.RenderMaterial{Kind: "standard", Color: "#4080c0", Roughness: 0.5},
 			mutate:   func(m *engine.RenderMaterial) { m.Anisotropy = 1 },
 			minDelta: 10,
-			why:      "the roughness drops by 28 percent, so the highlight tightens",
+			why:      "the highlight stretches along the texture",
 		},
 		{
 			feature:  "normalMap",
@@ -303,7 +303,7 @@ func TestPhysicallyBasedMaterialFieldsReachThePixels(t *testing.T) {
 			mutate:   func(m *engine.RenderMaterial) { m.Sheen = 1 },
 			scene:    litSphereScene,
 			minDelta: 8,
-			why:      "the velvet term rises as the surface turns away, so the silhouette brightens",
+			why:      "fibers throw light back at a grazing angle, so the silhouette brightens",
 		},
 		{
 			feature:  "iridescence",
@@ -311,7 +311,7 @@ func TestPhysicallyBasedMaterialFieldsReachThePixels(t *testing.T) {
 			mutate:   func(m *engine.RenderMaterial) { m.Iridescence = 1 },
 			scene:    litSphereScene,
 			minDelta: 8,
-			why:      "the thin-film hue sweep grows toward the silhouette",
+			why:      "light from both sides of a thin film interferes, which tints the highlight",
 		},
 	} {
 		t.Run(tc.feature, func(t *testing.T) {

@@ -61,13 +61,12 @@ var environmentFields = fieldTable{
 const (
 	surfaceDrawn = " Color Texture Opacity Emissive EmissiveMap OcclusionMap OcclusionStrength Roughness RoughnessMap " +
 		"Metalness MetalnessMap ORMMap NormalMap HeightMap ParallaxScale AlphaCutoff Clearcoat Sheen Transmission " +
-		"Iridescence Anisotropy IOR SpecularIntensity SpecularIntensityMap SpecularColor SpecularColorMap RenderPass " +
-		"MaterialKind BlendMode EmissiveColor NormalScale DoubleSided "
-	surfaceIgnored = " DepthWrite " +
-		"SpecularFragmentGLSL SpecularFragmentWGSL ClearcoatRoughness ClearcoatRoughnessMap ClearcoatNormalMap " +
-		"ClearcoatNormalScale SheenColor SheenRoughness SheenColorMap SheenRoughnessMap TransmissionMap Dispersion " +
-		"Subsurface Thickness ThicknessMap AttenuationDistance AttenuationColor SpecularAA IridescenceIOR " +
-		"IridescenceThicknessMin IridescenceThicknessMax IridescenceThicknessMap AnisotropyRotation AnisotropyMap " +
+		"Iridescence Anisotropy DepthWrite IOR SpecularIntensity SpecularIntensityMap SpecularColor SpecularColorMap RenderPass " +
+		"MaterialKind BlendMode EmissiveColor NormalScale DoubleSided SpecularAA ClearcoatRoughness SheenColor SheenRoughness AnisotropyRotation " +
+		"IridescenceIOR IridescenceThicknessMin IridescenceThicknessMax Thickness AttenuationDistance AttenuationColor Dispersion " +
+		"ClearcoatRoughnessMap ClearcoatNormalMap ClearcoatNormalScale SheenColorMap SheenRoughnessMap " +
+		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap "
+	surfaceIgnored = " SpecularFragmentGLSL SpecularFragmentWGSL Subsurface " +
 		"DiffuseTransmission DiffuseTransmissionColor DiffuseTransmissionMap DiffuseTransmissionColorMap NeuralBRDF " +
 		"TextureDescriptors "
 	surfaceElsewhere = " CustomVertex CustomFragment CustomVertexWGSL CustomFragmentWGSL CustomUniforms ShaderBackend ShaderLayout "
@@ -77,8 +76,8 @@ const (
 // objectMaterialFields and instanceMaterialFields feed the note about material
 // fields. The remaining object fields go in a note of their own.
 var objectMaterialFields = fieldTable{
-	drawn:     surfaceDrawn + "Wireframe LineWidth LineDash DashSize GapSize",
-	ignored:   surfaceIgnored + "RimColor RimPower RimStrength",
+	drawn:     surfaceDrawn + "Wireframe LineWidth LineDash DashSize GapSize RimColor RimPower RimStrength",
+	ignored:   surfaceIgnored,
 	elsewhere: surfaceElsewhere + "CustomVertexRef CustomFragmentRef CustomVertexWGSLRef CustomFragmentWGSLRef SpecularFragmentGLSLRef SpecularFragmentWGSLRef",
 	inert:     "ShaderSource ShaderSourceFiles",
 }

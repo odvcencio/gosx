@@ -270,7 +270,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Mesh{ID: "floor", Geometry: scene.BoxGeometry{Width: 18, Height: 0.2, Depth: 18}, Position: scene.Vector3{Y: -0.1}, Material: scene.StandardMaterial{Color: "#888888", Roughness: 1}, ReceiveShadow: true},
 		scene.Mesh{ID: "both", Geometry: wall, Position: scene.Vec3(-2, 1.2, 0), Rotation: scene.Euler{X: math.Pi / 3}, Material: scene.StandardMaterial{Color: "#b87848", Roughness: 0.8, DoubleSided: &yes}, CastShadow: true},
 		scene.Mesh{ID: "one", Geometry: wall, Position: scene.Vec3(0.5, 1.2, 0), Rotation: scene.Euler{X: -math.Pi / 3}, Material: material, CastShadow: true},
-		scene.Mesh{ID: "glow", Geometry: scene.SphereGeometry{Radius: 0.6}, Position: scene.Vec3(2, 0.7, 1), Material: scene.StandardMaterial{Color: "#303030", Roughness: 0.8, Emissive: 0.7, EmissiveColor: &[3]float64{0.1, 0.6, 1}}},
+		scene.Mesh{ID: "glow", Geometry: scene.SphereGeometry{Radius: 0.6}, Position: scene.Vec3(2, 0.7, 1), Material: scene.StandardMaterial{Color: "#303030", Roughness: 0.8, Emissive: 0.7, EmissiveColor: &[3]float64{0.1, 0.6, 1}, RimColor: &[3]float64{1, 0.6, 0.2}, RimPower: 3, RimStrength: 0.8, SpecularAA: &scene.GeometricSpecularAA{Variance: 0.5, Threshold: 0.3}}},
 	)
 	// Four mid-tone sRGB texels, as a base color, an emissive map and a normal map.
 	const texels = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM4Mc3GZtoJxjybaRo9RwAqIwXu7gJnSAAAAABJRU5ErkJggg=="
@@ -416,7 +416,49 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		over(mover("skinned-box", 0.2, 0.8, -1, scene.StandardMaterial{Color: "#40c0ff", Roughness: 0.8}), scene.OverlayAlways, 1),
 		over(mover("glass", 1, 0.6, -1.5, scene.StandardMaterial{Color: "#ffffff", Opacity: scene.Float(0.5)}), scene.OverlayAlways, 2),
 		over(tile("close", -1, 0.075), scene.OverlayBias, 0), over(tile("far", 1, -0.05), scene.OverlayBias, 0))
-	return []nativeGPUFixture{{"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// Balls with one layered material each.
+	layered := base
+	layered.Environment.AmbientIntensity = 0.8
+	ball := func(id string, x, y float64, m scene.StandardMaterial) scene.Mesh {
+		m.Color, m.Roughness = "#8040a0", 0.5
+		return scene.Mesh{ID: id, Geometry: scene.SphereGeometry{Radius: 0.6, Segments: 48}, Material: m, Position: scene.Vec3(x, y, 0)}
+	}
+	layered.Graph = scene.NewGraph(light,
+		ball("polished-coat", -2.2, 0.8, scene.StandardMaterial{Clearcoat: 1, ClearcoatRoughness: 0.1}),
+		ball("rough-coat", -0.7, 0.8, scene.StandardMaterial{Clearcoat: 0.7, ClearcoatRoughness: 0.5}),
+		ball("velvet", 0.8, 0.8, scene.StandardMaterial{Sheen: 1, SheenColor: &[3]float64{1, 0.6, 0.3}, SheenRoughness: scene.Float(0.3)}),
+		ball("brushed", -2.2, -0.7, scene.StandardMaterial{Metalness: 1, Anisotropy: 0.8, AnisotropyRotation: 0.6}),
+		ball("brushed-across", -0.7, -0.7, scene.StandardMaterial{Metalness: 0.5, Anisotropy: -0.6}),
+		ball("oiled", 0.8, -0.7, scene.StandardMaterial{Metalness: 1, Iridescence: 1, IridescenceIOR: scene.Float(1.6), IridescenceThicknessMax: scene.Float(300)}),
+		ball("coated-velvet", 2.3, 0.8, scene.StandardMaterial{Sheen: 0.8, Clearcoat: 1}),
+		ball("crystal", 2.3, -0.7, scene.StandardMaterial{Transmission: 0.9, Thickness: 0.8, Dispersion: 4, AttenuationColor: &[3]float64{0.9, 0.6, 0.3}, AttenuationDistance: 1}),
+		scene.Mesh{ID: "behind-crystal", Geometry: scene.BoxGeometry{Width: 0.3, Height: 1.2, Depth: 0.1}, Material: scene.StandardMaterial{Color: "#f0f0f0"}, Position: scene.Vec3(2.8, -0.8, -1.5)},
+	)
+	// The same layers with a map each, and one ball with several maps.
+	mapped := layered
+	mapped.Graph = scene.NewGraph(light,
+		ball("coat", -2.2, 0.8, scene.StandardMaterial{Clearcoat: 1, ClearcoatRoughness: 0.6, ClearcoatRoughnessMap: texels}),
+		ball("bumps", -0.7, 0.8, scene.StandardMaterial{Clearcoat: 1, ClearcoatRoughness: 0.3, ClearcoatNormalMap: texels, ClearcoatNormalScale: scene.Float(0.4)}),
+		ball("velvet", 0.8, 0.8, scene.StandardMaterial{SheenColorMap: texels}),
+		ball("several", 2.3, 0.8, scene.StandardMaterial{Clearcoat: 1, ClearcoatRoughness: 0.5, ClearcoatRoughnessMap: texels, SheenColorMap: texels, SheenRoughnessMap: texels}),
+		ball("brushed", -2.2, -0.7, scene.StandardMaterial{Metalness: 1, Anisotropy: 0.8, AnisotropyMap: texels}),
+		ball("oiled", -0.7, -0.7, scene.StandardMaterial{Metalness: 1, Iridescence: 1, IridescenceThicknessMax: scene.Float(600), IridescenceThicknessMap: texels}),
+		ball("crystal", 0.8, -0.7, scene.StandardMaterial{Transmission: 1, TransmissionMap: texels, Thickness: 0.8, ThicknessMap: texels, AttenuationColor: &[3]float64{0.9, 0.6, 0.3}, AttenuationDistance: 0.5}),
+	)
+
+	// Light beyond the half floats that a scene is drawn into, with an exposure that
+	// brings it back.
+	blinding := base
+	strong := light
+	strong.Intensity = 3e5
+	blinding.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.GodRays{}, scene.WBOIT{}, scene.Decals{
+		Materials: []scene.DecalMaterial{{Name: "glow", Color: "#000000", EmissiveColor: "#20ff40", EmissiveIntensity: 1e6}},
+		Items:     []scene.ProjectedDecal{{Material: "glow", Position: scene.Vector3{X: 1.4, Z: 0.5}, Normal: scene.Vector3{Z: 1}, Size: scene.Vector3{X: 0.6, Y: 0.6, Z: 0.8}}},
+	}, scene.TAA{}, scene.Bloom{Threshold: 1e4, Strength: 0.5}, scene.Tonemap{Exposure: 1e-5}}}
+	blinding.Graph = scene.NewGraph(strong, mover("box", -1.4, 0, 0, material), mover("target", 1.4, 0, 0, material),
+		mover("glass", -0.6, 0.3, 1, glass), mover("rear-glass", 0.3, -0.3, 0.5, scene.StandardMaterial{Color: "#ff8040", Opacity: &half}))
+
+	return []nativeGPUFixture{{"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

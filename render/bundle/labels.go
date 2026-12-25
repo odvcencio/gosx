@@ -11,12 +11,12 @@ import (
 	"strings"
 	"unicode"
 
-	"golang.org/x/image/colornames"
 	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/goregular"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/csscolor"
 	"m31labs.dev/gosx/textlayout"
 )
 
@@ -449,66 +449,11 @@ func paintOver(under, color [4]float64, coverage float64) [4]float64 {
 }
 
 func cssColorOr(value, unset string) [4]float64 {
-	color, ok := parseCSSColorAlpha(value)
+	color, ok := csscolor.Parse(value)
 	if !ok {
-		color, _ = parseCSSColorAlpha(unset)
+		color, _ = csscolor.Parse(unset)
 	}
 	return color
-}
-
-// parseCSSColorAlpha reads hex colors, rgb(), rgba() and the names of CSS.
-func parseCSSColorAlpha(value string) (out [4]float64, ok bool) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	if hex, isHex := strings.CutPrefix(value, "#"); isHex {
-		if len(hex) == 3 || len(hex) == 4 {
-			long := make([]byte, 0, 8)
-			for i := range len(hex) {
-				long = append(long, hex[i], hex[i])
-			}
-			hex = string(long)
-		}
-		if len(hex) == 6 {
-			hex += "ff"
-		}
-		bits, err := strconv.ParseUint(hex, 16, 32)
-		if err != nil || len(hex) != 8 {
-			return out, false
-		}
-		for c := range out {
-			out[c] = float64(bits>>(24-8*c)&255) / 255
-		}
-		return out, true
-	}
-	if list, isCall := strings.CutPrefix(value, "rgb"); isCall {
-		list = strings.TrimPrefix(list, "a")
-		if !strings.HasPrefix(list, "(") || !strings.HasSuffix(list, ")") {
-			return out, false
-		}
-		parts := strings.FieldsFunc(list[1:len(list)-1], func(c rune) bool { return c == ',' || c == '/' || c == ' ' })
-		if len(parts) != 3 && len(parts) != 4 {
-			return out, false
-		}
-		out[3] = 1
-		for c, part := range parts {
-			digits, percent := strings.CutSuffix(part, "%")
-			number, err := strconv.ParseFloat(digits, 64)
-			if err != nil || math.IsNaN(number) {
-				return out, false
-			}
-			if percent {
-				number /= 100
-			} else if c < 3 {
-				number /= 255
-			}
-			out[c] = max(0, min(1, number))
-		}
-		return out, true
-	}
-	if value == "transparent" {
-		return out, true
-	}
-	named, ok := colornames.Map[value]
-	return [4]float64{float64(named.R) / 255, float64(named.G) / 255, float64(named.B) / 255, 1}, ok
 }
 
 // sweepLabels frees the images that the last frame did not use.

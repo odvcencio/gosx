@@ -67,11 +67,7 @@ func (r *RenderPassEncoder) gatherOcclusion(dst postTarget) bool {
 	}
 	u := readOcclusionUniforms(r.bindGroup, 2)
 	g := occlusionGather{occlusionUniforms: u, depthSurface: depthSurface{depth: depth, invProj: u.invProj}, normals: normals}
-	for y := range dst.h {
-		for x := range dst.w {
-			writeTextureHalf(dst.tex, -1, x, y, g.pixel(x, y))
-		}
-	}
+	halfPass(dst, g.pixel)
 	return true
 }
 
@@ -184,11 +180,7 @@ func (r *RenderPassEncoder) blendOcclusion(dst postTarget) bool {
 		return false
 	}
 	u := readOcclusionUniforms(r.bindGroup, 2)
-	for y := range dst.h {
-		for x := range dst.w {
-			writeTextureHalf(dst.tex, -1, x, y, u.blend(gathered, history, x, y))
-		}
-	}
+	halfPass(dst, func(x, y int) [4]float32 { return u.blend(gathered, history, x, y) })
 	return true
 }
 

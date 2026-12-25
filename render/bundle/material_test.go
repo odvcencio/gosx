@@ -28,9 +28,9 @@ func TestMaterialBindGroupIncludesNormalMap(t *testing.T) {
 	if !ok {
 		t.Fatalf("material bind group type = %T", res.bindGroup)
 	}
-	// One uniform, two samplers and nine texture views, including fallback views.
-	if got := len(bg.desc.Entries); got != 12 {
-		t.Fatalf("material bind group entries = %d, want 12", got)
+	// One uniform, two samplers, nine texture views and the array of layer maps, including fallback views.
+	if got := len(bg.desc.Entries); got != 13 {
+		t.Fatalf("material bind group entries = %d, want 13", got)
 	}
 	if bg.desc.Entries[3].TextureView == nil {
 		t.Fatal("normal-map texture view was not bound")
@@ -124,7 +124,7 @@ func TestMaterialUniformEncodesPhysicalMaterialFields(t *testing.T) {
 	gotPhysical2 := materialUniformBytes(fp)[96:112]
 	// physicalParams2.y now carries the derived dielectric F0; this material
 	// has no authored IOR, so it takes the exact default float32 0.04.
-	wantPhysical2 := float32sToBytes([]float32{dequantizeSignedUnit(quantizeSignedUnit(-0.25)), 0.04, 0, 0})
+	wantPhysical2 := float32sToBytes([]float32{dequantizeSignedUnit(quantizeSignedUnit(-0.25)), 0.04, 0, float32(lookBlended | lookGlass)})
 	if string(gotPhysical2) != string(wantPhysical2) {
 		t.Fatalf("physicalParams2 bytes = %v, want %v", gotPhysical2, wantPhysical2)
 	}
@@ -192,12 +192,13 @@ func TestEnvironmentMapRebuildsLitBindGroupWithCubeView(t *testing.T) {
 	}
 
 	bg := r.litBindGrp.(*fakeBindGroup)
-	// Twelve entries: scene uniform, shadow array, shadow sampler, environment
+	// Fourteen entries: scene uniform, shadow array, shadow sampler, environment
 	// cube, material sampler, scene light storage buffer, environment image, its
-	// sampler, the irradiance cube, the table of rectangular lights, and the
-	// shadow maps of the lights without cascades with their records.
-	if len(bg.desc.Entries) != 12 {
-		t.Fatalf("lit bind group entries = %d, want 12", len(bg.desc.Entries))
+	// sampler, the irradiance cube, the table of rectangular lights, the
+	// shadow maps of the lights without cascades with their records, and the copy
+	// of the scene behind glass with its sampler.
+	if len(bg.desc.Entries) != 14 {
+		t.Fatalf("lit bind group entries = %d, want 14", len(bg.desc.Entries))
 	}
 	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
 	if view.desc.Dimension != gpu.TextureViewDimensionCube {

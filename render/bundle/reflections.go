@@ -44,13 +44,36 @@ fn neighbor(px : vec2<i32>, dx : i32, dy : i32) -> vec3<f32> {
   return viewPosition((vec2<f32>(at) + vec2<f32>(0.5)) / vec2<f32>(textureDimensions(sceneDepth)), depthAt(at));
 }
 
-// depthNormal takes the shorter step on each side, so that it stays on one surface.
+// surfaceStep goes to the neighbor on the side where the depths form a straight line,
+// as they do on a flat surface. The nearer one can lie on a wall behind the last floor
+// pixel. A wire two pixels wide bends alike on both sides, and there the nearer one is
+// its own.
+fn surfaceStep(px : vec2<i32>, by : vec2<i32>, p : vec3<f32>) -> vec3<f32> {
+  let a = px - by;
+  let b = px + by;
+  let size = vec2<i32>(textureDimensions(sceneDepth));
+  let depth = depthAt(px);
+  let before = depthAt(a);
+  let after = depthAt(b);
+  let bendA = abs(2.0 * before - depthAt(a - by) - depth);
+  let bendB = abs(2.0 * after - depthAt(b + by) - depth);
+  var ahead = bendB < bendA;
+  if (abs(bendA - bendB) <= 0.2 * max(bendA, bendB)) {
+    ahead = abs(after - depth) < abs(before - depth);
+  }
+  if (any(a < vec2<i32>(0)) || any(a >= size)) {
+    ahead = true;
+  } else if (any(b < vec2<i32>(0)) || any(b >= size)) {
+    ahead = false;
+  }
+  if (ahead) {
+    return neighbor(px, by.x, by.y) - p;
+  }
+  return p - neighbor(px, -by.x, -by.y);
+}
+
 fn depthNormal(px : vec2<i32>, p : vec3<f32>) -> vec3<f32> {
-  let left = p - neighbor(px, -1, 0);
-  let right = neighbor(px, 1, 0) - p;
-  let below = p - neighbor(px, 0, 1);
-  let above = neighbor(px, 0, -1) - p;
-  let n = cross(select(left, right, abs(right.z) < abs(left.z)), select(below, above, abs(above.z) < abs(below.z)));
+  let n = cross(surfaceStep(px, vec2<i32>(1, 0), p), surfaceStep(px, vec2<i32>(0, -1), p));
   let size = length(n);
   if (size < 1e-6) {
     return vec3<f32>(0.0, 0.0, 1.0);

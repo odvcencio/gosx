@@ -169,7 +169,7 @@ fn fs_main(in : DecalInput) -> @location(0) vec4<f32> {
   if (look.emissive.w > 0.5) {
     glow = glow * textureSampleGrad(emissiveMap, decalSampler, uv, ddx, ddy).rgb;
   }
-  return vec4<f32>((light + glow) * alpha, alpha);
+  return vec4<f32>(min(light + glow, vec3<f32>(65000.0)) * alpha, alpha);
 }
 `
 
@@ -518,7 +518,10 @@ func decalFrame(b *engine.RenderBundle, drawn mat4) (out [decalFrameSize]byte) {
 
 // decalColor reads a color into linear light. An empty one is white.
 func decalColor(value string) [3]float32 {
-	color := parseCSSColor("#"+strings.TrimPrefix(strings.TrimSpace(value), "#"), [3]float32{1, 1, 1})
+	color, ok := tryParseCSSColor(value)
+	if !ok {
+		color = parseCSSColor("#"+value, [3]float32{1, 1, 1})
+	}
 	for c := range color {
 		color[c] = float32(linearizeSRGB(float64(color[c])))
 	}

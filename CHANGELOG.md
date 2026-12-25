@@ -36,8 +36,12 @@
   - Build with Go 1.28 and `-tags gosx_simd` to multiply animated instances and bone palettes with the processor's vector instructions, on amd64, arm64 and WebAssembly. The results are the same to the last bit as in the default build, which still uses plain Go. Older Go versions ignore the tag. A WebAssembly build with the tag loads only where the runtime supports SIMD.
   - The default build got faster too. With 10,000 animated instances, the renderer's processor time per frame fell from 1.9 to 1.3 ms on a 2.1 GHz Xeon, and to 0.9 ms with the tag.
   - On arm64, the matrix products of bone palettes no longer use fused multiply-adds, so the last bits of a palette can change.
+- **Previews and posters on all processors (`render/gpu/headless`, `scene/preview`):**
+  - The CPU renderer draws the rows of a picture on every processor that `GOMAXPROCS` allows. Each pixel is the same as before. On 4 cores, a 640 by 360 preview with four materials and shadows takes 127 instead of 212 ms, and 288 instead of 805 ms with `SSAO`.
+  - A post effect registered with `RegisterPostExecutor` still runs on one goroutine.
 - **Contact shadows in the native renderer (`render/bundle`):**
   - `scene.ContactShadows` runs in native scenes, previews and posters, with every setting of the browser. Before, native scenes reported the effect and left it out. `engine.RenderPostEffect` has the new field `Direction`.
+  - The last row of a floor in front of a wall no longer stays light under `ContactShadows`, as in the browser.
 - **SMAA in the native renderer (`render/bundle`):**
   - `scene.SMAA` runs in native scenes, previews and posters, with every setting of the browser, in place of the closing FXAA. Before, native scenes reported the effect and ran FXAA.
 - **God rays in the native renderer (`render/bundle`):**
@@ -55,14 +59,40 @@
   - A mesh with `Selected` glows a little, and with `OutlineColor` or `OutlineWidth` it gets lines on its edges, as in the browser. Before, native previews and posters left both out and reported it.
 - **Overlay meshes in the native renderer (`render/bundle`, `scene/preview`):**
   - `Overlay` and `OverlayOrder` of a `Mesh` or an `InstancedMesh` work in native scenes, previews and posters as in the browser: `always` shows through everything, and `bias` through a surface just in front. Before, such a mesh stayed hidden, and previews reported it. `engine.RenderInstancedMesh` has both fields, and `gpu.DepthStencilState` has `DepthBias` and `DepthBiasSlopeScale`.
+- **`DepthWrite` of meshes in the native renderer (`render/bundle`, `scene/preview`):**
+  - An opaque mesh with `DepthWrite` off no longer hides what draws after it, and a see-through mesh with `DepthWrite` on hides what lies behind it, as in the browser. Before, native scenes reported the field and left it out. `engine.RenderInstancedMesh` has the new field `DepthWrite`, and native scenes now follow the one of `engine.RenderObject`.
+- **Rim light of materials in the native renderer (`render/bundle`, `scene/preview`):**
+  - `RimStrength`, `RimColor` and `RimPower` of a `StandardMaterial` add light at the silhouette of a mesh. Before, native scenes reported the fields and left them out. `engine.RenderMaterial` has the same three fields.
+- **`SpecularAA` in the native renderer (`render/bundle`, `scene/preview`):**
+  - A material with `SpecularAA` gets rougher where its normal turns fast, so highlights on small and curved parts don't flicker, as in the browser. Before, native scenes reported the field and left it out. The presets that set it look a little softer: `AnodizedMetalMaterial`, `CarPaintMaterial`, `CarbonFiberMaterial`, `CopperMaterial`, `GoldMaterial`, `JadeMaterial`, `MarbleMaterial`, `MatteClayMaterial`, `ObsidianMaterial` and `TitaniumMaterial`. `engine.RenderMaterial` has `SpecularAAVariance` and `SpecularAAThreshold`.
+- **Clear coat in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
+  - **This changes how existing native scenes look.** `Clearcoat` is a reflecting layer with its own `ClearcoatRoughness` now. Its highlight follows the light and it mirrors the surroundings. Before, a white spot faced the camera wherever the light was, and native scenes reported `ClearcoatRoughness` and left it out. `engine.RenderMaterial` has `ClearcoatRoughness`; zero is a polished coat.
+- **Sheen in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
+  - **This changes how existing native scenes look.** `Sheen` is a layer of fibers with its own `SheenColor` and `SheenRoughness` now. It takes its light from the lights and the surroundings and dims what lies below. Before, the edge glowed in the base color even in the dark, and native scenes reported the two fields and left them out. `engine.RenderMaterial` has both fields.
+- **Anisotropy in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
+  - **This changes how existing native scenes look.** `Anisotropy` stretches the highlight and smears the mirrored surroundings along the texture, turned by `AnisotropyRotation`. Before, it only made the highlight smaller, and native scenes reported the rotation and left it out. It is strongest in the presets `BrushedMetalMaterial` (0.72), `CarbonFiberMaterial` (0.64), `TitaniumMaterial` (0.34), `CopperMaterial` (0.28), `AnodizedMetalMaterial` (0.2) and `IridescentMaterial` (0.18). `ChromeMaterial` and `GoldMaterial` set 0.08. `engine.RenderMaterial` has `AnisotropyRotation`.
+- **Iridescence in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
+  - **This changes how existing native scenes look.** `Iridescence` lays a thin film over the surface, whose colors come from its thickness (`IridescenceThicknessMax`, 400 nm by default) and refractive index (`IridescenceIOR`, 1.3 by default). Before, it only tinted the edge of an object, and native scenes reported the two fields and left them out. The presets `HologramMaterial`, `IridescentMaterial`, `CrystalMaterial`, `AnodizedMetalMaterial`, `TitaniumMaterial` and `CarPaintMaterial` set it. `engine.RenderMaterial` has the two fields too.
+- **Glass in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
+  - **This changes how existing native scenes look.** A material with `Transmission` shows the scene behind it, bent by `IOR` and `Thickness`, blurred by its roughness, and colored by `AttenuationColor` and `AttenuationDistance`. `Dispersion` splits the colors. Before, it only got a paler color, and native scenes reported the last four fields and left them out. The presets `PBRGlassMaterial`, `CrystalMaterial`, `FrostedAcrylicMaterial`, `HologramMaterial` and `JadeMaterial` set it. `engine.RenderMaterial` has the four fields too.
+  - Glass shows the solid meshes behind it, but no other glass, as in the browser.
 
 ### Fixed
 
+- **Very bright light in the native renderer (`render/bundle`):**
+  - Light of about 100,000 or more no longer turns surfaces, glowing decals, the sky or god rays black under post effects. Colors stop at 65,000, just below the end of the half floats that a scene is drawn into. Pictures below that stay the same.
+  - See-through meshes under `WBOIT` keep their colors in bright light. Before, they went wrong from a light of about 300 on.
+- **Texture maps of clear coat, sheen, iridescence, anisotropy and glass in the native renderer (`render/bundle`, `scene/preview`):**
+  - `ClearcoatRoughnessMap`, `ClearcoatNormalMap` with `ClearcoatNormalScale`, `SheenColorMap`, `SheenRoughnessMap`, `IridescenceThicknessMap` with `IridescenceThicknessMin`, `AnisotropyMap`, `TransmissionMap` and `ThicknessMap` work in native windows, previews and posters, also in glTF files, with the channels of the browser. Before, native scenes reported them and left them out. `engine.RenderMaterial` has the same fields.
+  - A material with several of these maps draws each at 512 by 512 pixels, as in the browser. A material with one map keeps its size.
+  - Registering new pixels for an occlusion, height or specular map no longer leaves its materials with the old, destroyed texture.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
   - Shadow maps fit instanced meshes. In a scene without ordinary meshes in view, a group far from the origin had no shadows on WebGL2 and coarse ones on WebGPU.
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**
   - The native renderer tone mapped the background, so `#202830` came out as a light gray-blue. The background now shows as authored, and see-through and additive materials mix with the colors on screen, as in the browser. See-through surfaces look weaker for it: unlit white with `Opacity: 0.5` over black is 128 of 255, where v0.70.0 showed 157. A scene with a post effect, `Environment.ToneMapping` included, keeps its look.
   - Native previews (`gosx scene`, `scene/preview`, the CPU device in `render/gpu/headless`) drew color textures too bright, because they read the sRGB texels as linear light. A real GPU was right already.
+- **CSS colors in the native renderer (`render/bundle`, `scene/preview`, `render/gpu/scenehost`):**
+  - Native scenes, previews and posters read every color form that the browser renderers read: names such as `tomato`, `rgb()`, `hsl()`, `hwb()`, and hex colors with 3, 4, 6 or 8 digits. Before, most fields read only `#rrggbb`. A material with any other form was light gray and a background dark gray. Scenes that use such colors look different now.
 - **Hidden objects and levels of detail in native previews (`scene/preview`):**
   - `scene/preview`, `gosx scene` and posters leave out meshes and models with `Visible: false`. Before, they drew them.
   - Of a `LODGroup` they draw the level for the distance to the camera, as in the browser. Before, they drew all levels on top of each other.

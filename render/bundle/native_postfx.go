@@ -226,7 +226,7 @@ fn fs_main(in : VSOut) -> @location(0) vec4<f32> {
   color = mix(vec3<f32>(0.5, 0.5, 0.5), color, max(grade.params.y, 0.0));
   let gray = dot(color, vec3<f32>(0.2126, 0.7152, 0.0722));
   color = mix(vec3<f32>(gray, gray, gray), color, max(grade.params.z, 0.0));
-  return vec4<f32>(max(color, vec3<f32>(0.0)), 1.0);
+  return vec4<f32>(clamp(color, vec3<f32>(0.0), vec3<f32>(65000.0)), 1.0);
 }
 `
 

@@ -315,6 +315,15 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"Positions Sizes CompressedPositions CompressedSizes PositionStride Generator DepthWrite SpinX SpinY SpinZ " +
 		// TestSpritesFollowTheirRecord and the label tests of render/bundle cover these.
 		"Priority Occlude Collision " +
+		// TestRimLightFollowsItsFields covers these.
+		"RimColor RimPower " +
+		// TestLayerMapsReadTheirChannel and TestClearcoatNormalMapBendsOnlyTheCoat cover these.
+		"IridescenceThicknessMin ClearcoatRoughnessMap ClearcoatNormalMap ClearcoatNormalScale SheenColorMap SheenRoughnessMap " +
+		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap " +
+		// A box has flat sides. TestSpecularAAWidensHighlightsOfCurvedMeshes covers it.
+		"SpecularAA " +
+		// TestGlassFollowsItsFields covers these.
+		"Thickness AttenuationDistance AttenuationColor Dispersion " +
 		// TestOneLevelOfDetailDraws covers these.
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter")
 	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")
@@ -389,6 +398,12 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					field.SetFloat(7)
 				case "LineDash":
 					field.Set(reflect.ValueOf(new(bool)))
+				case "BlendMode":
+					if glass := value.FieldByName("Transmission"); glass.IsValid() {
+						glass.SetFloat(0) // Glass has a blend mode of its own.
+						base = renderProbe(t, ir)
+					}
+					setProbe(t, name, field)
 				case "Transforms":
 					field.Set(reflect.ValueOf(trsMatrix(0.5, 0.3, 0, 0, 0, 0, 1, 1, 1)))
 				case "CastShadow":
@@ -502,7 +517,13 @@ func TestLocalShadowSettingsShade(t *testing.T) {
 		ir.Lights = append(ir.Lights, scene.LightIR{ID: "lamp", Kind: kind, Color: "#ffffff", Intensity: 9, X: -4, Y: 0.5, DirectionX: 1, DirectionY: -0.1})
 		last := renderProbe(t, ir)
 		lamp := &ir.Lights[1]
-		steps := []func(){func() { lamp.CastShadow = true }, func() { lamp.ShadowBias = 0.3 }, func() { lamp.ShadowBias = 0; lamp.ShadowSize = 1024 }, func() { lamp.ShadowSoftness = 0.9 }}
+		softness := 0.9
+		if kind == "spot" {
+			// 0.9 moves the shadow edge of this lamp by less than one step of a color
+			// channel, so a softness beyond the documented 1 makes it visible.
+			softness = 40
+		}
+		steps := []func(){func() { lamp.CastShadow = true }, func() { lamp.ShadowBias = 0.3 }, func() { lamp.ShadowBias = 0; lamp.ShadowSize = 1024 }, func() { lamp.ShadowSoftness = softness }}
 		for i, step := range steps {
 			step()
 			result := renderProbe(t, ir)

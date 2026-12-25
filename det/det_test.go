@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"testing"
@@ -419,6 +420,32 @@ func TestExp2SubnormalBoundary(t *testing.T) {
 	for _, tc := range cases {
 		if got := math.Float64bits(Exp2(tc.x)); got != tc.bits {
 			t.Fatalf("Exp2(%v) bits = %d, want %d", tc.x, got, tc.bits)
+		}
+	}
+}
+
+// TestFrexpAndLdexpMatchMath compares every bit, with the ends of the range close by.
+func TestFrexpAndLdexpMatchMath(t *testing.T) {
+	random := rand.New(rand.NewPCG(7, 7))
+	values := []float64{0, math.Copysign(0, -1), 1, -1, math.Inf(1), math.Inf(-1), math.NaN(), math.MaxFloat64, math.SmallestNonzeroFloat64, 0x1p-1022, 0x1p-1023}
+	for range 200000 {
+		values = append(values, math.Float64frombits(random.Uint64()))
+	}
+	same := func(a, b float64) bool { return math.Float64bits(a) == math.Float64bits(b) }
+	for i, v := range values {
+		got, exp := Frexp(v)
+		want, wantExp := math.Frexp(v)
+		if !same(got, want) || exp != wantExp {
+			t.Fatalf("Frexp(%g) = %g, %d, want %g, %d", v, got, exp, want, wantExp)
+		}
+		exponents := []int{random.IntN(5000) - 2500, random.IntN(80) - 40}
+		if i < 11 {
+			exponents = append(exponents, 0, 1, -1, 1023, -1022, -1074, -1075, 2098, -2098, math.MaxInt32, math.MinInt32)
+		}
+		for _, e := range exponents {
+			if got, want := Ldexp(v, e), math.Ldexp(v, e); !same(got, want) {
+				t.Fatalf("Ldexp(%g, %d) = %g, want %g", v, e, got, want)
+			}
 		}
 	}
 }

@@ -154,8 +154,8 @@ func TestMaterialUniformSpecularLane(t *testing.T) {
 	fp := materialFromRender(engine.RenderMaterial{Color: "#ffffff",
 		SpecularIntensity: specOf(0.5), SpecularColor: colorOf(100, 1, 0)})
 	b := materialUniformBytes(fp)
-	if len(b) != 144 {
-		t.Fatalf("material uniform size = %d, want 144", len(b))
+	if len(b) != materialUniformSize {
+		t.Fatalf("material uniform size = %d, want %d", len(b), materialUniformSize)
 	}
 	var got [4]float32
 	for i := range got {
@@ -169,8 +169,8 @@ func TestMaterialUniformSpecularLane(t *testing.T) {
 	// The legacy IOR lane at bytes 96..112 is untouched.
 	diamond := materialFromRender(engine.RenderMaterial{Color: "#ffffff", IOR: iorOf(2.42)})
 	db := materialUniformBytes(diamond)
-	if len(db) != 144 {
-		t.Fatalf("material uniform size = %d, want 144", len(db))
+	if len(db) != materialUniformSize {
+		t.Fatalf("material uniform size = %d, want %d", len(db), materialUniformSize)
 	}
 	if lane := math.Float32frombits(binary.LittleEndian.Uint32(db[100:104])); lane != wantF0(2.42) {
 		t.Fatalf("IOR F0 lane at byte 100 = %v, want %v", lane, wantF0(2.42))
