@@ -273,6 +273,15 @@ var outputs = append([]output{
 			sourceFile("../runtime/scene3d/webgpu-helpers.ts"),
 			sourceFile("../runtime/scene3d/webgpu-present.ts"),
 			sourceFile("bootstrap-src/scene3d-webgpu-water-shaders.ts"),
+			sourceFile("../runtime/scene3d/webgpu-water-settings.ts"),
+			sourceFile("../runtime/scene3d/webgpu-water-objects.ts"),
+			sourceFile("../runtime/scene3d/webgpu-water-selena.ts"),
+			sourceFile("../runtime/scene3d/webgpu-water-events.ts"),
+			sourceFile("../runtime/scene3d/webgpu-water-bindings.ts"),
+			sourceFile("../runtime/scene3d/webgpu-water-systems.ts"),
+			sourceFile("../runtime/scene3d/webgpu-water-selena-draws.ts"),
+			sourceFile("../runtime/scene3d/webgpu-water-surface.ts"),
+			sourceFile("../runtime/scene3d/webgpu-water-object-passes.ts"),
 			sourceFile("../runtime/scene3d/webgpu-water.ts"),
 			sourceFile("../runtime/scene3d/webgpu-inspector.ts"),
 			sourceFile("../runtime/scene3d/webgpu-timing.ts"),
@@ -1518,9 +1527,10 @@ func packChunkShaders(chunk, code string) string {
 // iifeChunks have several sources that share top-level names. The minifier
 // wraps each of these chunks in a function, so the names stay off the page.
 var iifeChunks = map[string]bool{
-	"bootstrap-feature-scene3d-crowd.js":      true,
-	"bootstrap-feature-scene3d-deformable.js": true,
-	"bootstrap-feature-scene3d-terrain.js":    true,
+	"bootstrap-feature-scene3d-crowd.js":        true,
+	"bootstrap-feature-scene3d-deformable.js":   true,
+	"bootstrap-feature-scene3d-terrain.js":      true,
+	"bootstrap-feature-scene3d-webgpu-water.js": true,
 }
 
 func minifyESBuildWithMap(entry output, built builtBundle, needMap bool) (builtBundle, error) {

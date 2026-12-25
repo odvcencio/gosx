@@ -77,7 +77,8 @@ type TestContext = {
   sceneWebGPUCloudsEnabled(environment: unknown, meta: unknown): boolean;
   __hash(bundle: { meshObjects: unknown[]; instancedMeshes: Array<{ castShadow: boolean; count?: number; transforms?: Float32Array }> }): { staticHash: unknown; hasDynamicCasters: boolean };
   wgpuPlanShadowAtlas(...args: unknown[]): { tiles: Array<{ matrix: number[] }>; lights: Array<{ kindCode: number }> };
-  createSceneWebGPUWater(host: { sceneNumber: (value: unknown, fallback: number) => number; sceneBool: (value: unknown, fallback: boolean) => boolean; sceneColorRGBA(): number[]; wgpuRequirePipeline(pipeline: unknown): unknown; wgpuCreateTrackedBuffer(ms: unknown, device: MockDevice, usage: number, size: number): MockBuffer }): { dispatchWaterDropEvents(system: unknown, entry: unknown, encoder: unknown, pipeline: unknown, frameIndex: number, state: unknown, device: MockDevice): { dispatches: number } };
+  createSceneWebGPUWater(host: { sceneNumber: (value: unknown, fallback: number) => number; sceneBool: (value: unknown, fallback: boolean) => boolean; sceneColorRGBA(): number[]; wgpuRequirePipeline(pipeline: unknown): unknown; wgpuCreateTrackedBuffer(ms: unknown, device: MockDevice, usage: number, size: number): MockBuffer }): void;
+  dispatchWaterDropEvents(system: unknown, entry: unknown, encoder: unknown, pipeline: unknown, frameIndex: number, state: unknown, device: MockDevice): { dispatches: number };
   wgpuCreateBuiltinSelenaPost(host: unknown): { run(...args: unknown[]): void };
   __gosx_scene3d_wboit_wgpu_api: { WGSL_WBOIT_RESOLVE_FRAGMENT: string };
   WGSL_POST_RCAS_FRAGMENT: string;
@@ -335,20 +336,20 @@ test("F7: paraboloid point lights get six usable cube-face tiles, not zero matri
 });
 
 test("F9: queued water drops bind distinct uniform ranges carrying their own event data", () => {
-  const raw = transpile("client/runtime/scene3d/webgpu-water.ts");
-  const exposed = raw.replace("updateWaterSystems,", "updateWaterSystems, dispatchWaterDropEvents, dispatchWaterObjectDisplacementEvents,");
-  assert.notEqual(exposed, raw, "factory return exposed for the test");
+  const { chunks }: { chunks: Array<{ name: string; sources: string[] }> } = JSON.parse(srcOf("client/js/bootstrap-src/chunks.json"));
+  const sources = chunks.find((chunk) => chunk.name === "bootstrap-feature-scene3d-webgpu-water.js")!.sources;
+  const raw = sources.filter((source) => !source.endsWith("water-shaders.ts")).map((source) => transpile(path.join("client/js", source))).join("\n");
   const { device, calls } = mockDevice();
   const uniformBuffer = device.createBuffer({ label: "uniform", size: 256 });
   const ctx = makeCtx({ sceneWebGPUWaterShaders: () => ({}) });
-  vm.runInContext(exposed, ctx);
+  vm.runInContext(raw, ctx);
   const host = {
     sceneNumber, sceneBool: (value: unknown, fallback: boolean) => (typeof value === "boolean" ? value : fallback),
     sceneColorRGBA: (): number[] => [0.48, 0.82, 0.92, 1],
     wgpuRequirePipeline: (pipeline: unknown) => pipeline,
     wgpuCreateTrackedBuffer: (_ms: unknown, device: MockDevice, usage: number, size: number) => device.createBuffer({ size, usage }),
   };
-  const api = ctx.createSceneWebGPUWater(host);
+  ctx.createSceneWebGPUWater(host);
   const scratch = new ArrayBuffer(256);
   const waterState = { waterUniformScratch: scratch, waterUniformScratchF: new Float32Array(scratch), waterUniformScratchU: new Uint32Array(scratch),
     waterObjectSphereScratch: new Float32Array(128), waterComputeBindGroupLayout: { id: "compute-layout" } };
@@ -360,7 +361,7 @@ test("F9: queued water drops bind distinct uniform ranges carrying their own eve
   const system = { id: "w", resolution: 16, cellCount: 256, frameIndex: 0, seedSalt: 0, uniformBuffer, objectSphereBuffer: sphereBuffer,
     bufferA, bufferB, activeIndex: 0, computeBindGroups: [prebuilt(bufferA, bufferB), prebuilt(bufferB, bufferA)], lastDropEventID: 0 };
   const entry = { seedDrops: 0, dropEvents: [{ id: 1, x: -0.5, z: 0.25 }, { id: 2, x: 0.5, z: -0.25 }] };
-  const result = api.dispatchWaterDropEvents(system, entry, device.createCommandEncoder(), { id: "drop-pipe" }, 0, waterState, device);
+  const result = ctx.dispatchWaterDropEvents(system, entry, device.createCommandEncoder(), { id: "drop-pipe" }, 0, waterState, device);
   assert.equal(result.dispatches, 2);
   const expectedX = [-0.5, 0.5];
   calls.computePasses.forEach((pass, idx) => {

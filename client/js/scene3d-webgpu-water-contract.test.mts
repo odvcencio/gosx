@@ -6,7 +6,9 @@ import { test } from "node:test";
 const root = new URL("../../", import.meta.url);
 const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
 const producer = readSceneRendererBackendSrc("webgpu");
-const leaf = readFileSync(new URL("client/runtime/scene3d/webgpu-water.ts", root), "utf8");
+// The lazy chunk's prefix takes the tuple, and webgpu-water.ts starts the water with those values.
+const leaf = ["client/js/bootstrap-src/26y-feature-scene3d-webgpu-water-prefix.ts", "client/runtime/scene3d/webgpu-water.ts"]
+  .map((file) => readFileSync(new URL(file, root), "utf8")).join("\n");
 
 function identifiers(text: string): string[] {
   return text.split(",").map((s) => s.trim()).filter(Boolean);
@@ -32,9 +34,9 @@ function producedSymbols(): string[] {
 test("webgpu water host tuple order matches producer and leaf", () => {
   const produced = producedSymbols();
 
-  const leafStart = leaf.indexOf("const [");
+  const leafStart = leaf.indexOf("  [\n    sceneMat4MultiplyInto");
   const leafSegment = leaf.slice(leafStart, leaf.indexOf("] = vals;", leafStart));
-  const consumed = identifiers(leafSegment.replace("const [", ""));
+  const consumed = identifiers(leafSegment.replace("[", ""));
 
   assert.equal(produced.length, 45);
   assert.deepEqual(consumed, produced);

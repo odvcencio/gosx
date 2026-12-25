@@ -425,7 +425,7 @@
   function wgpuEnvMapMaxLod(envMap: any): number {
     return envMap.active ? Math.max(0, sceneNumber(envMap.record && envMap.record.levels, 1) - 1) : 0;
   }
-  function wgpuLoadTexture(device: any, url: any, cache: any, rawDescriptor: any, fallbackRole: any, fallbackColorSpace: any, retryFailed = false) {
+  function wgpuLoadTexture(device: any, url: any, cache: any, rawDescriptor?: any, fallbackRole?: any, fallbackColorSpace?: any, retryFailed = false) {
     if (!cache) return null;
     var descriptor = wgpuTextureDescriptor(rawDescriptor, url, fallbackRole, fallbackColorSpace);
     var key = descriptor.uri;

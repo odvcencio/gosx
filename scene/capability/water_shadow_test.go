@@ -9,12 +9,11 @@ import (
 
 // webglWaterShadowPath and webgpuWaterShadowPath name the two renderers that
 // own the water shadow passes. webglRendererPath and webgpuRendererPath come
-// from lights_test.go, and readRenderer reads either one or the extracted
-// webgpu-water runtime source.
+// from lights_test.go, and readRenderer reads either one.
 var (
 	webglWaterShadowPath  = webglRendererPath
 	webgpuWaterShadowPath = webgpuRendererPath
-	webgpuWaterChunkPath  = scene3drenderersource.ProtectedSourceLabel("../runtime/scene3d/webgpu-water")
+	webgpuWaterLeaf       = "webgpu-water" // every source of the water chunk
 )
 
 // TestWaterObjectMeshShadowPassIsWebGPUOnly corroborates BOTH halves of the
@@ -40,7 +39,7 @@ var (
 // does only the second must not claim the first.
 func TestWaterObjectMeshShadowPassIsWebGPUOnly(t *testing.T) {
 	webgl := readRenderer(t, webglWaterShadowPath)
-	webgpu := readRenderer(t, webgpuWaterShadowPath) + "\n" + readRenderer(t, webgpuWaterChunkPath)
+	webgpu := readRenderer(t, webgpuWaterShadowPath) + "\n" + scene3drenderersource.ReadLeaf(t, webgpuWaterLeaf)
 
 	// The TRUE half. WebGPU must rasterize real geometry.
 	if !Matrix[FeatureWaterObjectMeshShadowPass][BackendWebGPU] {
