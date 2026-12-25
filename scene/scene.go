@@ -654,6 +654,10 @@ type Mesh struct {
 	Overlay OverlayMode
 	// OverlayOrder sorts overlay meshes; lower values draw first.
 	OverlayOrder int
+	// OverlayBias overrides the depth bias when Overlay is OverlayBias. Nil uses
+	// the engine default ({Slope: -2, Units: -2000}). Omitted when nil or when
+	// Overlay is not OverlayBias.
+	OverlayBias *OverlayDepthBias
 	// Spin adds to the angles of Rotation, in radians per second.
 	Spin Euler
 	// Drift moves the mesh along a loop around Position, up to this far on each
@@ -770,11 +774,16 @@ type LODLevel struct {
 // LODGroup lowers conventional distance-threshold level-of-detail groups. It
 // complements Compression.LOD: discrete groups swap authored meshes/models,
 // while compression LOD swaps compressed vertex payload quality.
+// LODGroup switches child nodes by camera distance to Position.
 type LODGroup struct {
 	ID       string
 	Position Vector3
 	Rotation Euler
-	Levels   []LODLevel
+	// LODHysteresis adds a symmetric distance margin (in meters) around band
+	// boundaries before switching away from the previously drawn level. Zero
+	// disables hysteresis.
+	LODHysteresis float64
+	Levels        []LODLevel
 }
 
 // SpreadProps serializes a Mesh into the attribute map that the composable
@@ -872,10 +881,14 @@ type InstancedMesh struct {
 	Overlay OverlayMode
 	// OverlayOrder sorts overlay batches; lower values draw first.
 	OverlayOrder int
-	Transition   Transition
-	InState      *InstancedMeshProps
-	OutState     *InstancedMeshProps
-	Live         []string
+	// OverlayBias overrides the depth bias when Overlay is OverlayBias. Nil uses
+	// the engine default ({Slope: -2, Units: -2000}). Omitted when nil or when
+	// Overlay is not OverlayBias.
+	OverlayBias *OverlayDepthBias
+	Transition  Transition
+	InState     *InstancedMeshProps
+	OutState    *InstancedMeshProps
+	Live        []string
 
 	// ParentNode names a retained Group ID, Model ID, Vessel.NodeID or object ID
 	// whose world transform carries the whole batch. Positions, rotations and
@@ -1938,6 +1951,58 @@ func normalizeOverlay(mode OverlayMode) string {
 		return string(OverlayBias)
 	}
 	return ""
+}
+
+// OverlayDepthBias configures the depth offset applied when Overlay is
+// OverlayBias. Slope is clamped to [-64, 64] (zero defaults to -2) and Units
+// is clamped to [-65536, 65536] (zero defaults to -2000).
+type OverlayDepthBias struct {
+	Slope float64 `json:"slope,omitempty"`
+	Units int     `json:"units,omitempty"`
+}
+
+const (
+	defaultOverlayBiasSlope = -2.0
+	defaultOverlayBiasUnits = -2000
+)
+
+// normalizeOverlayBias returns a clamped copy when overlay is "bias" and bias
+// is non-nil; otherwise it returns nil so the default stays off the wire.
+func normalizeOverlayBias(overlay string, bias *OverlayDepthBias) *OverlayDepthBias {
+	if overlay != string(OverlayBias) || bias == nil {
+		return nil
+	}
+	slope := bias.Slope
+	if math.IsNaN(slope) || math.IsInf(slope, 0) || slope == 0 {
+		slope = defaultOverlayBiasSlope
+	} else if slope < -64 {
+		slope = -64
+	} else if slope > 64 {
+		slope = 64
+	}
+	units := bias.Units
+	if units == 0 {
+		units = defaultOverlayBiasUnits
+	} else if units < -65536 {
+		units = -65536
+	} else if units > 65536 {
+		units = 65536
+	}
+	return &OverlayDepthBias{Slope: slope, Units: units}
+}
+
+func overlayBiasMap(bias *OverlayDepthBias) map[string]any {
+	if bias == nil {
+		return nil
+	}
+	return map[string]any{"slope": bias.Slope, "units": bias.Units}
+}
+
+func normalizeLODHysteresis(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	return v
 }
 
 // overlayOrderFor drops the order of an object that is not an overlay.
@@ -3263,7 +3328,8 @@ func (l *graphLowerer) lowerLODGroup(group LODGroup, parent worldTransform) {
 		center := l.worldPoint(world)
 		l.annotateLODRecords(start, LODBandIR{
 			LODGroup: id, LODLevel: index, LODMinDistance: minDistance, LODMaxDistance: maxDistance,
-			LODCenter: &[3]float64{center.X, center.Y, center.Z},
+			LODHysteresis: normalizeLODHysteresis(group.LODHysteresis),
+			LODCenter:     &[3]float64{center.X, center.Y, center.Z},
 		})
 	}
 }
@@ -3658,6 +3724,7 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	record.DepthWrite = mesh.DepthWrite
 	record.Overlay = normalizeOverlay(mesh.Overlay)
 	record.OverlayOrder = overlayOrderFor(record.Overlay, mesh.OverlayOrder)
+	record.OverlayBias = normalizeOverlayBias(record.Overlay, mesh.OverlayBias)
 	record.ShiftX = mesh.Drift.X
 	record.ShiftY = mesh.Drift.Y
 	record.ShiftZ = mesh.Drift.Z
@@ -3779,6 +3846,7 @@ func (l *graphLowerer) lowerInstancedMesh(im InstancedMesh, parent worldTransfor
 		ReceiveShadow:   im.ReceiveShadow,
 		Overlay:         normalizeOverlay(im.Overlay),
 		OverlayOrder:    overlayOrderFor(normalizeOverlay(im.Overlay), im.OverlayOrder),
+		OverlayBias:     normalizeOverlayBias(normalizeOverlay(im.Overlay), im.OverlayBias),
 		Transition:      lowerTransition(im.Transition),
 		InState:         im.InState.legacyProps(),
 		OutState:        im.OutState.legacyProps(),

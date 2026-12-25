@@ -415,6 +415,10 @@
             "lodMaxDistance": {
               "type": "number",
               "minimum": 0
+            },
+            "lodHysteresis": {
+              "type": "number",
+              "minimum": 0
             }
           }
         }

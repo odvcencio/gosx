@@ -87,3 +87,38 @@ test("hydration keeps the staged objects and record of a model whose declaration
   })()`, c);
   assert.deepEqual({ ...out }, { first: true, same: true, movedOnly: true, removed: true, replaced: true });
 });
+
+test("hydration preserves lodHysteresis on staged GLB model objects", async () => {
+  const c = hydrationFixture();
+  const out = await vm.runInContext(`(async () => {
+    const buffer = new ArrayBuffer(48), f = new Float32Array(buffer);
+    f.set([0,0,0, 1,0,0, 0,1,0], 0);
+    const doc = { asset:{version:"2.0"}, buffers:[{byteLength:48}],
+      bufferViews:[{buffer:0,byteOffset:0,byteLength:36}],
+      accessors:[{bufferView:0,componentType:5126,count:3,type:"VEC3",min:[0,0,0],max:[1,1,0]}],
+      nodes:[{mesh:0}], scenes:[{nodes:[0]}],
+      meshes:[{primitives:[{attributes:{POSITION:0},mode:4}]}] };
+    const asset = Object.assign({ points: [], labels: [], sprites: [], html: [], lights: [] }, gltfExtractScene(doc, buffer));
+    globalThis.loadSceneModelAsset = async () => asset;
+    window.__gosx_scene3d_gltf_api = { sceneLoadGLTFModel: async () => asset };
+    const state = { objects: sceneObjectTable(), labels: new Map(), sprites: new Map(), html: new Map(), lights: new Map(), points: [], models: [
+      normalizeSceneModel({ id: "lod-glb", src: "/m.glb", lodGroup: "g", lodLevel: 0, lodMinDistance: 0, lodMaxDistance: 40, lodHysteresis: 5 }, 0)] };
+    await hydrateSceneStateModels(state, null);
+    const staged = [...state.objects.values()].find(o => o.id.startsWith("lod-glb/"));
+    return { found: !!staged, lodGroup: staged?.lodGroup, lodLevel: staged?.lodLevel, lodHysteresis: staged?.lodHysteresis };
+  })()`, c);
+  assert.deepEqual({ ...out }, { found: true, lodGroup: "g", lodLevel: 0, lodHysteresis: 5 });
+});
+
+test("sceneInstancedGLBMeshToModels forwards lodHysteresis to produced models", () => {
+  const c = hydrationFixture();
+  const out = vm.runInContext(`(() => {
+    const models = sceneInstancedGLBMeshToModels({
+      id: "trees", src: "/tree.glb",
+      lodGroup: "trees", lodLevel: 1, lodMinDistance: 20, lodMaxDistance: 80, lodHysteresis: 6,
+      instances: [{ id: "t0", x: 1, y: 0, z: 2 }],
+    }, 0);
+    return { count: models.length, lodGroup: models[0]?.lodGroup, lodLevel: models[0]?.lodLevel, lodHysteresis: models[0]?.lodHysteresis };
+  })()`, c);
+  assert.deepEqual({ ...out }, { count: 1, lodGroup: "trees", lodLevel: 1, lodHysteresis: 6 });
+});

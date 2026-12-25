@@ -2854,7 +2854,7 @@
         applyBlendMode(gl, step.blend);
         gl.enable(gl.DEPTH_TEST); gl.depthMask(false);
         gl.depthFunc(step.mode === "always" ? gl.ALWAYS : gl.LEQUAL);
-        gl.polygonOffset(sceneOverlayBias().slope, sceneOverlayBias().units);
+        const bias = step.bias || sceneOverlayBias(); gl.polygonOffset(bias.slope, bias.units);
         if (step.mode === "bias") gl.enable(gl.POLYGON_OFFSET_FILL);
         if (step.mesh) { overlayOnly = step.mesh; drawInstancedMeshes(gl, bundle, viewMatrix, projMatrix, "overlay"); overlayOnly = null; }
         else drawPBRObjectList(step.objects, bundle, materials, frameMeta?.frameRequest);

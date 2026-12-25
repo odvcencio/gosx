@@ -363,6 +363,7 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     instanced.lodLevel = model.lodLevel;
     instanced.lodMinDistance = model.lodMinDistance;
     instanced.lodMaxDistance = model.lodMaxDistance;
+    instanced.lodHysteresis = model.lodHysteresis;
   }
 
   function sceneApplyModelRenderFlags(instanced: any, model: any) {

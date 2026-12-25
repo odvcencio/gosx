@@ -278,3 +278,69 @@ func TestScatterPlacementsRejectOverflowingGrid(t *testing.T) {
 		t.Fatal("mask callback invoked for rejected grid")
 	}
 }
+
+func TestScatterLODHysteresisLowersAndOmitsWhenZero(t *testing.T) {
+	s := testScatter(42)
+	s.LODHysteresis = 5
+	ir := Graph{Nodes: []Node{s}}.SceneIR()
+	bandedCount := 0
+	for _, m := range ir.InstancedMeshes {
+		if m.LODGroup == "" {
+			if m.LODHysteresis != 0 {
+				t.Fatalf("unbanded batch %q leaked LODHysteresis=%v", m.ID, m.LODHysteresis)
+			}
+			continue
+		}
+		bandedCount++
+		if m.LODHysteresis != 5 {
+			t.Fatalf("banded batch %q LODHysteresis = %v, want 5", m.ID, m.LODHysteresis)
+		}
+		if m.legacyProps()["lodHysteresis"] != float64(5) {
+			t.Fatalf("banded batch %q legacy lodHysteresis = %v, want 5", m.ID, m.legacyProps()["lodHysteresis"])
+		}
+	}
+	if bandedCount == 0 {
+		t.Fatal("expected banded batches")
+	}
+
+	// Zero, negative, NaN and Inf clamp to 0 and stay off the wire.
+	for _, bad := range []float64{0, -3, math.NaN(), math.Inf(1)} {
+		sc := testScatter(42)
+		sc.LODHysteresis = bad
+		wire, err := json.Marshal(Graph{Nodes: []Node{sc}}.SceneIR())
+		if err != nil || strings.Contains(string(wire), "lodHysteresis") {
+			t.Fatalf("bad LODHysteresis %v leaked to wire: (%v)", bad, err)
+		}
+	}
+
+	// LODBandIR carries hysteresis when positive and omits when zero.
+	rec := map[string]any{}
+	(LODBandIR{LODGroup: "g", LODLevel: 0, LODMaxDistance: 40, LODHysteresis: 4, LODCenter: &[3]float64{1, 2, 3}}).setOn(rec)
+	if rec["lodHysteresis"] != float64(4) {
+		t.Fatalf("LODBandIR lodHysteresis = %v, want 4", rec["lodHysteresis"])
+	}
+	recZero := map[string]any{}
+	(LODBandIR{LODGroup: "g", LODLevel: 0, LODMaxDistance: 40, LODHysteresis: -2, LODCenter: &[3]float64{1, 2, 3}}).setOn(recZero)
+	if _, has := recZero["lodHysteresis"]; has {
+		t.Fatalf("negative LODHysteresis leaked into record: %v", recZero["lodHysteresis"])
+	}
+}
+
+func TestIRMeshNodePreservesLODHysteresis(t *testing.T) {
+	node := objectToIRNode(ObjectIR{
+		ID: "hero-lod0", Kind: "box",
+		LODGroup: "hero", LODLevel: 0, LODMinDistance: 0, LODMaxDistance: 40, LODHysteresis: 6.5,
+	}, 0)
+	if node.Mesh == nil || node.Mesh.LODHysteresis != 6.5 {
+		t.Fatalf("IRMeshNode.LODHysteresis = %+v, want 6.5", node.Mesh)
+	}
+	raw, err := json.Marshal(node.Mesh)
+	if err != nil || !strings.Contains(string(raw), `"lodHysteresis":6.5`) {
+		t.Fatalf("expected lodHysteresis in IRMeshNode JSON, got %s (%v)", raw, err)
+	}
+	zero := objectToIRNode(ObjectIR{ID: "plain", Kind: "box"}, 0)
+	zeroRaw, err := json.Marshal(zero.Mesh)
+	if err != nil || strings.Contains(string(zeroRaw), "lodHysteresis") {
+		t.Fatalf("zero lodHysteresis leaked into IRMeshNode JSON: %s (%v)", zeroRaw, err)
+	}
+}

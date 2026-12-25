@@ -340,40 +340,43 @@ type IRGroupNode struct{}
 
 // IRMeshNode describes a single mesh primitive or model instance.
 type IRMeshNode struct {
-	Kind               string             `json:"kind,omitempty"`
-	Src                string             `json:"src,omitempty"`
-	PreviewSrc         string             `json:"previewSrc,omitempty"`
-	FullSrc            string             `json:"fullSrc,omitempty"`
-	Progressive        bool               `json:"progressive,omitempty"`
-	Bounds             float64            `json:"bounds,omitempty"`
-	Fit                string             `json:"fit,omitempty"`
-	FitAlign           string             `json:"fitAlign,omitempty"`
-	Size               float64            `json:"size,omitempty"`
-	Width              float64            `json:"width,omitempty"`
-	Height             float64            `json:"height,omitempty"`
-	Depth              float64            `json:"depth,omitempty"`
-	Radius             float64            `json:"radius,omitempty"`
-	Segments           int                `json:"segments,omitempty"`
-	Points             []IRVector3        `json:"points,omitempty"`
-	LineSegments       [][2]int           `json:"lineSegments,omitempty"`
-	LineWidth          float64            `json:"lineWidth,omitempty"`
-	RadiusTop          float64            `json:"radiusTop,omitempty"`
-	RadiusBottom       float64            `json:"radiusBottom,omitempty"`
-	Tube               float64            `json:"tube,omitempty"`
-	RadialSegments     int                `json:"radialSegments,omitempty"`
-	TubularSegments    int                `json:"tubularSegments,omitempty"`
-	CastShadow         bool               `json:"castShadow,omitempty"`
-	ReceiveShadow      bool               `json:"receiveShadow,omitempty"`
-	Overlay            string             `json:"overlay,omitempty"`
-	OverlayOrder       int                `json:"overlayOrder,omitempty"`
-	PlanarReflection   *bool              `json:"planarReflection,omitempty"`
-	StaticShadow       bool               `json:"staticShadow,omitempty"`
-	Pickable           *bool              `json:"pickable,omitempty"`
-	Visible            *bool              `json:"visible,omitempty"`
-	LODGroup           string             `json:"lodGroup,omitempty"`
-	LODLevel           int                `json:"lodLevel,omitempty"`
-	LODMinDistance     float64            `json:"lodMinDistance,omitempty"`
-	LODMaxDistance     float64            `json:"lodMaxDistance,omitempty"`
+	Kind             string            `json:"kind,omitempty"`
+	Src              string            `json:"src,omitempty"`
+	PreviewSrc       string            `json:"previewSrc,omitempty"`
+	FullSrc          string            `json:"fullSrc,omitempty"`
+	Progressive      bool              `json:"progressive,omitempty"`
+	Bounds           float64           `json:"bounds,omitempty"`
+	Fit              string            `json:"fit,omitempty"`
+	FitAlign         string            `json:"fitAlign,omitempty"`
+	Size             float64           `json:"size,omitempty"`
+	Width            float64           `json:"width,omitempty"`
+	Height           float64           `json:"height,omitempty"`
+	Depth            float64           `json:"depth,omitempty"`
+	Radius           float64           `json:"radius,omitempty"`
+	Segments         int               `json:"segments,omitempty"`
+	Points           []IRVector3       `json:"points,omitempty"`
+	LineSegments     [][2]int          `json:"lineSegments,omitempty"`
+	LineWidth        float64           `json:"lineWidth,omitempty"`
+	RadiusTop        float64           `json:"radiusTop,omitempty"`
+	RadiusBottom     float64           `json:"radiusBottom,omitempty"`
+	Tube             float64           `json:"tube,omitempty"`
+	RadialSegments   int               `json:"radialSegments,omitempty"`
+	TubularSegments  int               `json:"tubularSegments,omitempty"`
+	CastShadow       bool              `json:"castShadow,omitempty"`
+	ReceiveShadow    bool              `json:"receiveShadow,omitempty"`
+	Overlay          string            `json:"overlay,omitempty"`
+	OverlayOrder     int               `json:"overlayOrder,omitempty"`
+	OverlayBias      *OverlayDepthBias `json:"overlayBias,omitempty"`
+	PlanarReflection *bool             `json:"planarReflection,omitempty"`
+	StaticShadow     bool              `json:"staticShadow,omitempty"`
+	Pickable         *bool             `json:"pickable,omitempty"`
+	Visible          *bool             `json:"visible,omitempty"`
+	LODGroup         string            `json:"lodGroup,omitempty"`
+	LODLevel         int               `json:"lodLevel,omitempty"`
+	LODMinDistance   float64           `json:"lodMinDistance,omitempty"`
+	LODMaxDistance   float64           `json:"lodMaxDistance,omitempty"`
+	// LODHysteresis widens active distance-band retention bounds by this many meters on both sides.
+	LODHysteresis      float64            `json:"lodHysteresis,omitempty"`
 	Static             *bool              `json:"static,omitempty"`
 	Animation          string             `json:"animation,omitempty"`
 	AnimationSeq       string             `json:"animationSeq,omitempty"`
@@ -428,6 +431,7 @@ type IRInstancedMesh struct {
 	ReceiveShadow   bool                 `json:"receiveShadow,omitempty"`
 	Overlay         string               `json:"overlay,omitempty"`
 	OverlayOrder    int                  `json:"overlayOrder,omitempty"`
+	OverlayBias     *OverlayDepthBias    `json:"overlayBias,omitempty"`
 	DoubleSided     *bool                `json:"doubleSided,omitempty"`
 }
 
@@ -1391,12 +1395,14 @@ func objectToIRNode(object ObjectIR, materialIndex int) IRNode {
 			ReceiveShadow:   object.ReceiveShadow,
 			Overlay:         object.Overlay,
 			OverlayOrder:    object.OverlayOrder,
+			OverlayBias:     object.OverlayBias,
 			Pickable:        object.Pickable,
 			Visible:         object.Visible,
 			LODGroup:        object.LODGroup,
 			LODLevel:        object.LODLevel,
 			LODMinDistance:  object.LODMinDistance,
 			LODMaxDistance:  object.LODMaxDistance,
+			LODHysteresis:   object.LODHysteresis,
 			// Nil is the default participation and stays off the wire.
 			PlanarReflection: object.PlanarReflection,
 			StaticShadow:     object.StaticShadow,
@@ -1483,6 +1489,7 @@ func instancedToIRNode(mesh InstancedMeshIR, materialIndex int) IRNode {
 			ReceiveShadow:   mesh.ReceiveShadow,
 			Overlay:         mesh.Overlay,
 			OverlayOrder:    mesh.OverlayOrder,
+			OverlayBias:     mesh.OverlayBias,
 			DoubleSided:     mesh.DoubleSided,
 		},
 	}

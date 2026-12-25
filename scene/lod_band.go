@@ -6,11 +6,14 @@ package scene
 // The nearest level also covers everything nearer, and a zero maximum has no far
 // limit. A record with no LODGroup always draws.
 type LODBandIR struct {
-	LODGroup       string      `json:"lodGroup,omitempty"`
-	LODLevel       int         `json:"lodLevel,omitempty"`
-	LODMinDistance float64     `json:"lodMinDistance,omitempty"`
-	LODMaxDistance float64     `json:"lodMaxDistance,omitempty"`
-	LODCenter      *[3]float64 `json:"lodCenter,omitempty"`
+	LODGroup       string  `json:"lodGroup,omitempty"`
+	LODLevel       int     `json:"lodLevel,omitempty"`
+	LODMinDistance float64 `json:"lodMinDistance,omitempty"`
+	LODMaxDistance float64 `json:"lodMaxDistance,omitempty"`
+	// LODHysteresis adds a symmetric distance margin around band boundaries
+	// before switching away from the previously active level. Zero disables it.
+	LODHysteresis float64     `json:"lodHysteresis,omitempty"`
+	LODCenter     *[3]float64 `json:"lodCenter,omitempty"`
 }
 
 func (band LODBandIR) setOn(record map[string]any) {
@@ -21,6 +24,9 @@ func (band LODBandIR) setOn(record map[string]any) {
 	setInt(record, "lodLevel", band.LODLevel)
 	setNumeric(record, "lodMinDistance", band.LODMinDistance)
 	setNumeric(record, "lodMaxDistance", band.LODMaxDistance)
+	if h := normalizeLODHysteresis(band.LODHysteresis); h > 0 {
+		setNumeric(record, "lodHysteresis", h)
+	}
 	if band.LODCenter != nil {
 		record["lodCenter"] = append([]float64(nil), band.LODCenter[:]...)
 	}
@@ -39,15 +45,18 @@ func (l *graphLowerer) lodStarts() lodStarts {
 }
 
 func (l *graphLowerer) annotateLODRecords(start lodStarts, band LODBandIR) {
+	band.LODHysteresis = normalizeLODHysteresis(band.LODHysteresis)
 	for i := start.objects; i < len(l.objects); i++ {
 		record := &l.objects[i]
 		record.LODGroup, record.LODLevel = band.LODGroup, band.LODLevel
 		record.LODMinDistance, record.LODMaxDistance = band.LODMinDistance, band.LODMaxDistance
+		record.LODHysteresis = band.LODHysteresis
 	}
 	for i := start.models; i < len(l.models); i++ {
 		record := &l.models[i]
 		record.LODGroup, record.LODLevel = band.LODGroup, band.LODLevel
 		record.LODMinDistance, record.LODMaxDistance = band.LODMinDistance, band.LODMaxDistance
+		record.LODHysteresis = band.LODHysteresis
 	}
 	if band.LODLevel == 0 {
 		band.LODMinDistance = 0
@@ -56,6 +65,7 @@ func (l *graphLowerer) annotateLODRecords(start lodStarts, band LODBandIR) {
 		record := &l.instancedMeshes[i]
 		record.LODGroup, record.LODLevel = band.LODGroup, band.LODLevel
 		record.LODMinDistance, record.LODMaxDistance = band.LODMinDistance, band.LODMaxDistance
+		record.LODHysteresis = band.LODHysteresis
 		record.X, record.Y, record.Z = band.LODCenter[0], band.LODCenter[1], band.LODCenter[2]
 	}
 	for i := start.points; i < len(l.points); i++ {

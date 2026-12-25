@@ -34,15 +34,28 @@ function sceneRibbonOrdered(ribbons: any[]): any[] {
 }
 
 // The overlay depth bias is shared with the mesh renderers.
-function sceneRibbonBias(): any {
+function sceneRibbonBias(ribbon?: any): any {
   const api: any = (window as any).__gosx_scene3d_api;
-  return api && api.sceneOverlayBias ? api.sceneOverlayBias() : { slope: -2, units: -2000 };
+  if (api && api.sceneOverlayBias) return api.sceneOverlayBias(ribbon);
+  if (ribbon && ribbon.overlayBias && typeof ribbon.overlayBias === "object") {
+    let slope = Number(ribbon.overlayBias.slope);
+    if (!Number.isFinite(slope) || slope === 0) slope = -2;
+    else if (slope < -64) slope = -64;
+    else if (slope > 64) slope = 64;
+    let units = Number(ribbon.overlayBias.units);
+    units = Number.isFinite(units) && units !== 0 ? Math.trunc(units) : -2000;
+    if (units === 0) units = -2000;
+    else if (units < -65536) units = -65536;
+    else if (units > 65536) units = 65536;
+    return { slope, units };
+  }
+  return { slope: -2, units: -2000 };
 }
 
 // WebGPU depth state for a ribbon: it never writes depth.
-function sceneRibbonDepthState(mode: string): any {
+function sceneRibbonDepthState(mode: string, bias?: any): any {
   const state: any = { format: "depth24plus", depthWriteEnabled: false, depthCompare: mode === "always" ? "always" : "less-equal" };
-  if (mode === "bias") { const bias = sceneRibbonBias(); state.depthBias = bias.units; state.depthBiasSlopeScale = bias.slope; }
+  if (mode === "bias") { const b = bias || sceneRibbonBias(); state.depthBias = b.units; state.depthBiasSlopeScale = b.slope; }
   return state;
 }
 
@@ -272,9 +285,9 @@ function sceneRibbonGLItem(gl: any, res: any, ribbon: any): any {
   return item;
 }
 
-function sceneRibbonGLDepth(gl: any, mode: string): void {
+function sceneRibbonGLDepth(gl: any, mode: string, bias?: any): void {
   gl.depthFunc(mode === "always" ? gl.ALWAYS : gl.LEQUAL);
-  if (mode === "bias") { const bias = sceneRibbonBias(); gl.polygonOffset(bias.slope, bias.units); gl.enable(gl.POLYGON_OFFSET_FILL); } else gl.disable(gl.POLYGON_OFFSET_FILL);
+  if (mode === "bias") { const b = bias || sceneRibbonBias(); gl.polygonOffset(b.slope, b.units); gl.enable(gl.POLYGON_OFFSET_FILL); } else gl.disable(gl.POLYGON_OFFSET_FILL);
 }
 
 function sceneRibbonGLDraw(gl: any, ctx: any): void {
@@ -289,7 +302,7 @@ function sceneRibbonGLDraw(gl: any, ctx: any): void {
   gl.uniformMatrix4fv(res.uViewProj, false, res.vp);
   gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(false);
   gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND);
-  let blend = "", depthMode = "";
+  let blend = "", depthMode = "", biasKey = "";
   const live = new Set<string>();
   for (let r = 0; r < ribbons.length; r++) {
     const ribbon = ribbons[r];
@@ -304,7 +317,9 @@ function sceneRibbonGLDraw(gl: any, ctx: any): void {
       sceneRibbonStats.uploads++; sceneRibbonStats.uploadBytes += st.vertexCount * SCENE_RIBBON_VERTEX_BYTES;
     }
     const mode = ribbon.overlay === "always" || ribbon.overlay === "bias" ? ribbon.overlay : "";
-    if (mode !== depthMode) { depthMode = mode; sceneRibbonGLDepth(gl, mode); }
+    const bias = mode === "bias" ? sceneRibbonBias(ribbon) : null;
+    const nextBiasKey = bias ? bias.slope + ":" + bias.units : "";
+    if (mode !== depthMode || nextBiasKey !== biasKey) { depthMode = mode; biasKey = nextBiasKey; sceneRibbonGLDepth(gl, mode, bias); }
     if (blend !== ribbon.blend) { blend = ribbon.blend; gl.blendFunc(gl.SRC_ALPHA, blend === "additive" ? gl.ONE : gl.ONE_MINUS_SRC_ALPHA); }
     sceneRibbonColor(ribbon.color, st.color);
     gl.uniform4f(res.uColor, st.color[0], st.color[1], st.color[2], st.color[3]);
@@ -352,8 +367,9 @@ const SCENE_RIBBON_GPU_BUFFER = { UNIFORM: 0x40, VERTEX: 0x20, INDEX: 0x10, COPY
 const sceneRibbonGPUResources = new WeakMap<object, any>();
 const sceneRibbonGPUByDevice = new WeakMap<object, any>();
 
-function sceneRibbonGPUPipeline(res: any, o: any, blend: string, mode: string): any {
-  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + blend + "|" + mode;
+function sceneRibbonGPUPipeline(res: any, o: any, blend: string, mode: string, bias?: any): any {
+  const b = mode === "bias" ? (bias || sceneRibbonBias()) : null;
+  const key = o.format + "|" + o.samples + "|" + (o.specular ? 1 : 0) + "|" + blend + "|" + mode + (b ? "|" + b.slope + ":" + b.units : "");
   let pipeline = res.pipelines.get(key);
   if (pipeline) return pipeline;
   const device = o.device;
@@ -374,7 +390,7 @@ function sceneRibbonGPUPipeline(res: any, o: any, blend: string, mode: string): 
     fragment: { module: res.module, entryPoint: o.specular ? "fragmentMainSpecular" : "fragmentMain", targets },
     primitive: { topology: "triangle-list", cullMode: "none" },
     multisample: { count: Math.max(1, o.samples | 0) },
-    depthStencil: sceneRibbonDepthState(mode),
+    depthStencil: sceneRibbonDepthState(mode, b),
   };
   pipeline = typeof o.create === "function" ? o.create(device, "render", descriptor) : device.createRenderPipeline(descriptor);
   res.pipelines.set(key, pipeline);
@@ -421,7 +437,8 @@ function sceneRibbonGPUDraw(pass: any, o: any): void {
     const st = sceneRibbonPrepare(item.cpu, ribbon, o.view, o.proj, +o.height || 0);
     if (st.vertexCount === 0) continue;
     const blend = ribbon.blend === "additive" ? "additive" : "alpha";
-    const pipeline = sceneRibbonGPUPipeline(res, o, blend, ribbon.overlay === "always" || ribbon.overlay === "bias" ? ribbon.overlay : "");
+    const mode = ribbon.overlay === "always" || ribbon.overlay === "bias" ? ribbon.overlay : "";
+    const pipeline = sceneRibbonGPUPipeline(res, o, blend, mode, mode === "bias" ? sceneRibbonBias(ribbon) : null);
     if (!item.bindGroup) item.bindGroup = device.createBindGroup({ label: "gosx-ribbon", layout: res.layout, entries: [{ binding: 0, resource: { buffer: item.ubuf } }] });
     if (st.dirty) {
       device.queue.writeBuffer(item.vbuf, 0, st.vertices, 0, st.vertexCount * SCENE_RIBBON_VERTEX_FLOATS);

@@ -104,6 +104,7 @@ func objectProofSchemaMatchesType(t reflect.Type) bool {
 		{"DepthWrite", reflect.TypeFor[*bool](), "json:\"depthWrite,omitempty\""},
 		{"Overlay", reflect.TypeFor[string](), "json:\"overlay,omitempty\""},
 		{"OverlayOrder", reflect.TypeFor[int](), "json:\"overlayOrder,omitempty\""},
+		{"OverlayBias", reflect.TypeFor[*OverlayDepthBias](), "json:\"overlayBias,omitempty\""},
 		{"Roughness", reflect.TypeFor[float64](), "json:\"roughness,omitempty\""},
 		{"Metalness", reflect.TypeFor[float64](), "json:\"metalness,omitempty\""},
 		{"Clearcoat", reflect.TypeFor[float64](), "json:\"clearcoat,omitempty\""},
@@ -160,6 +161,7 @@ func objectProofSchemaMatchesType(t reflect.Type) bool {
 		{"LODLevel", reflect.TypeFor[int](), "json:\"lodLevel,omitempty\""},
 		{"LODMinDistance", reflect.TypeFor[float64](), "json:\"lodMinDistance,omitempty\""},
 		{"LODMaxDistance", reflect.TypeFor[float64](), "json:\"lodMaxDistance,omitempty\""},
+		{"LODHysteresis", reflect.TypeFor[float64](), "json:\"lodHysteresis,omitempty\""},
 		{"X", reflect.TypeFor[float64](), "json:\"x,omitempty\""},
 		{"Y", reflect.TypeFor[float64](), "json:\"y,omitempty\""},
 		{"Z", reflect.TypeFor[float64](), "json:\"z,omitempty\""},
@@ -545,6 +547,11 @@ func provenObjectFieldsEqual(a, b *ObjectIR, omitted objectProofOmissions) bool 
 	if a.OverlayOrder != b.OverlayOrder {
 		return false
 	}
+	if a.OverlayBias != nil || b.OverlayBias != nil {
+		if !provenJSONEqual(reflect.ValueOf(&a.OverlayBias).Elem(), reflect.ValueOf(&b.OverlayBias).Elem()) {
+			return false
+		}
+	}
 	if !provenFloatEqual(a.Roughness, b.Roughness) {
 		return false
 	}
@@ -737,6 +744,9 @@ func provenObjectFieldsEqual(a, b *ObjectIR, omitted objectProofOmissions) bool 
 		return false
 	}
 	if !provenFloatEqual(a.LODMaxDistance, b.LODMaxDistance) {
+		return false
+	}
+	if !provenFloatEqual(a.LODHysteresis, b.LODHysteresis) {
 		return false
 	}
 	if !provenFloatEqual(a.SpinX, b.SpinX) {
