@@ -157,10 +157,13 @@ function sceneMotionWatch(state: any, commands: any[]): () => void {
       if (!old || old !== model && old._motionExit) sceneMotionModel(state, model, "in");
     }
     for (const [id, model] of models) {
-      if (now.has(id)) continue;
-      const leaving = model._motionExit ? model : Object.assign({}, model, { _motionExit: true });
+      if (now.has(id) || model._motionExit?.over) continue; // back again, or its exit ended while the batch loaded
+      // A move or a patch during the exit makes a new record, with the same exit in it.
+      const exit = { over: false };
+      const leaving = model._motionExit ? model : Object.assign({}, model, { _motionExit: exit });
       const started = model._motionExit || sceneMotionModel(state, leaving, "out", () => {
-        state.models = state.models.filter((item: any) => item !== leaving);
+        exit.over = true;
+        state.models = state.models.filter((item: any) => item._motionExit !== exit);
         sceneRehydrateModelsAfterCommand(state);
       });
       if (!started) continue;

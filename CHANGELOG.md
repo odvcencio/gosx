@@ -164,6 +164,14 @@
   - `Sprite` draws in native scenes, previews and posters: PNG, JPEG and GIF images with size, scale, anchor, offset, opacity, priority, drift, `Fit` and `Occlude`, at the place and size of the browser. Before, native scenes left sprites out. An image that cannot be read draws nothing and is reported. The soft shadow that a page draws under a sprite is missing. `bundle.ProjectPoint` returns the pixel where a camera draws a position.
 - **Labels in the native renderer (`render/bundle`, `scene/preview`):**
   - `Label` draws in native scenes, previews and posters, with the layout, box, shadow, colors, alignment, priority, `Collision`, `Occlude`, drift and limits on width and lines of the browser. Before, native scenes left labels out. `bundle.Config.Fonts` and `preview.Options.Fonts` take the TrueType fonts that labels name; without one, a label shows in the Go fonts. `ClassName` has no effect, and a see-through label does not blur what lies behind it.
+- **Progressive models in live scenes (`client/runtime/scene3d`):**
+  - A model with `Progressive` stayed on its preview file if any record in the scene had a transition or an animation, and the page reported `full-preload-failed`. On pages with their own `bootstrap.js` tag this happened in every scene. The model now changes to its full file, also when it arrives by a live command or while another model leaves with an exit transition.
+  - It could also stay on the preview in any scene if a live command moved the model while its files were loading. A move by command while the full file took over was lost as well.
+  - A model that set its own color, opacity, roughness, metalness, emission or blend mode lost them when the full file took over, and it could no longer be picked. It keeps them now.
+  - Models that a live command sets while the full file takes over stay. Before, the old preview came back over them.
+  - A model whose exit transition ended while other models were loading came back and stayed. So did one that a live command moved or changed during its exit. Both are gone now.
+  - A `SetModels` command no longer starts the download of a full file again if the model still needs it, and it ends the download if no model does.
+  - A batch of live commands that fails while it waits for the motion code no longer blocks the batches after it.
 - **Labels that wrapped too early (Scene3D):**
   - The border of a `Label` took two pixels from the width that its text was laid out for, so a label such as "Gate 4" broke onto a second line, also with `MaxLines: 1`. The text now has its full width, and the box is as large as `Collision` takes it to be, two pixels less high than before.
 - **Lines in the native renderer (`render/bundle`, `scene/preview`):**
