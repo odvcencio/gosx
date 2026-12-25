@@ -379,11 +379,6 @@ func budgetProfileForPage(budget *BudgetFile, pageURL string, forceProfile strin
 	return budget.DefaultProfile, profile, append([]string(nil), profile.Assertions...), nil
 }
 
-func budgetExpressionsForPage(budget *BudgetFile, pageURL string, forceProfile string) (string, []string, error) {
-	name, _, expressions, err := budgetProfileForPage(budget, pageURL, forceProfile)
-	return name, expressions, err
-}
-
 func expressionsForRoute(budget *BudgetFile, route BudgetRoute) (string, []string, error) {
 	var expressions []string
 	if route.Profile != "" {
