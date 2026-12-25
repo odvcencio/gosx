@@ -154,3 +154,46 @@ func TestSessionCertifiesWaterSemanticsWithoutBrowser(t *testing.T) {
 		}
 	}
 }
+
+// A trace meets the scene as the last frame showed it. The sphere is five units
+// to the right at time 0, and its group has turned it to the left after a second.
+func TestTraceUsesTheTimeOfTheLastFrame(t *testing.T) {
+	props := scene.Props{
+		Camera: scene.PerspectiveCamera{Position: scene.Vec3(0, 0, 20), FOV: 60},
+		Graph: scene.NewGraph(scene.Group{ID: "arm", Spin: scene.Euler{Z: math.Pi}, Children: []scene.Node{
+			scene.Mesh{ID: "ball", Position: scene.Vec3(5, 0, 0), Geometry: scene.SphereGeometry{Radius: 1, Segments: 12}, Material: scene.FlatMaterial{Color: "#ffffff"}},
+		}}),
+	}
+	right := scene.Ray{Origin: scene.Vec3(5, 0, 10), Direction: scene.Vec3(0, 0, -1)}
+	left := scene.Ray{Origin: scene.Vec3(-5, 0, 10), Direction: scene.Vec3(0, 0, -1)}
+	options := preview.Options{Width: 64, Height: 48, DisableShadows: true, DisablePostFX: true}
+	session := harness.New(props, options)
+	hits := func(label string, ray scene.Ray, options ...scene.RaycastOption) bool {
+		return session.Trace(label, ray, options...).Closest != nil
+	}
+	if !hits("start right", right) || hits("start left", left) {
+		t.Error("before the first frame, the trace does not use the time of the options")
+	}
+	if _, err := session.Render(1); err != nil {
+		t.Fatal(err)
+	}
+	if hits("right", right) || !hits("left", left) {
+		t.Error("after the frame at one second, the trace does not use that time")
+	}
+	if !hits("asked right", right, scene.AtTime(0)) || hits("asked left", left, scene.AtTime(0)) {
+		t.Error("the trace ignores its own scene.AtTime")
+	}
+	// The report compares runs, so a trace must not count the visits of the
+	// trace before it that built the tree for another time.
+	events := session.Report().Events
+	first, again := events[0].Trace.Trace.NodesVisited, session.Trace("again", right, scene.AtTime(0)).NodesVisited
+	if first != again {
+		t.Errorf("the same trace visited %d nodes, then %d", first, again)
+	}
+
+	options.Time = 1
+	session = harness.New(props, options)
+	if hits("late right", right) || !hits("late left", left) {
+		t.Error("a session that starts at one second traces another time")
+	}
+}

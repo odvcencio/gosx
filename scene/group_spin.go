@@ -193,9 +193,10 @@ func (l *graphLowerer) settleSharedIDs() {
 // mesh, and that mesh.
 type followBoundary struct{ group, object int }
 
-// GroupWorldMatrices evaluates retained parent transforms at scene-clock time.
-// The spin orientation uses the same motion generator convention as Mesh.Spin:
+// GroupWorldMatrices evaluates retained parent transforms at scene-clock time:
 // authored base orientation, then the angular-velocity quaternion, then parents.
+// Mesh.Spin adds to the angles instead. A group that follows a mesh turns with
+// its Spin here, but its Drift is left out; SceneIR.ParentWorldMatrices has both.
 // Empty hierarchies perform no allocation.
 func GroupWorldMatrices(groups []GroupIR, seconds float64) (map[string][16]float64, error) {
 	return scenehierarchy.WorldMatrices(groups, seconds)

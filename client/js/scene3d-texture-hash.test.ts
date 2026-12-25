@@ -225,6 +225,20 @@ test("direct TRS matrices match point transforms with rotation, nonuniform scale
   }
 });
 
+// The Go side of this fixture is TestObjectMotionCrossRuntimeFixture in scene.
+test("a spinning and floating object is where Go raycasts and native previews place it", () => {
+  const api = runtime();
+  const samples: { object: object; time: number; points: { local: number[]; world: number[] }[] }[] =
+    JSON.parse(fs.readFileSync(path.join(__dirname, "testdata/object-motion.json"), "utf8"));
+  for (const { object, time, points } of samples) {
+    for (const { local, world } of points) {
+      const out = { x: 0, y: 0, z: 0 };
+      api.translateScenePointInto(out, ...local, object, time);
+      [out.x, out.y, out.z].forEach((value, axis) => assert.ok(Math.abs(value - world[axis]) < 1e-12, JSON.stringify({ object, time, local, out })));
+    }
+  }
+});
+
 test("affine bounds and camera depths enclose the actual transformed corners", () => {
   const api=runtime(), local={minX:-2,maxX:1,minY:-.5,maxY:3,minZ:-1,maxZ:2};
   const camera={x:3,y:4,z:8,rotationX:-.5,rotationY:.2,rotationZ:.1};

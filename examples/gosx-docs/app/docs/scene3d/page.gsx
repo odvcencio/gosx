@@ -1399,6 +1399,11 @@ func Page() Node {
 				<span class="inline-code">InstanceIndex</span>
 				.
 			</p>
+			<p>
+				Pass
+				<span class="inline-code">scene.AtTime(seconds)</span>
+				when groups, meshes or sprites spin or float. A one-shot query without it picks the scene as it is at time 0.
+			</p>
 			<h3>Every hit names its method</h3>
 			<p>
 				<span class="inline-code">RayHit.Method</span>

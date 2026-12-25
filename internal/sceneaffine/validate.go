@@ -1,7 +1,8 @@
 //gosx:deterministic
 
 // Package sceneaffine owns the small, runtime-safe Scene3D parent-matrix
-// contract shared by the host scene package and the client VM.
+// contract shared by the host scene package and the client VM, and the motion of
+// an object that spins or floats.
 package sceneaffine
 
 import "math"

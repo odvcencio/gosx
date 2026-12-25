@@ -595,8 +595,8 @@ type Group struct {
 	// matching the existing Mesh and Model scale defaults. Non-uniform scale is
 	// retained as an exact affine transform so rotated children may carry shear.
 	Scale Vector3
-	// Spin is angular velocity in radians per second, matching Mesh.Spin.
-	// It rotates descendants around this group's local origin.
+	// Spin is angular velocity in radians per second. It rotates descendants
+	// around this group's local origin, on top of Rotation.
 	Spin     Euler
 	Children []Node
 	// animated marks the groups the behavior helpers make for their clips.
@@ -653,10 +653,13 @@ type Mesh struct {
 	Overlay OverlayMode
 	// OverlayOrder sorts overlay meshes; lower values draw first.
 	OverlayOrder int
-	Spin         Euler
-	Drift        Vector3
-	DriftSpeed   float64
-	DriftPhase   float64
+	// Spin adds to the angles of Rotation, in radians per second.
+	Spin Euler
+	// Drift moves the mesh along a loop around Position, up to this far on each
+	// axis. DriftSpeed is in radians per second, and DriftPhase is the start.
+	Drift      Vector3
+	DriftSpeed float64
+	DriftPhase float64
 	// RigidBody, when non-nil, attaches a physics body to this mesh. The
 	// body's initial pose is taken from Position/Rotation above; after
 	// simulation starts, the mesh's transform is driven by the physics
@@ -3547,7 +3550,7 @@ func (l *graphLowerer) lowerGizmoScaleHandles(id string, position Vector3, rotat
 	lowerHandle("z", "#3b82f6", Vector3{Z: size})
 }
 
-func applyLoweredObjectTransform(record *ObjectIR, parent, world worldTransform, localPosition Vector3, localRotation Euler) {
+func applyLoweredObjectTransform(record *ObjectIR, parent, world worldTransform, localPosition Vector3, localRotation Euler, moves bool) {
 	if parent.ParentNode != "" {
 		record.ParentNode = parent.ParentNode
 		record.X, record.Y, record.Z = localPosition.X, localPosition.Y, localPosition.Z
@@ -3557,15 +3560,27 @@ func applyLoweredObjectTransform(record *ObjectIR, parent, world worldTransform,
 		}
 		return
 	}
-	if parent.HasMatrix {
+	// A spin adds to the angles and a drift to the position, so an object that
+	// moves by itself has both of them in the frame of a parent that turns it.
+	if parent.HasMatrix || moves && parent.Rotation != (quaternion{W: 1}) {
 		record.X, record.Y, record.Z = localPosition.X, localPosition.Y, localPosition.Z
 		record.RotationX, record.RotationY, record.RotationZ = localRotation.X, localRotation.Y, localRotation.Z
-		record.ParentMatrix = affineSlice(parent.Matrix)
+		record.ParentMatrix = affineSlice(worldAffine(parent))
 		return
 	}
 	record.X, record.Y, record.Z = world.Position.X, world.Position.Y, world.Position.Z
-	rotation := eulerFromQuaternion(world.Rotation)
+	rotation := flattenedAngles(parent, world, localRotation)
 	record.RotationX, record.RotationY, record.RotationZ = rotation.X, rotation.Y, rotation.Z
+}
+
+// flattenedAngles returns the angles of a node in the world. Spins, clips and
+// commands work on them, and other angles for the same rotation can turn another
+// way, so the authored ones stay when no parent turns the node.
+func flattenedAngles(parent, world worldTransform, authored Euler) Euler {
+	if parent.Rotation == (quaternion{W: 1}) {
+		return authored
+	}
+	return eulerFromQuaternion(world.Rotation)
 }
 
 func applyLoweredPointsTransform(record *PointsIR, parent, world worldTransform, localPosition Vector3, localRotation Euler) {
@@ -3585,7 +3600,7 @@ func applyLoweredPointsTransform(record *PointsIR, parent, world worldTransform,
 		return
 	}
 	record.X, record.Y, record.Z = world.Position.X, world.Position.Y, world.Position.Z
-	rotation := eulerFromQuaternion(world.Rotation)
+	rotation := flattenedAngles(parent, world, localRotation)
 	record.RotationX, record.RotationY, record.RotationZ = rotation.X, rotation.Y, rotation.Z
 }
 
@@ -3601,7 +3616,7 @@ func (l *graphLowerer) lowerMesh(mesh Mesh, parent worldTransform) {
 	}
 	record.Kind = applyGeometryToObjectIR(&record, mesh.Geometry)
 	applyMaterialToObjectIR(&record, mesh.Material)
-	applyLoweredObjectTransform(&record, parent, world, mesh.Position, mesh.Rotation)
+	applyLoweredObjectTransform(&record, parent, world, mesh.Position, mesh.Rotation, mesh.Spin != (Euler{}) || mesh.Drift != (Vector3{}))
 	if mesh.Scale != (Vector3{}) && mesh.Scale != (Vector3{X: 1, Y: 1, Z: 1}) {
 		record.ScaleX = mesh.Scale.X
 		record.ScaleY = mesh.Scale.Y
@@ -4401,7 +4416,7 @@ func (l *graphLowerer) lowerModel(model Model, parent worldTransform) {
 		Fit:         strings.TrimSpace(model.Fit),
 		FitAlign:    strings.TrimSpace(model.FitAlign),
 	}
-	applyLoweredObjectTransform(&record.ObjectIR, parent, world, model.Position, model.Rotation)
+	applyLoweredObjectTransform(&record.ObjectIR, parent, world, model.Position, model.Rotation, false)
 	applyMaterialProps(&record.ObjectIR, legacyMaterial(model.Material))
 	if model.Detail != nil {
 		record.Detail = cloneDetail(model.Detail)

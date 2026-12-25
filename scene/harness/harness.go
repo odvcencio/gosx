@@ -208,9 +208,11 @@ func decodeSceneIR(data []byte) (scene.SceneIR, error) {
 
 // Render records one deterministic native frame and returns its pixels for
 // optional golden-image assertions.
+//
+// Later traces use the same time, so they meet the scene as this frame shows it.
 func (s *Session) Render(time float64) (*preview.Result, error) {
+	s.options.Time = time
 	opts := s.options
-	opts.Time = time
 	result, err := s.renderFrame(opts)
 	if err != nil {
 		s.problem("render: " + err.Error())
@@ -236,7 +238,9 @@ func (s *Session) Render(time float64) (*preview.Result, error) {
 	return result, nil
 }
 
-// Trace records a ray traversal and its complete, nearest-first hit list.
+// Trace records a ray traversal and its complete, nearest-first hit list. The
+// scene stands as in the last Render call, or as at Options.Time before the
+// first one. Pass scene.AtTime for another time.
 //
 // The traversal runs through a session-cached bounding-volume hierarchy. The
 // tree costs roughly 4.7 ms to build for 10,000 instances, then answers each
@@ -252,6 +256,7 @@ func (s *Session) Trace(label string, ray scene.Ray, options ...scene.RaycastOpt
 	if s.accel == nil {
 		s.accel = scene.NewSceneAccelerator(s.props.Graph)
 	}
+	options = append([]scene.RaycastOption{scene.AtTime(s.options.Time)}, options...)
 	trace := s.accel.Trace(ray, options...)
 	s.report.Events = append(s.report.Events, Event{Sequence: len(s.report.Events) + 1, Kind: "raytrace", Trace: &TraceTelemetry{Label: label, Trace: trace}})
 	return trace

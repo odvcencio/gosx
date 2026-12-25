@@ -30,8 +30,8 @@ type Group struct {
 	// Follow names a mesh this boundary moves with. Its descendants are placed
 	// as authored, the fields above give the mesh's authored placement, and
 	// Rest is that placement's inverse, so the boundary's matrix is the way
-	// from there to where the mesh is now. The browser reads that from the mesh
-	// as it is drawn; native rendering knows the mesh's spin.
+	// from there to where the mesh is now. WorldMatrices expects the caller to
+	// have put that in the fields above, as scene.SceneIR.ParentWorldMatrices does.
 	Follow string    `json:"follow,omitempty"`
 	Rest   []float64 `json:"rest,omitempty"`
 }

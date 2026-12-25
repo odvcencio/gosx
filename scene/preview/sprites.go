@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/sceneaffine"
 	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/scene"
 )
@@ -22,11 +23,9 @@ type pageDrift struct{ x, y, z, shiftX, shiftY, shiftZ, speed, phase float64 }
 
 // project returns the pixel and the depth of the anchor.
 func (d pageDrift) project(parent *[16]float64, camera engine.RenderCamera, opts Options) (px, py, depth float64, ok bool) {
-	x, y, z := d.x, d.y, d.z
-	if d.shiftX != 0 || d.shiftY != 0 || d.shiftZ != 0 {
-		dx, dy, dz := driftOffset(d.shiftX, d.shiftY, d.shiftZ, d.speed, d.phase, opts.Time)
-		x, y, z = x+dx, y+dy, z+dz
-	}
+	at, _, _ := sceneaffine.Motion{Shift: [3]float64{d.shiftX, d.shiftY, d.shiftZ}, DriftSpeed: d.speed, DriftPhase: d.phase}.
+		At([3]float64{d.x, d.y, d.z}, [3]float64{}, opts.Time)
+	x, y, z := at[0], at[1], at[2]
 	if m := parent; m != nil {
 		x, y, z = float64(m[0]*x)+float64(m[4]*y)+float64(m[8]*z)+m[12],
 			float64(m[1]*x)+float64(m[5]*y)+float64(m[9]*z)+m[13],

@@ -7,6 +7,8 @@ import (
 	"math"
 	"strings"
 	"unicode/utf8"
+
+	"m31labs.dev/gosx/internal/sceneaffine"
 )
 
 const (
@@ -302,7 +304,7 @@ func BuildHTMLSurfaceTextQuad(surface HTMLSurface) (TextAtlas, BufferGeometry, e
 
 // BuildHTMLSurfaceQuad constructs the world-space quad corners and UVs for
 // surface, matching client/js/bootstrap-src/12-scene-geometry.ts's
-// scenePlaneSurfaceCorners / scenePlaneSurfaceUVs convention.
+// scenePlaneSurfaceCorners / scenePlaneSurfaceUVs convention. It leaves out Spin.
 func BuildHTMLSurfaceQuad(surface HTMLSurface) HTMLSurfaceQuad {
 	tw, th := htmlSurfaceTextureSize(surface)
 	sw, sh := htmlSurfaceWorldSize(surface, tw, th)
@@ -389,6 +391,12 @@ func RaycastHTMLSurface(surface HTMLSurface, ray Ray, options ...RaycastOption) 
 	if dir == (Vector3{}) {
 		return HTMLSurfaceRaycastHit{}, false
 	}
+	_, angles, valid := sceneaffine.Motion{Spin: [3]float64{surface.Spin.X, surface.Spin.Y, surface.Spin.Z}}.
+		At([3]float64{}, [3]float64{surface.Rotation.X, surface.Rotation.Y, surface.Rotation.Z}, opts.TimeSeconds)
+	if !valid {
+		return HTMLSurfaceRaycastHit{}, false
+	}
+	surface.Rotation = Rotate(angles[0], angles[1], angles[2])
 	quad := BuildHTMLSurfaceQuad(surface)
 	if opts.PickableOnly && strings.EqualFold(quad.PointerEvents, "none") && !quad.Interactive {
 		return HTMLSurfaceRaycastHit{}, false
@@ -441,7 +449,8 @@ func RaycastHTMLSurface(surface HTMLSurface, ray Ray, options ...RaycastOption) 
 }
 
 // RouteHTMLSurfacePointer raycasts onto surface and maps pointer, hover, click,
-// and wheel interactions to DOM coordinates on the mounted quad.
+// and wheel interactions to DOM coordinates on the mounted quad. It takes the
+// surface as it is at time 0, so add the turn of a surface with Spin to Rotation.
 func RouteHTMLSurfacePointer(surface HTMLSurface, ray Ray, eventType string, deltaX, deltaY float64) (HTMLSurfacePointerEvent, bool) {
 	eventType = strings.ToLower(strings.TrimSpace(eventType))
 	switch eventType {

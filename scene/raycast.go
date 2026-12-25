@@ -31,7 +31,7 @@ type RayHit struct {
 type RaycastOptions struct {
 	PickableOnly bool    `json:"pickableOnly,omitempty"`
 	MaxDistance  float64 `json:"maxDistance,omitempty"`
-	// TimeSeconds samples animated group transforms on the scene clock.
+	// TimeSeconds samples moving groups, meshes and sprites on the scene clock.
 	TimeSeconds float64 `json:"timeSeconds,omitempty"`
 	timeSet     bool
 	parents     *rayParentResolver
@@ -256,7 +256,14 @@ func raycastLODGroup(group LODGroup, parent worldTransform, ray Ray, opts Raycas
 
 func raycastMesh(mesh Mesh, parent worldTransform, ray Ray, opts RaycastOptions, trace *RayTrace) {
 	pickable := mesh.Pickable == nil || *mesh.Pickable
-	world := combineTransforms(parent, localTransform(mesh.Position, mesh.Rotation))
+	local := localTransform(mesh.Position, mesh.Rotation)
+	if mesh.Spin != (Euler{}) || mesh.Drift != (Vector3{}) {
+		var valid bool
+		if local, valid = meshTransform(&mesh, opts.TimeSeconds); !valid {
+			return
+		}
+	}
+	world := combineTransforms(parent, local)
 	if opts.PickableOnly && !pickable {
 		trace.FilteredPrimitives++
 		raycastNodes(mesh.Children, world, ray, opts, trace)
@@ -407,7 +414,11 @@ func raycastSprite(sprite Sprite, parent worldTransform, ray Ray, opts RaycastOp
 		trace.FilteredPrimitives++
 		return
 	}
-	center := combineTransforms(parent, localTransform(sprite.Position, Euler{})).Position
+	local, valid := spriteTransform(&sprite, opts.TimeSeconds)
+	if !valid {
+		return
+	}
+	center := combineTransforms(parent, local).Position
 	radius := float64(pointHitRadius(opts) * spriteRadiusScale(sprite))
 	if rayMissesSphere(ray, center, radius, opts.MaxDistance) {
 		trace.BroadphaseRejected++

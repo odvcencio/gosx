@@ -8,11 +8,16 @@ import (
 	"m31labs.dev/gosx/internal/sceneaffine"
 )
 
-// ParentWorldMatrices samples retained groups and the object/model parents
-// referenced by instanced batches. Missing named nodes leave batches in world
-// space, matching live rendering while a parent is not present.
+// ParentWorldMatrices samples retained groups, with those that follow a mesh, and
+// the object/model parents referenced by instanced batches. Missing named nodes
+// leave batches in world space, matching live rendering while a parent is not
+// present.
 func (ir SceneIR) ParentWorldMatrices(seconds float64) (map[string][16]float64, error) {
-	groups, err := GroupWorldMatrices(ir.Groups, seconds)
+	placed, err := ir.groupsAt(seconds)
+	if err != nil {
+		return nil, err
+	}
+	groups, err := GroupWorldMatrices(placed, seconds)
 	if err != nil {
 		return nil, err
 	}
@@ -54,29 +59,29 @@ func (ir SceneIR) ParentWorldMatrices(seconds float64) (map[string][16]float64, 
 				target = object
 			}
 		}
-		for j := range ir.Objects {
+		for j := len(ir.Objects) - 1; j >= 0; j-- { // The browser knows the last one by a shared ID.
 			visit(&ir.Objects[j], true)
 		}
 		for j := range ir.Models {
-			visit(&ir.Models[j].ObjectIR, true)
+			visit(ir.Models[j].placed(), true)
 		}
 		if target == nil {
 			for j := range ir.Objects {
 				visit(&ir.Objects[j], false)
 			}
 			for j := range ir.Models {
-				visit(&ir.Models[j].ObjectIR, false)
+				visit(ir.Models[j].placed(), false)
 			}
 		}
 		if target == nil {
 			continue
 		}
 		object := *target
-		spin := Rotate(object.SpinX, object.SpinY, object.SpinZ)
-		if !validSpinTime(spin, seconds) {
-			return nil, fmt.Errorf("scene parent %q has an invalid spin", name)
+		position, angles, ok := object.placement(seconds)
+		if !ok {
+			return nil, fmt.Errorf("scene parent %q has an invalid spin or drift", name)
 		}
-		world := worldAffine(spinningTransform(Vec3(object.X, object.Y, object.Z), Rotate(object.RotationX, object.RotationY, object.RotationZ), Vec3(object.ScaleX, object.ScaleY, object.ScaleZ), spin, seconds))
+		world := worldAffine(localScaledTransform(position, angles, Vec3(object.ScaleX, object.ScaleY, object.ScaleZ)))
 		if len(object.ParentMatrix) > 0 {
 			if !sceneaffine.ValidParentMatrix(object.ParentMatrix) {
 				return nil, fmt.Errorf("scene parent %q has an invalid parent matrix", name)
