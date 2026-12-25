@@ -197,7 +197,7 @@ func appendPart(ir *scene.SceneIR, template scene.ObjectIR, prefix string, place
 	}
 	object := template
 	object.ID, object.Vertices = prefix+"/"+part.name, part.vertices
-	fillUnset(&object, &part.material)
+	fillUnset(&object, fileMaterial(&template, part.material))
 	if !part.instanced {
 		object.ParentMatrix = composeParentMatrix(placement, part.matrices)
 		ir.Objects = append(ir.Objects, object)
@@ -221,7 +221,7 @@ func appendAttachment(ir *scene.SceneIR, model scene.ModelIR, index int, asset *
 		template = *attachment.Material
 		template.Kind, template.ParentNode, template.ReceiveShadow = "gltf-mesh", model.ParentNode, model.ReceiveShadow
 	} else if body := slices.IndexFunc(asset.parts, func(part gltfPart) bool { return part.body }); body >= 0 {
-		fillUnset(&template, &asset.parts[body].material)
+		fillUnset(&template, fileMaterial(&template, asset.parts[body].material))
 		gear = &gltfAsset{parts: slices.Clone(gear.parts)}
 		for i := range gear.parts {
 			gear.parts[i].material = scene.ObjectIR{}
@@ -282,7 +282,7 @@ func appendModelBatch(ir *scene.SceneIR, batch *scene.InstancedGLBMeshIR, pose i
 	for _, part := range asset.parts {
 		mesh := scene.InstancedMeshIR{ID: prefix + "/" + part.name, Kind: "gltf-mesh", Vertices: part.vertices}
 		fillUnset(&mesh, batch)
-		fillUnset(&mesh, &part.material)
+		fillUnset(&mesh, fileMaterial(batch, part.material))
 		tinted := false
 		for _, instance := range instances {
 			placement := instancePlacement(&instance)
@@ -319,6 +319,41 @@ func fillUnset(target, source any) {
 			to.Field(i).Set(value)
 		}
 	}
+}
+
+// fileMaterial returns what the material of a file keeps under the settings of
+// model, which points to the record of a model or a batch.
+//
+// The alpha mode of the file sets a render pass and a blend mode. A pass, a blend
+// mode, or an opacity on an opaque file chooses them again, as on a mesh, but a
+// cut-out file stays cut out. Glass, ghost and glow are see-through by themselves,
+// so what they leave open comes from the kind. Only light that the file gives off
+// itself stays under them, and the cutoff goes, because it would cut the faint
+// surface away.
+func fileMaterial(model any, file scene.ObjectIR) *scene.ObjectIR {
+	var own scene.ObjectIR
+	fillUnset(&own, model)
+	switch strings.ToLower(strings.TrimSpace(own.MaterialKind)) {
+	case "ghost", "glass", "glow":
+		file.Opacity, file.RenderPass, file.BlendMode, file.AlphaCutoff = nil, "", "", scene.AlphaCutoff{}
+		file.Transmission, file.TransmissionMap = 0, ""
+		if light := file.EmissiveColor; light == nil || max(light[0], light[1], light[2]) <= 0 {
+			file.Emissive, file.EmissiveColor, file.EmissiveMap = nil, nil, ""
+		}
+		return &file
+	}
+	cutoff := own.AlphaCutoff
+	if cutoff.IsZero() {
+		cutoff = file.AlphaCutoff
+	}
+	if value, ok := cutoff.Value(); ok && value > 0 {
+		return &file
+	}
+	fades := own.Opacity != nil && !(*own.Opacity >= 1)
+	if own.RenderPass != "" || own.BlendMode != "" || fades && file.RenderPass == "opaque" {
+		file.RenderPass, file.BlendMode = "", ""
+	}
+	return &file
 }
 
 // modelMatrix places a model, after Fit scales the file to the size in Bounds.

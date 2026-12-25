@@ -883,6 +883,11 @@ func newMaterial(m engine.RenderMaterial, opacity, emissive *float64, cutoff sce
 	}
 	if opacity != nil {
 		m.Opacity = *opacity
+		// The bundle reads an opacity of zero as unset, unless a blend mode says
+		// that the mesh is see-through.
+		if m.Opacity <= 0 && m.BlendMode == "" && m.RenderPass == "" {
+			m.BlendMode = "alpha"
+		}
 	}
 	if emissive != nil {
 		m.Emissive = *emissive

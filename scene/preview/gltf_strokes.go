@@ -256,7 +256,7 @@ func appendStrokes(ir *scene.SceneIR, template scene.ObjectIR, prefix string, pl
 			lines := *part.lines
 			lines.Points = nil
 			fillUnset(&object, &lines)
-			fillUnset(&object, &part.material)
+			fillUnset(&object, fileMaterial(&template, part.material))
 			ir.Objects = append(ir.Objects, object)
 			continue
 		}
