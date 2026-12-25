@@ -310,11 +310,11 @@ func TestLateInputsAreFlaggedForTheLatePlayerOnly(t *testing.T) {
 	r := newRig(t, rigOpts{links: [2]NetConfig{{Seed: 1}, slow}})
 	r.run(40 * time.Second)
 	rep := r.relay.Report()
-	if !rep.Players[1].Flagged || rep.Players[1].LateInputs < 10 {
-		t.Fatalf("slow player not flagged: %+v", rep.Players[1])
+	if !rep.Players[1].Flagged || rep.Players[1].LateInputs < 10 || rep.Players[1].MaxLateness <= 0 {
+		t.Fatalf("slow player lateness not recorded: %+v", rep.Players[1])
 	}
-	if rep.Players[0].Flagged {
-		t.Fatalf("stalled honest player flagged: %+v", rep.Players[0])
+	if rep.Players[0].Flagged || rep.Players[0].LateInputs != 0 || rep.Players[0].MaxLateness != 0 {
+		t.Fatalf("stalled honest player lateness recorded: %+v", rep.Players[0])
 	}
 }
 
