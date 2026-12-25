@@ -321,6 +321,7 @@ type ObjectIR struct {
 	DepthWrite                  *bool                `json:"depthWrite,omitempty"`
 	Overlay                     string               `json:"overlay,omitempty"`
 	OverlayOrder                int                  `json:"overlayOrder,omitempty"`
+	OverlayBias                 *OverlayDepthBias    `json:"overlayBias,omitempty"`
 	Roughness                   float64              `json:"roughness,omitempty"`
 	Metalness                   float64              `json:"metalness,omitempty"`
 	Clearcoat                   float64              `json:"clearcoat,omitempty"`
@@ -378,6 +379,7 @@ type ObjectIR struct {
 	LODLevel           int                        `json:"lodLevel,omitempty"`
 	LODMinDistance     float64                    `json:"lodMinDistance,omitempty"`
 	LODMaxDistance     float64                    `json:"lodMaxDistance,omitempty"`
+	LODHysteresis      float64                    `json:"lodHysteresis,omitempty"`
 	X                  float64                    `json:"x,omitempty"`
 	Y                  float64                    `json:"y,omitempty"`
 	Z                  float64                    `json:"z,omitempty"`
@@ -867,6 +869,7 @@ type InstancedMeshIR struct {
 	ReceiveShadow               bool                       `json:"receiveShadow,omitempty"`
 	Overlay                     string                     `json:"overlay,omitempty"`
 	OverlayOrder                int                        `json:"overlayOrder,omitempty"`
+	OverlayBias                 *OverlayDepthBias          `json:"overlayBias,omitempty"`
 	CompressedTransforms        []CompressedArray          `json:"compressedTransforms,omitempty"`
 	PreviewTransforms           []CompressedArray          `json:"previewTransforms,omitempty"`
 	TransformStride             int                        `json:"transformStride,omitempty"`
@@ -894,6 +897,7 @@ type InstancedMeshIR struct {
 	LODLevel       int     `json:"lodLevel,omitempty"`
 	LODMinDistance float64 `json:"lodMinDistance,omitempty"`
 	LODMaxDistance float64 `json:"lodMaxDistance,omitempty"`
+	LODHysteresis  float64 `json:"lodHysteresis,omitempty"`
 	X              float64 `json:"x,omitempty"`
 	Y              float64 `json:"y,omitempty"`
 	Z              float64 `json:"z,omitempty"`
@@ -2643,6 +2647,9 @@ func (item ObjectIR) legacyProps() map[string]any {
 	}
 	setString(record, "overlay", item.Overlay)
 	setInt(record, "overlayOrder", item.OverlayOrder)
+	if bias := overlayBiasMap(item.OverlayBias); bias != nil {
+		record["overlayBias"] = bias
+	}
 	setNumeric(record, "roughness", item.Roughness)
 	setNumeric(record, "metalness", item.Metalness)
 	setNumeric(record, "clearcoat", item.Clearcoat)
@@ -2702,6 +2709,7 @@ func (item ObjectIR) legacyProps() map[string]any {
 	setInt(record, "lodLevel", item.LODLevel)
 	setNumeric(record, "lodMinDistance", item.LODMinDistance)
 	setNumeric(record, "lodMaxDistance", item.LODMaxDistance)
+	setNumeric(record, "lodHysteresis", item.LODHysteresis)
 	setNumeric(record, "x", item.X)
 	setNumeric(record, "y", item.Y)
 	setNumeric(record, "z", item.Z)
@@ -2909,6 +2917,7 @@ func (item ModelIR) legacyProps() map[string]any {
 	setInt(record, "lodLevel", item.LODLevel)
 	setNumeric(record, "lodMinDistance", item.LODMinDistance)
 	setNumeric(record, "lodMaxDistance", item.LODMaxDistance)
+	setNumeric(record, "lodHysteresis", item.LODHysteresis)
 	applySceneLifecycleRecord(record, item.Transition, item.InState, item.OutState, item.Live)
 	return record
 }
@@ -3185,6 +3194,9 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	}
 	setString(record, "overlay", item.Overlay)
 	setInt(record, "overlayOrder", item.OverlayOrder)
+	if bias := overlayBiasMap(item.OverlayBias); bias != nil {
+		record["overlayBias"] = bias
+	}
 	// GPU cull kernel fields (additive — only emitted when set).
 	if item.CullKernelWGSL != "" {
 		record["cullKernelWGSL"] = item.CullKernelWGSL
@@ -3200,6 +3212,7 @@ func (item InstancedMeshIR) legacyProps() map[string]any {
 	setInt(record, "lodLevel", item.LODLevel)
 	setNumeric(record, "lodMinDistance", item.LODMinDistance)
 	setNumeric(record, "lodMaxDistance", item.LODMaxDistance)
+	setNumeric(record, "lodHysteresis", item.LODHysteresis)
 	setNumeric(record, "x", item.X)
 	setNumeric(record, "y", item.Y)
 	setNumeric(record, "z", item.Z)

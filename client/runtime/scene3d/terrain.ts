@@ -516,15 +516,85 @@ function sceneWindGust(state: ArrayLike<number>, x: number, z: number, t: number
 
 // sceneTerrainBands keeps the records (scatter batches and level-of-detail
 // members) whose distance band holds the camera's distance to their centre;
-// records without a band pass.
+// records without a band pass. When `state` is supplied and a group carries
+// `lodHysteresis > 0`, the previously active level stays selected while the
+// camera remains within +/-lodHysteresis of its boundaries.
 // The scene core calls it while it builds each render bundle.
-function sceneTerrainBands(meshes: any[], camera: any): any[] {
+function sceneTerrainBandDistance(mesh: any, cx: number, cy: number, cz: number): number {
+  const at = mesh.lodCenter || mesh;
+  const isArr = Array.isArray(at);
+  const ax = sceneTerrainNumber(isArr ? at[0] : at.x, 0);
+  const ay = sceneTerrainNumber(isArr ? at[1] : at.y, 0);
+  const az = sceneTerrainNumber(isArr ? at[2] : at.z, 0);
+  return Math.hypot(ax - cx, ay - cy, az - cz);
+}
+
+function sceneTerrainBands(meshes: any[], camera: any, state?: Map<string, number> | null): any[] {
   if (!Array.isArray(meshes) || !meshes.some(function(mesh: any) { return mesh && mesh.lodGroup; })) return meshes;
   const cx = sceneTerrainNumber(camera && camera.x, 0), cy = sceneTerrainNumber(camera && camera.y, 0), cz = sceneTerrainNumber(camera && camera.z, 0);
+  if (!state || typeof state.get !== "function" || typeof state.set !== "function") {
+    return meshes.filter(function(mesh: any) {
+      if (!mesh || !mesh.lodGroup) return true;
+      const d = sceneTerrainBandDistance(mesh, cx, cy, cz);
+      const far = sceneTerrainNumber(mesh.lodMaxDistance, 0);
+      return d + 0.0001 >= sceneTerrainNumber(mesh.lodMinDistance, 0) && (!(far > 0) || d < far);
+    });
+  }
+  const active = new Map<string, number>();
+  const groups = new Map<string, { hysteresis: number; members: any[] }>();
+  for (let i = 0; i < meshes.length; i += 1) {
+    const mesh = meshes[i];
+    if (!mesh || !mesh.lodGroup) continue;
+    let group = groups.get(mesh.lodGroup);
+    if (!group) {
+      group = { hysteresis: 0, members: [] };
+      groups.set(mesh.lodGroup, group);
+    }
+    const h = sceneTerrainNumber(mesh.lodHysteresis, 0);
+    if (h > group.hysteresis) group.hysteresis = h;
+    group.members.push(mesh);
+  }
+  groups.forEach(function(group, key) {
+    if (!(group.hysteresis > 0)) return;
+    const h = group.hysteresis;
+    const prevLevel = state.has(key) ? state.get(key)! : -1;
+    let chosen = -1;
+    if (prevLevel >= 0) {
+      for (let i = 0; i < group.members.length; i += 1) {
+        const m = group.members[i];
+        const lvl = Math.max(0, Math.floor(sceneTerrainNumber(m.lodLevel, 0)));
+        if (lvl !== prevLevel) continue;
+        const d = sceneTerrainBandDistance(m, cx, cy, cz);
+        const min = sceneTerrainNumber(m.lodMinDistance, 0);
+        const far = sceneTerrainNumber(m.lodMaxDistance, 0);
+        if (d + 0.0001 >= min - h && (!(far > 0) || d < far + h)) {
+          chosen = prevLevel;
+          break;
+        }
+      }
+    }
+    if (chosen < 0) {
+      for (let i = 0; i < group.members.length; i += 1) {
+        const m = group.members[i];
+        const d = sceneTerrainBandDistance(m, cx, cy, cz);
+        const min = sceneTerrainNumber(m.lodMinDistance, 0);
+        const far = sceneTerrainNumber(m.lodMaxDistance, 0);
+        if (d + 0.0001 >= min && (!(far > 0) || d < far)) {
+          const lvl = Math.max(0, Math.floor(sceneTerrainNumber(m.lodLevel, 0)));
+          if (chosen < 0 || lvl < chosen) chosen = lvl;
+        }
+      }
+    }
+    state.set(key, chosen);
+    active.set(key, chosen);
+  });
   return meshes.filter(function(mesh: any) {
     if (!mesh || !mesh.lodGroup) return true;
-    const at = mesh.lodCenter || [mesh.x, mesh.y, mesh.z]; // scene.LODBandIR sends an array
-    const d = Math.hypot(sceneTerrainNumber(at[0], 0) - cx, sceneTerrainNumber(at[1], 0) - cy, sceneTerrainNumber(at[2], 0) - cz);
+    if (active.has(mesh.lodGroup)) {
+      const want = active.get(mesh.lodGroup)!;
+      return want >= 0 && Math.max(0, Math.floor(sceneTerrainNumber(mesh.lodLevel, 0))) === want;
+    }
+    const d = sceneTerrainBandDistance(mesh, cx, cy, cz);
     const far = sceneTerrainNumber(mesh.lodMaxDistance, 0);
     return d + 0.0001 >= sceneTerrainNumber(mesh.lodMinDistance, 0) && (!(far > 0) || d < far);
   });

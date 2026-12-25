@@ -734,6 +734,7 @@ func validateObject(report *Report, object scene.ObjectIR, path string) {
 		"outlineWidth":   object.OutlineWidth,
 		"lodMinDistance": object.LODMinDistance,
 		"lodMaxDistance": object.LODMaxDistance,
+		"lodHysteresis":  object.LODHysteresis,
 		"x":              object.X,
 		"y":              object.Y,
 		"z":              object.Z,
@@ -760,6 +761,7 @@ func validateObject(report *Report, object scene.ObjectIR, path string) {
 		"outlineWidth":   object.OutlineWidth,
 		"lodMinDistance": object.LODMinDistance,
 		"lodMaxDistance": object.LODMaxDistance,
+		"lodHysteresis":  object.LODHysteresis,
 	})
 	if object.LODMaxDistance > 0 && object.LODMinDistance > object.LODMaxDistance {
 		report.add(Error, "scene.lod.invalid_range", "LOD minimum distance must not exceed maximum distance", path+".lodMinDistance", object.ID, map[string]any{"lodMinDistance": object.LODMinDistance, "lodMaxDistance": object.LODMaxDistance})

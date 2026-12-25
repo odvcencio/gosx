@@ -2010,13 +2010,26 @@
     return matrix && matrix.length >= 16 && sceneAffineDeterminant(matrix, 0) < 0 ? 1 : 0;
   }
 
+  function scenePlannerOverlayBiasSlope(object) {
+    return object && object.overlay === "bias" && object.overlayBias && typeof object.overlayBias === "object"
+      ? sceneNumber(object.overlayBias.slope, -2) : NaN;
+  }
+
+  function scenePlannerOverlayBiasUnits(object) {
+    return object && object.overlay === "bias" && object.overlayBias && typeof object.overlayBias === "object"
+      ? sceneNumber(object.overlayBias.units, -2000) : NaN;
+  }
+
   function scenePlannerMeshDigestFresh(entry, object) {
+    const biasSlope = scenePlannerOverlayBiasSlope(object);
+    const biasUnits = scenePlannerOverlayBiasUnits(object);
     return entry.id === object.id && entry.kind === object.kind &&
       entry.materialIndex === object.materialIndex && entry.vertexOffset === object.vertexOffset &&
       entry.vertexCount === object.vertexCount && entry.viewCulled === object.viewCulled &&
       entry.castShadow === object.castShadow && entry.receiveShadow === object.receiveShadow &&
       entry.staticShadow === object.staticShadow &&
       entry.overlay === object.overlay && entry.overlayOrder === object.overlayOrder &&
+      Object.is(entry.overlayBiasSlope, biasSlope) && Object.is(entry.overlayBiasUnits, biasUnits) &&
       entry.renderPass === object.renderPass && entry.derived === object._renderPassDerived &&
       entry.geometryRevision === object.geometryRevision && entry.rigid === object._rigidImportedBatch &&
       entry.crowd === object._crowdBatch && entry.crowdMotion === object.crowdMotion &&
@@ -2045,6 +2058,8 @@
     entry.receiveShadow = object.receiveShadow; entry.renderPass = object.renderPass;
     entry.staticShadow = object.staticShadow;
     entry.overlay = object.overlay; entry.overlayOrder = object.overlayOrder;
+    entry.overlayBiasSlope = scenePlannerOverlayBiasSlope(object);
+    entry.overlayBiasUnits = scenePlannerOverlayBiasUnits(object);
     entry.derived = object._renderPassDerived; entry.geometryRevision = object.geometryRevision;
     entry.rigid = object._rigidImportedBatch; entry.crowd = object._crowdBatch;
     entry.crowdMotion = object.crowdMotion; entry.instanceCount = object.instanceCount;
@@ -2077,6 +2092,10 @@
     hash = scenePlannerHashNumber(hash, object && object.staticShadow ? 1 : 0);
     hash = scenePlannerHashString(hash, object && typeof object.overlay === "string" ? object.overlay : "");
     hash = scenePlannerHashNumber(hash, sceneNumber(object && object.overlayOrder, 0));
+    if (object && object.overlay === "bias" && object.overlayBias && typeof object.overlayBias === "object") {
+      hash = scenePlannerHashNumber(hash, sceneNumber(object.overlayBias.slope, -2));
+      hash = scenePlannerHashNumber(hash, sceneNumber(object.overlayBias.units, -2000));
+    }
     // Pass routing and derived provenance participate in the signature so a
     // raw/derived override toggle on an unchanged material cannot reuse a
     // stale prepared bucket — before the retained fast-path return.

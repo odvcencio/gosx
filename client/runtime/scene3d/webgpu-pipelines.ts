@@ -15,11 +15,11 @@
   }
 
   // Frustum extraction uses the depth-remapped WebGPU projection (near = R2).
-  // Pipeline depth state: `depth` is the depth-write boolean, or "always" / "bias" for an overlay object (never writes depth).
-  function wgpuDepthStencil(depth: any) { var bias = depth === "bias" ? sceneOverlayBias() : null;
+  // Pipeline depth state: `depth` is the depth-write boolean, or "always" / "bias" / "bias:<slope>:<units>" for an overlay object (never writes depth).
+  function wgpuDepthStencil(depth: any) { var bias: any = depth === "bias" ? sceneOverlayBias() : (typeof depth === "string" && depth.indexOf("bias:") === 0 ? { slope: +depth.slice(5).split(":")[0], units: +depth.slice(5).split(":")[1] } : null);
     return { format: "depth24plus", depthWriteEnabled: Boolean(depth) && !bias && depth !== "always", depthCompare: depth === "always" ? "always" : "less-equal", ...(bias && { depthBias: bias.units, depthBiasSlopeScale: bias.slope }) }; }
   function wgpuPipelineKey(shaderVariant: any, blendMode: any, depthWrite: any, targetFormat: any, depthFormat: any, sampleCount: any) {
-    return shaderVariant + "|" + blendMode + "|" + (depthWrite === "always" || depthWrite === "bias" ? depthWrite : depthWrite ? "1" : "0") + "|" + targetFormat + "|" + (depthFormat || "") + "|" + Math.max(1, Math.floor(sampleCount || 1));
+    return shaderVariant + "|" + blendMode + "|" + (depthWrite === "always" || depthWrite === "bias" || (typeof depthWrite === "string" && depthWrite.indexOf("bias:") === 0) ? depthWrite : depthWrite ? "1" : "0") + "|" + targetFormat + "|" + (depthFormat || "") + "|" + Math.max(1, Math.floor(sampleCount || 1));
   }
 
   // Bind Group Layout Definitions

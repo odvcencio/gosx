@@ -247,6 +247,7 @@
       blend: pick("blend", "alpha") === "additive" ? "additive" : "alpha",
       overlay: sceneOverlayMode({ overlay: pick("overlay", "") }),
       overlayOrder: Math.floor(sceneNumber(pick("overlayOrder", 0), 0)),
+      overlayBias: sceneNormalizeOverlayBias(sceneOverlayMode({ overlay: pick("overlay", "") }), pick("overlayBias", undefined)),
       rev: (current.rev | 0) + 1,
     };
   }
@@ -631,7 +632,7 @@
     }
     // The level-of-detail band (scene.LODGroup), selected per frame.
     if (source.lodGroup || current.lodGroup) {
-      for (const key of ["lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance", "lodCenter"]) result[key] = source[key] ?? current[key];
+      for (const key of ["lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance", "lodHysteresis", "lodCenter"]) result[key] = source[key] ?? current[key];
     }
     return result;
   }
@@ -1036,6 +1037,25 @@
     return mode === "always" || mode === "bias" ? mode : "";
   }
 
+  // Clamps and defaults an overlay depth bias (see scene.OverlayDepthBias).
+  // Kept beside sceneOverlayMode so callers that slice 10-runtime-scene-core.ts
+  // without 16c-scene-shared-pbr.ts always have the normalizer available.
+  /** @param {*} overlay @param {*} raw */
+  function sceneNormalizeOverlayBias(overlay, raw) {
+    if (overlay !== "bias" || !raw || typeof raw !== "object") return undefined;
+    let slope = Number(raw.slope);
+    if (!Number.isFinite(slope) || slope === 0) slope = -2;
+    else if (slope < -64) slope = -64;
+    else if (slope > 64) slope = 64;
+    let units = Number(raw.units);
+    if (!Number.isFinite(units) || units === 0) units = -2000;
+    else units = Math.trunc(units);
+    if (units === 0) units = -2000;
+    else if (units < -65536) units = -65536;
+    else if (units > 65536) units = 65536;
+    return { slope, units };
+  }
+
   // Provenance for the color-only fast path; eligibility is checked at patch time.
   const sceneColorPatchProvenance = new WeakSet();
 
@@ -1238,10 +1258,12 @@
       depthWrite: item.depthWrite !== undefined && item.depthWrite !== null ? sceneBool(item.depthWrite, true) : current.depthWrite,
       overlay: sceneOverlayMode(sceneHasOwn(item, "overlay") ? item : current),
       overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
+      overlayBias: sceneNormalizeOverlayBias(sceneOverlayMode(sceneHasOwn(item, "overlay") ? item : current), sceneHasOwn(item, "overlayBias") ? item.overlayBias : current.overlayBias),
       lodGroup: typeof item.lodGroup === "string" && item.lodGroup ? item.lodGroup : (typeof current.lodGroup === "string" ? current.lodGroup : ""),
       lodLevel: Math.max(0, Math.floor(sceneFallbackNumber(item, current, "lodLevel", 0))),
       lodMinDistance: Math.max(0, sceneFallbackNumber(item, current, "lodMinDistance", 0)),
       lodMaxDistance: Math.max(0, sceneFallbackNumber(item, current, "lodMaxDistance", 0)),
+      lodHysteresis: Math.max(0, sceneFallbackNumber(item, current, "lodHysteresis", 0)),
       skin: item.skin && typeof item.skin === "object" ? item.skin : (current.skin && typeof current.skin === "object" ? current.skin : null),
       ...lifecycle,
     };
@@ -1845,6 +1867,7 @@
       lodLevel: Math.max(0, Math.floor(sceneNumber(current.lodLevel, 0))),
       lodMinDistance: Math.max(0, sceneNumber(current.lodMinDistance, 0)),
       lodMaxDistance: Math.max(0, sceneNumber(current.lodMaxDistance, 0)),
+      lodHysteresis: Math.max(0, sceneNumber(current.lodHysteresis, 0)),
       materialOverride: Object.keys(override).length > 0 ? override : null,
       ...lifecycle,
     };
@@ -2073,7 +2096,7 @@
     // identity and pose vary here. Do not share these across command batches:
     // material/lifecycle changes must still participate in hydration.
     const raw = { src: batch.src };
-    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow", "lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance"]) {
+    for (const key of ["material", "materialKind", "color", "texture", "opacity", "emissive", "emissiveColor", "normalScale", "occlusionStrength", "blendMode", "roughness", "metalness", "ior", "specularIntensity", "specularColor", "unlit", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors", "customVertex", "customFragment", "customVertexWGSL", "customFragmentWGSL", "specularFragmentGLSL", "specularFragmentWGSL", "customUniforms", "shaderBackend", "shaderLayout", "shaderSource", "shaderSourceFiles", "pickable", "visible", "static", "castShadow", "lodGroup", "lodLevel", "lodMinDistance", "lodMaxDistance", "lodHysteresis"]) {
       if (batch[key] !== undefined && batch[key] !== null && batch[key] !== "") raw[key] = batch[key];
     }
     // Preserve an explicit null, which disables masking, as well as a numeric
@@ -2569,6 +2592,7 @@
       depthWrite: mh("depthWrite") ? sceneBool(mv("depthWrite"), true) : current.depthWrite,
       overlay: sceneOverlayMode(sceneHasOwn(item, "overlay") ? item : current),
       overlayOrder: sceneFallbackNumber(item, current, "overlayOrder", 0),
+      overlayBias: sceneNormalizeOverlayBias(sceneOverlayMode(sceneHasOwn(item, "overlay") ? item : current), sceneHasOwn(item, "overlayBias") ? item.overlayBias : current.overlayBias),
       // Lines geometry: the batch is drawn as one line set per instance.
       points: item.points || current.points,
       lineSegments: item.lineSegments || current.lineSegments,
@@ -2590,7 +2614,7 @@
       castShadow: sceneBoolFallback(item, current, "castShadow", false),
       receiveShadow: sceneBoolFallback(item, current, "receiveShadow", false),
       // Scatter (scene/scatter.go): the distance band, its cell centre and the wind sway; terrain.ts selects the bands.
-      ...(({ lodGroup, lodLevel, lodMinDistance, lodMaxDistance, x, y, z, wind }) => ({ lodGroup, lodLevel, lodMinDistance, lodMaxDistance, x, y, z, wind }))(item.lodGroup || item.wind ? item : current),
+      ...(({ lodGroup, lodLevel, lodMinDistance, lodMaxDistance, lodHysteresis, x, y, z, wind }) => ({ lodGroup, lodLevel, lodMinDistance, lodMaxDistance, lodHysteresis, x, y, z, wind }))(item.lodGroup || item.wind ? item : current),
       ...lifecycle,
     };
     if (transforms === current.transforms && current._cachedTransforms) {
@@ -6030,7 +6054,7 @@
     return best;
   }
 
-  function sceneSelectLODObjects(objects, camera) {
+  function sceneSelectLODObjects(objects, camera, state = null) {
     const source = Array.isArray(objects) ? objects : [];
     if (!source.length) {
       return source;
@@ -6060,19 +6084,43 @@
       return source;
     }
     const selected = plain.slice();
-    for (const levels of groups.values()) {
+    for (const [groupName, levels] of groups.entries()) {
       const candidates = [];
+      let hysteresis = 0;
       for (const entries of levels.values()) {
         if (entries.length) {
-          candidates.push(entries[0]);
+          const entry = entries[0];
+          candidates.push(entry);
+          const h = sceneNumber(entry && entry.lodHysteresis, 0);
+          if (h > hysteresis) hysteresis = h;
         }
       }
       const distance = sceneLODDistance(candidates[0], camera);
       // Outside every band the group shows nothing here: that level holds only
       // other node kinds. Nearer than the first level still shows it.
       const first = candidates[0];
-      const active = sceneLODLevelActive(candidates, distance)
-        || (!sceneNumber(first.lodLevel, 0) && distance < sceneNumber(first.lodMinDistance, 0) ? first : null);
+      let active = null;
+      if (state && hysteresis > 0 && state.has(groupName)) {
+        const prevLevel = state.get(groupName);
+        if (prevLevel >= 0) {
+          const prevEntries = levels.get(prevLevel);
+          const prevEntry = prevEntries && prevEntries.length ? prevEntries[0] : null;
+          if (prevEntry) {
+            const minDistance = Math.max(0, sceneNumber(prevEntry.lodMinDistance, 0));
+            const maxDistance = Math.max(0, sceneNumber(prevEntry.lodMaxDistance, 0));
+            if (distance + 0.0001 >= minDistance - hysteresis && (!(maxDistance > 0) || distance < maxDistance + hysteresis)) {
+              active = prevEntry;
+            }
+          }
+        }
+      }
+      if (!active) {
+        active = sceneLODLevelActive(candidates, distance)
+          || (!sceneNumber(first.lodLevel, 0) && distance < sceneNumber(first.lodMinDistance, 0) ? first : null);
+      }
+      if (state && hysteresis > 0) {
+        state.set(groupName, active ? Math.max(0, Math.floor(sceneNumber(active.lodLevel, 0))) : -1);
+      }
       const activeEntries = active && levels.get(Math.max(0, Math.floor(sceneNumber(active.lodLevel, 0))));
       if (activeEntries && activeEntries.length) {
         selected.push.apply(selected, activeEntries);
@@ -6335,11 +6383,21 @@
     sceneBeginWorldBakedGeometryCacheBundle();
     // Level-of-detail bands of records that are not meshes (terrain.ts).
     const bands = window.__gosx_scene3d_terrain_api?.bands;
+    const bandStateFor = (kind) => {
+      if (!hierarchyState) return null;
+      const all = hierarchyState._lodBandStates || (hierarchyState._lodBandStates = Object.create(null));
+      return all[kind] || (all[kind] = new Map());
+    };
     let banded = false;
     if (bands) {
       const eye = sceneRenderCamera(camera);
       banded = [labels, sprites, html, lights].some(list => list?.some(record => record.lodGroup));
-      [labels, sprites, html, lights, points, computeParticles] = [labels, sprites, html, lights, points, computeParticles].map(list => bands(list, eye));
+      labels = bands(labels, eye, bandStateFor("labels"));
+      sprites = bands(sprites, eye, bandStateFor("sprites"));
+      html = bands(html, eye, bandStateFor("html"));
+      lights = bands(lights, eye, bandStateFor("lights"));
+      points = bands(points, eye, bandStateFor("points"));
+      computeParticles = bands(computeParticles, eye, bandStateFor("computeParticles"));
     }
     const resolvedEnvironment = sceneResolveLightingEnvironment(environment, Array.isArray(lights) && lights.length > 0);
     const renderCamera = sceneRenderCamera(camera);
@@ -6465,7 +6523,7 @@
     // Crowd agents leave the per-object walk here and return as one record
     // per batch after the ordinary objects.
     const sceneObjects = bundle.crowdBatchesEnabled ? sceneCrowdBatchPartition(bundle, objects, timeSeconds, hierarchy, hierarchyState && hierarchyState.objects) : objects;
-    const selectedObjects = sceneSelectLODObjects(sceneObjects, renderCamera);
+    const selectedObjects = sceneSelectLODObjects(sceneObjects, renderCamera, bandStateFor("objects"));
     // Ordinary opaque meshes that share geometry and material leave the
     // per-object walk here and return as instanced records below.
     const objectBatches = sceneObjectBatchPartition(bundle, materialLookup, selectedObjects, hierarchyState, retention, resolvedEnvironment, timeSeconds, camera, width, height);
@@ -6489,7 +6547,7 @@
     for (const entry of html || []) {
       appendSceneHTMLToBundle(bundle, materialLookup, camera, width, height, entry, timeSeconds);
     }
-    appendSceneInstancedMeshesToBundle(bundle, materialLookup, (window.__gosx_scene3d_terrain_api?.bands(instancedMeshes, renderCamera) || instancedMeshes), objects, timeSeconds, hierarchy,
+    appendSceneInstancedMeshesToBundle(bundle, materialLookup, (window.__gosx_scene3d_terrain_api?.bands(instancedMeshes, renderCamera, bandStateFor("instancedMeshes")) || instancedMeshes), objects, timeSeconds, hierarchy,
       { camera: renderCamera, width, height, lights: bundle.lights, environment: resolvedEnvironment });
     if (objectBatches) {
       for (const entry of objectBatches.entries) bundle.instancedMeshes.push(entry);
@@ -8025,7 +8083,7 @@
         static: Boolean(object.static),
         castShadow: Boolean(object.castShadow),
         receiveShadow: Boolean(object.receiveShadow),
-        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
+        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder, overlayBias: object.overlayBias,
         bounds: bounds || SCENE_ZERO_BOUNDS,
         depthNear: depth.near,
         depthFar: depth.far,
@@ -8553,7 +8611,7 @@
         receiveShadow: Boolean(object.receiveShadow),
         staticShadow: object.staticShadow === true,
         planarReflection: object.planarReflection !== false,
-        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
+        depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder, overlayBias: object.overlayBias,
         bounds: bounds,
         depthNear: 0,
         depthFar: 0,
@@ -8603,7 +8661,7 @@
           receiveShadow: Boolean(object.receiveShadow),
           staticShadow: object.staticShadow === true,
           planarReflection: object.planarReflection !== false,
-          depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
+          depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder, overlayBias: object.overlayBias,
           bounds,
           depthNear: depth.near,
           depthFar: depth.far,
@@ -8847,7 +8905,7 @@
       receiveShadow: Boolean(object.receiveShadow),
       staticShadow: object.staticShadow === true,
       planarReflection: object.planarReflection !== false,
-      depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder,
+      depthWrite: object.depthWrite, overlay: object.overlay, overlayOrder: object.overlayOrder, overlayBias: object.overlayBias,
       bounds: bounds,
       // These bounds cover the emitted world-space triangle soup. Consumers
       // can round its extrema to Float32 instead of rescanning every vertex.
@@ -9546,6 +9604,7 @@
     sceneOverlaySteps: typeof sceneOverlaySteps === "function" ? sceneOverlaySteps : undefined,
     sceneInstancedPassMatches: typeof sceneInstancedPassMatches === "function" ? sceneInstancedPassMatches : undefined,
     sceneOverlayBias: typeof sceneOverlayBias === "function" ? sceneOverlayBias : undefined,
+    sceneNormalizeOverlayBias: typeof sceneNormalizeOverlayBias === "function" ? sceneNormalizeOverlayBias : undefined,
     sceneTransmissionPublish: typeof sceneTransmissionPublish === "function" ? sceneTransmissionPublish : undefined,
     sceneTransmissionMaterial: typeof sceneTransmissionMaterial === "function" ? sceneTransmissionMaterial : undefined,
     sceneTransmissionPresent: typeof sceneTransmissionPresent === "function" ? sceneTransmissionPresent : undefined,

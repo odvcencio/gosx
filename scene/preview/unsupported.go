@@ -89,7 +89,7 @@ var instanceMaterialFields = fieldTable{
 var objectFields = fieldTable{
 	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow ReceiveShadow Vertices Points LineSegments " +
 		"SpinX SpinY SpinZ ShiftX ShiftY ShiftZ DriftSpeed DriftPhase Visible LODGroup LODLevel LODMinDistance LODMaxDistance Selected OutlineColor OutlineWidth Overlay OverlayOrder",
-	ignored: "PlanarReflection Detail " +
+	ignored: "PlanarReflection Detail OverlayBias LODHysteresis " +
 		"Transition InState OutState Live",
 	// geometryDiagnostic names a mesh with referenced vertices.
 	elsewhere: "VerticesURL",
@@ -99,7 +99,7 @@ var objectFields = fieldTable{
 var instanceFields = fieldTable{
 	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow ReceiveShadow Colors Vertices Points LineSegments " +
 		"X Y Z LODGroup LODLevel LODMinDistance LODMaxDistance Overlay OverlayOrder Wind",
-	ignored: "Attributes Detail " +
+	ignored: "Attributes Detail OverlayBias LODHysteresis " +
 		"Transition InState OutState Live CullKernelWGSL",
 	elsewhere: "VerticesURL",
 	// PreviewTransforms is an early copy of Transforms.
@@ -114,7 +114,7 @@ var pointFields = fieldTable{
 		"PositionStride Generator LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter",
 	ignored: "CustomVertex CustomFragment CustomVertexWGSL CustomFragmentWGSL CustomVertexRef CustomFragmentRef " +
 		"CustomVertexWGSLRef CustomFragmentWGSLRef SpecularFragmentGLSL SpecularFragmentWGSL SpecularFragmentGLSLRef " +
-		"SpecularFragmentWGSLRef Transition InState OutState Live",
+		"SpecularFragmentWGSLRef LODHysteresis Transition InState OutState Live",
 	elsewhere: "CustomUniforms ShaderBackend ShaderLayout",
 	inert:     "PreviewPositions PreviewSizes ShaderSource ShaderSourceFiles QualityGroup",
 }
@@ -124,14 +124,14 @@ var pointFields = fieldTable{
 var spriteFields = fieldTable{
 	drawn: "ParentNode ID Src X Y Z Priority ShiftX ShiftY ShiftZ DriftSpeed DriftPhase Width Height Scale Opacity " +
 		"OffsetX OffsetY AnchorX AnchorY Occlude Fit LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter",
-	ignored: "ClassName Transition InState OutState Live",
+	ignored: "ClassName LODHysteresis Transition InState OutState Live",
 }
 
 var labelFields = fieldTable{
 	drawn: "ParentNode ID Text X Y Z Priority ShiftX ShiftY ShiftZ DriftSpeed DriftPhase MaxWidth MaxLines Overflow Font " +
 		"LineHeight Color Background BorderColor OffsetX OffsetY AnchorX AnchorY Collision Occlude WhiteSpace TextAlign " +
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter",
-	ignored: "ClassName Transition InState OutState Live",
+	ignored: "ClassName LODHysteresis Transition InState OutState Live",
 }
 
 // modelFields holds the fields that ModelIR adds to ObjectIR. appendModel passes
@@ -160,7 +160,7 @@ var modelInstanceFields = fieldTable{
 var lightFields = fieldTable{
 	drawn: "ParentNode ID Kind Color GroundColor Intensity X Y Z DirectionX DirectionY DirectionZ Angle Penumbra Range Decay Width Height Coefficients " +
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter",
-	ignored: "ShadowCascades ShadowDistance " +
+	ignored: "ShadowCascades ShadowDistance LODHysteresis " +
 		"Transition InState OutState Live",
 	// countShadowRequests reports what the shadow of a light leaves out.
 	elsewhere: "CastShadow ShadowBias ShadowSize ShadowSoftness",

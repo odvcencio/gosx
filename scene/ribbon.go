@@ -69,6 +69,10 @@ type Ribbon struct {
 	// geometry. See OverlayMode. Overlay ribbons draw after ordinary ribbons.
 	Overlay      OverlayMode
 	OverlayOrder int
+	// OverlayBias overrides the depth bias when Overlay is OverlayBias. Nil uses
+	// the engine default ({Slope: -2, Units: -2000}). Omitted when nil or when
+	// Overlay is not OverlayBias.
+	OverlayBias *OverlayDepthBias
 }
 
 func (Ribbon) sceneNode() {}
@@ -88,8 +92,9 @@ type RibbonIR struct {
 	Color     string  `json:"color,omitempty"`
 	Blend     string  `json:"blend,omitempty"`
 
-	Overlay      string `json:"overlay,omitempty"`
-	OverlayOrder int    `json:"overlayOrder,omitempty"`
+	Overlay      string            `json:"overlay,omitempty"`
+	OverlayOrder int               `json:"overlayOrder,omitempty"`
+	OverlayBias  *OverlayDepthBias `json:"overlayBias,omitempty"`
 }
 
 // EncodeRibbonPoints packs points as little-endian float32 x,y,z triples and
@@ -278,6 +283,7 @@ func ribbonIR(r Ribbon) (RibbonIR, bool) {
 	}
 	record.Overlay = normalizeOverlay(r.Overlay)
 	record.OverlayOrder = overlayOrderFor(record.Overlay, r.OverlayOrder)
+	record.OverlayBias = normalizeOverlayBias(record.Overlay, r.OverlayBias)
 	return record, true
 }
 
@@ -321,6 +327,9 @@ func (item RibbonIR) legacyProps() map[string]any {
 	setString(record, "blend", item.Blend)
 	setString(record, "overlay", item.Overlay)
 	setInt(record, "overlayOrder", item.OverlayOrder)
+	if bias := overlayBiasMap(item.OverlayBias); bias != nil {
+		record["overlayBias"] = bias
+	}
 	return record
 }
 

@@ -48,6 +48,10 @@ type Scatter struct {
 	Paths []ScatterPath
 	// CellSize is the side, in meters, of one LOD batch cell. Zero means 64.
 	CellSize float64
+	// LODHysteresis adds a symmetric distance margin (in meters) around band
+	// boundaries before switching away from the previously drawn level. Zero
+	// disables hysteresis.
+	LODHysteresis float64
 	// Species are placed independently, in order.
 	Species []ScatterSpecies
 }
@@ -456,6 +460,7 @@ func (l *graphLowerer) lowerScatter(s Scatter) {
 				record.LODLevel = band.level
 				record.LODMinDistance = band.min
 				record.LODMaxDistance = band.max
+				record.LODHysteresis = normalizeLODHysteresis(s.LODHysteresis)
 				record.X, record.Y, record.Z = centerX, centerY, centerZ
 			}
 			if species.Wind > 0 {

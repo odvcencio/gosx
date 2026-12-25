@@ -87,3 +87,66 @@ func TestOverlayLowersOnRibbon(t *testing.T) {
 		t.Errorf("legacy props = %v", got)
 	}
 }
+
+func TestOverlayBiasConfigLowersAndClamps(t *testing.T) {
+	props := Props{Graph: NewGraph(
+		Mesh{ID: "custom", Geometry: CubeGeometry{Size: 1}, Material: FlatMaterial{}, Overlay: OverlayBias, OverlayBias: &OverlayDepthBias{Slope: -4.5, Units: -6000}},
+		Mesh{ID: "clamped", Geometry: CubeGeometry{Size: 1}, Material: FlatMaterial{}, Overlay: OverlayBias, OverlayBias: &OverlayDepthBias{Slope: -120, Units: 99999}},
+		Mesh{ID: "zeroed", Geometry: CubeGeometry{Size: 1}, Material: FlatMaterial{}, Overlay: OverlayBias, OverlayBias: &OverlayDepthBias{}},
+		Mesh{ID: "always-drops", Geometry: CubeGeometry{Size: 1}, Material: FlatMaterial{}, Overlay: OverlayAlways, OverlayBias: &OverlayDepthBias{Slope: -5, Units: -5000}},
+		Mesh{ID: "plain-drops", Geometry: CubeGeometry{Size: 1}, Material: FlatMaterial{}, OverlayBias: &OverlayDepthBias{Slope: -5, Units: -5000}},
+		InstancedMesh{ID: "inst", Count: 1, Geometry: CubeGeometry{Size: 1}, Material: FlatMaterial{}, Positions: []Vector3{{}}, Overlay: OverlayBias, OverlayBias: &OverlayDepthBias{Slope: -3, Units: -4000}},
+		Ribbon{ID: "rib", Overlay: OverlayBias, OverlayBias: &OverlayDepthBias{Slope: -1.5, Units: -800}, Points: []Vector3{{}, {X: 1}}},
+		Ribbon{ID: "rib-always", Overlay: OverlayAlways, OverlayBias: &OverlayDepthBias{Slope: -1.5, Units: -800}, Points: []Vector3{{}, {X: 1}}},
+	)}
+	ir := props.SceneIR()
+
+	want := map[string]*OverlayDepthBias{
+		"custom":       {Slope: -4.5, Units: -6000},
+		"clamped":      {Slope: -64, Units: 65536},
+		"zeroed":       {Slope: -2, Units: -2000},
+		"always-drops": nil,
+		"plain-drops":  nil,
+	}
+	for _, o := range ir.Objects {
+		w := want[o.ID]
+		if (o.OverlayBias == nil) != (w == nil) || (w != nil && *o.OverlayBias != *w) {
+			t.Errorf("object %s OverlayBias = %+v, want %+v", o.ID, o.OverlayBias, w)
+		}
+		legacy := o.legacyProps()
+		if _, has := legacy["overlayBias"]; has != (w != nil) {
+			t.Errorf("object %s legacy overlayBias present = %v, want %v", o.ID, has, w != nil)
+		}
+	}
+	if got := ir.InstancedMeshes[0].OverlayBias; got == nil || *got != (OverlayDepthBias{Slope: -3, Units: -4000}) {
+		t.Errorf("inst OverlayBias = %+v", got)
+	}
+	if _, has := ir.InstancedMeshes[0].legacyProps()["overlayBias"]; !has {
+		t.Error("inst legacy props missing overlayBias")
+	}
+	if got := ir.Ribbons[0].OverlayBias; got == nil || *got != (OverlayDepthBias{Slope: -1.5, Units: -800}) {
+		t.Errorf("rib OverlayBias = %+v", got)
+	}
+	if _, has := ir.Ribbons[0].legacyProps()["overlayBias"]; !has {
+		t.Error("rib legacy props missing overlayBias")
+	}
+	if ir.Ribbons[1].OverlayBias != nil {
+		t.Errorf("rib-always OverlayBias = %+v, want nil", ir.Ribbons[1].OverlayBias)
+	}
+
+	lm := LowerMesh(MeshElementProps{ID: "lm", Kind: "cube", Overlay: OverlayBias, OverlayBias: &OverlayDepthBias{Slope: 100, Units: -100000}})
+	if lm.Mesh.OverlayBias == nil || *lm.Mesh.OverlayBias != (OverlayDepthBias{Slope: 64, Units: -65536}) {
+		t.Errorf("LowerMesh OverlayBias = %+v", lm.Mesh.OverlayBias)
+	}
+	li := LowerInstancedMesh(InstancedMeshElementProps{ID: "li", Count: 1, Kind: "cube", Overlay: OverlayAlways, OverlayBias: &OverlayDepthBias{Slope: -3, Units: -3000}})
+	if li.InstancedMesh.OverlayBias != nil {
+		t.Errorf("LowerInstancedMesh OverlayAlways OverlayBias = %+v, want nil", li.InstancedMesh.OverlayBias)
+	}
+
+	wire, err := json.Marshal(Props{Graph: NewGraph(
+		Mesh{ID: "plain", Geometry: CubeGeometry{Size: 1}, Material: FlatMaterial{}, Overlay: OverlayBias},
+	)}.SceneIR())
+	if err != nil || strings.Contains(string(wire), "overlayBias") {
+		t.Fatalf("overlayBias leaked when nil: %s (%v)", wire, err)
+	}
+}

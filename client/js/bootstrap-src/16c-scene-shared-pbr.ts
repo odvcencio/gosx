@@ -1579,13 +1579,23 @@ return rad;
   // Both backends read the same bias so they agree on what "slightly
   // occluding" means: units are depth-buffer steps (2^-24 for a 24-bit buffer).
   const SCENE_OVERLAY_BIAS = { slope: -2, units: -2000 };
-  function sceneOverlayBias() { return SCENE_OVERLAY_BIAS; }
+  function sceneOverlayBias(obj) {
+    if (obj && typeof obj === "object" && obj.overlayBias && typeof obj.overlayBias === "object") {
+      return sceneNormalizeOverlayBias("bias", obj.overlayBias) || SCENE_OVERLAY_BIAS;
+    }
+    return SCENE_OVERLAY_BIAS;
+  }
 
   // WebGPU carries the overlay mode in the pipeline depth argument: the mode
-  // for an overlay object, the ordinary depth-write boolean otherwise.
+  // for an overlay object (with optional custom bias suffix), or the ordinary
+  // depth-write boolean otherwise.
   /** @param {*} obj @param {*} depthWrite */
   function sceneOverlayDepthState(obj, depthWrite) {
-    return sceneOverlayMode(obj) || depthWrite;
+    const mode = sceneOverlayMode(obj);
+    if (mode !== "bias") return mode || depthWrite;
+    const bias = sceneOverlayBias(obj);
+    if (bias.slope === SCENE_OVERLAY_BIAS.slope && bias.units === SCENE_OVERLAY_BIAS.units) return "bias";
+    return "bias:" + bias.slope + ":" + bias.units;
   }
 
   // True when a batch belongs to the pass being drawn. `only`, when set, names
@@ -1602,9 +1612,9 @@ return rad;
 
   // Orders overlay meshes and overlay instanced batches into draw steps.
   // Authored OverlayOrder wins; at a tie meshes draw before batches, then
-  // authored order. Neighbouring meshes with the same blend and depth mode
-  // share one step so they still draw as a single list. Returns a shared empty
-  // array when nothing overlays, so ordinary frames allocate nothing.
+  // authored order. Neighbouring meshes with the same blend, depth mode and
+  // bias share one step so they still draw as a single list. Returns a shared
+  // empty array when nothing overlays, so ordinary frames allocate nothing.
   /** @param {*} meshes @param {*} instanced @param {*} materials */
   function sceneOverlaySteps(meshes, instanced, materials) {
     const entries = [];
@@ -1623,9 +1633,11 @@ return rad;
       const object = entry.object;
       const blend = scenePBRObjectBlendPass(object, (materials || [])[object.materialIndex] || null);
       const mode = sceneOverlayMode(object);
+      const bias = mode === "bias" ? sceneOverlayBias(object) : null;
+      const biasKey = bias ? bias.slope + ":" + bias.units : "";
       const last = steps[steps.length - 1];
-      if (entry.group === 0 && last && last.objects && last.blend === blend && last.mode === mode) last.objects.push(object);
-      else steps.push(entry.group === 0 ? { blend, mode, objects: [object] } : { blend, mode, mesh: object });
+      if (entry.group === 0 && last && last.objects && last.blend === blend && last.mode === mode && last.biasKey === biasKey) last.objects.push(object);
+      else steps.push(entry.group === 0 ? { blend, mode, bias, biasKey, objects: [object] } : { blend, mode, bias, biasKey, mesh: object });
     }
     return steps;
   }

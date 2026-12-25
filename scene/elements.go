@@ -39,6 +39,7 @@ type MeshElementProps struct {
 	ReceiveShadow      bool
 	Overlay            OverlayMode
 	OverlayOrder       int
+	OverlayBias        *OverlayDepthBias
 	PlanarReflection   *bool
 	StaticShadow       bool
 	Pickable           *bool
@@ -95,6 +96,7 @@ type InstancedMeshElementProps struct {
 	ReceiveShadow   bool
 	Overlay         OverlayMode
 	OverlayOrder    int
+	OverlayBias     *OverlayDepthBias
 }
 
 type ComputeParticlesElementProps struct {
@@ -167,6 +169,7 @@ func LowerMesh(props MeshElementProps) IRNode {
 			ReceiveShadow:      props.ReceiveShadow,
 			Overlay:            normalizeOverlay(props.Overlay),
 			OverlayOrder:       overlayOrderFor(normalizeOverlay(props.Overlay), props.OverlayOrder),
+			OverlayBias:        normalizeOverlayBias(normalizeOverlay(props.Overlay), props.OverlayBias),
 			PlanarReflection:   props.PlanarReflection,
 			StaticShadow:       props.StaticShadow,
 			Pickable:           props.Pickable,
@@ -233,6 +236,7 @@ func LowerInstancedMesh(props InstancedMeshElementProps) IRNode {
 			ReceiveShadow:   props.ReceiveShadow,
 			Overlay:         normalizeOverlay(props.Overlay),
 			OverlayOrder:    overlayOrderFor(normalizeOverlay(props.Overlay), props.OverlayOrder),
+			OverlayBias:     normalizeOverlayBias(normalizeOverlay(props.Overlay), props.OverlayBias),
 			DoubleSided:     props.DoubleSided,
 		},
 	}

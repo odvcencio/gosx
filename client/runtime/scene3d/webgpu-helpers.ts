@@ -1342,6 +1342,9 @@
     return device.createBindGroupLayout({ label: "gosx-selena-material", entries: entries });
   }
 
+  function selenaDepthWriteKey(dw: any): string { return dw === "always" || dw === "bias" || (typeof dw === "string" && dw.indexOf("bias:") === 0) ? dw : dw ? "1" : "0"; }
+  function selenaPipelineMemoMatchesBase(m: any, dev: any, sel: boolean, bm: any, dw: any): boolean { return !!(m && m.device === dev && m.specular === sel && m.blendMode === bm && m.depthWrite === dw); }
+  function selenaPipelineMemoMatchesTarget(m: any, fmt: any, sc: number, cm: string, ff: string, ds: boolean): boolean { return m.targetFormat === fmt && m.sampleCount === sc && m.cullMode === cm && m.frontFace === ff && m.depthStencil === ds; }
   function getSelenaPipeline(pipeState: any, selenaState: any, device: any, material: any, blendMode: any, depthWrite: any, options?: any) {
     if (!sceneWebGPUIsSelenaMaterial(material)) return null;
     var pipelineTargetFormat = options && options.targetFormat ? options.targetFormat : pipeState.targetFormat;
@@ -1387,18 +1390,7 @@
     // samples) cheaply so a material drawn in two passes still resolves
     // correctly; only when they differ do we fall through to the key build.
     var memo = material._gosxWGPUSelenaResource;
-    if (
-      memo && memo.device === device && memo.specular === selective &&
-      memo.blendMode === blendMode &&
-      memo.depthWrite === depthWrite &&
-      memo.targetFormat === pipelineTargetFormat &&
-      memo.sampleCount === pipelineSampleCount &&
-      memo.cullMode === pipelineCullMode &&
-      memo.frontFace === pipelineFrontFace &&
-      memo.depthStencil === pipelineDepthStencil
-    ) {
-      return memo.failed ? null : memo.resource;
-    }
+    if (selenaPipelineMemoMatchesBase(memo, device, selective, blendMode, depthWrite) && selenaPipelineMemoMatchesTarget(memo, pipelineTargetFormat, pipelineSampleCount, pipelineCullMode, pipelineFrontFace, pipelineDepthStencil)) return memo.failed ? null : memo.resource;
     var layout = sceneSelenaMaterialLayout(material);
     var shader = selective ? material.specularFragmentWGSL : sceneSelenaWGSLSource(material);
     // Cache key = the pipeline's actual inputs (shader source + binding
@@ -1412,7 +1404,7 @@
       shader,
       JSON.stringify(layout),
       blendMode,
-      depthWrite === "always" || depthWrite === "bias" ? depthWrite : depthWrite ? "1" : "0",
+      selenaDepthWriteKey(depthWrite),
       pipelineTargetFormat,
       pipelineSampleCount,
       pipelineCullMode,
