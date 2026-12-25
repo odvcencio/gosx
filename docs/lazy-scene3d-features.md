@@ -260,7 +260,7 @@ but coarse after the first 100 KB or so of geometry, and sharpens while more of
 the file loads. Of a big file, only the parts that the picture needs are loaded,
 if the server answers range requests. `CacheBytes` limits the graphics memory
 for them. If the mesh has UVs, it shows the color, normal, roughness, metalness,
-occlusion and glow maps of its material. See
+occlusion and glow maps of its materials. See
 [large-asset streaming](scene3d-streaming.md). Keep ordinary geometry for
 devices that use forward rendering.
 

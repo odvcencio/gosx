@@ -7,7 +7,7 @@ type VisBufferTextureTableMode = "none" | "array" | "bindless";
 type VisBufferMDIMode = "multi-draw-indirect" | "indexed-indirect-loop" | "compact-indirect";
 
 interface VisBufferShadeOptions {
-  samples?: number; maps?: boolean; // for MapShading of cluster-material-wgpu.mts
+  samples?: number; maps?: boolean; tiles?: boolean; // for MapShading of cluster-material-wgpu.mts
   textureTable?: boolean;
   bindlessTextures?: boolean;
   textureTableMode?: VisBufferTextureTableMode;
@@ -511,7 +511,7 @@ interface VisBufferController {
   function wgpuVisBufferShadeCS(opts?: VisBufferShadeOptions): string {
     const texMode = visBufferResolveShadeTextureTableMode(opts);
     const bindlessCount = Math.max(1, Math.floor(opts?.textureTableSize || 64));
-    const tex = opts?.maps ? getGPUSceneAPI().mapSnippets() : visBufferShadeTextureSnippets(texMode, bindlessCount);
+    const tex = opts?.maps ? getGPUSceneAPI().mapSnippets(opts.tiles) : visBufferShadeTextureSnippets(texMode, bindlessCount);
     // A hierarchy asset has full floats in the last two words of a vertex.
     const uvOf = (v: number) => opts?.maps ? `bitcast<vec2f>(vec2u(v${v}.colorRGBA, v${v}.materialId))` : `unpack2x16float(v${v}.uvHalf)`;
     const samples = opts?.samples === 4 ? 4 : 1;
@@ -597,9 +597,15 @@ interface VisBufferController {
       `    var colors: array<vec4f, ${samples}>;`,
       "    var normalRoughness = vec4f(0.0, 1.0, 0.0, 1.0);",
       "    var described = false;",
+      `    var tells = ${tex.background ?? "true"};`, // this pass writes the pixel's normal
       `    for (var s = 1; s < ${samples}; s++) { if (any(textureLoad(visTex, px, s) != textureLoad(visTex, px, 0))) { vbEdgePixel = true; } }`,
       `    for (var s = 0; s < ${samples}; s++) {`,
       "        let vis = textureLoad(visTex, px, s);",
+      "        let front = !described && vbCluster(vis) != 0xffffffffu;",
+      `        let own = ${tex.own ?? "true"};`,
+      "        if (front) { described = true; tells = own; }",
+      "        seen[s] = vis;",
+      "        if (!own) { continue; }",
       "        var found = -1;",
       "        for (var t = 0; t < s; t++) { if (all(seen[t] == vis)) { found = t; } }",
       "        if (found >= 0) {",
@@ -607,19 +613,14 @@ interface VisBufferController {
       "        } else {",
       "            let surface = shadeSurface(vis, gid.xy, textureDimensions(visTex));",
       "            colors[s] = surface.color;",
-      "            if (!described && vbCluster(vis) != 0xffffffffu) { normalRoughness = surface.normalRoughness; described = true; }",
+      "            if (front) { normalRoughness = surface.normalRoughness; }",
       "        }",
-      "        seen[s] = vis;",
       "        textureStore(outColor, px, s, colors[s]);",
       "    }",
-      "    textureStore(outNormalRoughness, px, normalRoughness);",
+      "    if (tells) { textureStore(outNormalRoughness, px, normalRoughness); }",
       "}",
-      "@compute @workgroup_size(8, 8, 1)",
-      "fn shadeVisBuffer(@builtin(global_invocation_id) gid: vec3u) {",
-      "    let dim = textureDimensions(visTex);",
-      "    if (gid.x >= dim.x || gid.y >= dim.y) { return; }",
-      "    shadePixel(gid);",
-      "}",
+      tex.entry ?? "@compute @workgroup_size(8, 8, 1)\n" +
+        "fn shadeVisBuffer(@builtin(global_invocation_id) gid: vec3u) { if (all(gid.xy < textureDimensions(visTex))) { shadePixel(gid); } }",
     ].join("\n");
   }
 
@@ -727,7 +728,7 @@ function visBufferShadeTextureSnippets(texMode: VisBufferTextureTableMode, bindl
   texHelpers: string[];
   normalLine: string;
   tbnLines: string[];
-  materialLines: string[];
+  materialLines: string[]; own?: string; background?: string; entry?: string;
 } {
   const hasTexTable = texMode !== "none";
   const texBindings = texMode === "bindless"
@@ -1374,15 +1375,13 @@ function visBufferDropMapShading(st: any): void {
   st.mapShading = null;
 }
 
-// The pipeline for the asset's material maps, once one of them has loaded.
+// The pipelines for the maps of the asset's materials, once one of them has loaded.
 function visBufferMapShading(st: any, device: any, frame: VisBufferFrameInput, api: any): any {
-  if (!frame.maps) {
-    visBufferDropMapShading(st);
-    return null;
-  }
-  if (!st.mapShading) {
-    const { MapShading } = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
-    st.mapShading = new MapShading(device, st.labelPrefix, st.shadeLayout, api.wgpuVisBufferShadeCS({ samples: st.samples, maps: true }));
+  const tiles = frame.maps?.named > 1;
+  if (!frame.maps || st.mapShading?.tiled !== tiles) visBufferDropMapShading(st);
+  if (frame.maps && !st.mapShading) {
+    const { MapShading, WGSL_GPU_SCENE_STRUCTS: structs } = (window as any).__gosx_scene3d_gpu_scene_wgpu_api;
+    st.mapShading = new MapShading(device, st.labelPrefix, st.shadeLayout, api.wgpuVisBufferShadeCS({ samples: st.samples, maps: true, tiles }), tiles ? { structs, samples: st.samples } : undefined);
   }
   return st.mapShading;
 }
@@ -1762,7 +1761,7 @@ function visBufferEncodeShadePass(opts: {
   const entries = () => visBufferShadeEntries(st, bufs, activeShadowView);
   const mapped = visBufferMapShading(st, device, frame, api);
   const table = mapped ? null : visBufferShadeTextureTable(st, device, encoder, frame, textureTableMode, api);
-  let shadePipeline = mapped ? mapped.pipeline : st.shadePipeline;
+  let shadePipeline = st.shadePipeline;
   let shadeBG: any;
   if (table) {
     shadePipeline = st.shadeTexPipeline;
@@ -1775,15 +1774,19 @@ function visBufferEncodeShadePass(opts: {
     st.textureTableMode = "none";
     if (textureTableMode !== "none") st.textureTableFallbackFrames++;
   }
+  const picture = { ...bufs, visView: st.visViewObj, width: st.curW, height: st.curH };
+  mapped?.prepare(encoder, frame.maps, picture);
   const shadeDesc: Record<string, unknown> = { label: st.labelPrefix + "deferred-pbr" };
   if (frame.timestampWrites && !frame.inlineTiming) shadeDesc.timestampWrites = frame.timestampWrites;
   const shadePass = encoder.beginComputePass(shadeDesc);
   st.classifiedMaterials = st.classifiedTiles = st.indirectMaterialPasses = 0;
   const tiled = table || mapped ? null : visBufferTileShading(st, device, frame, entries);
-  shadePass.setPipeline(tiled ? tiled.background : shadePipeline);
-  shadePass.setBindGroup(0, tiled ? tiled.bindGroup() : shadeBG);
-  if (mapped) shadePass.setBindGroup(1, mapped.group(frame.maps));
-  shadePass.dispatchWorkgroups(Math.ceil(st.curW / 8), Math.ceil(st.curH / 8), 1);
+  if (mapped) st.indirectMaterialPasses = mapped.shade(shadePass, shadeBG, frame.maps, picture);
+  else {
+    shadePass.setPipeline(tiled ? tiled.background : shadePipeline);
+    shadePass.setBindGroup(0, tiled ? tiled.bindGroup() : shadeBG);
+    shadePass.dispatchWorkgroups(Math.ceil(st.curW / 8), Math.ceil(st.curH / 8), 1);
+  }
   shadePass.end();
   if (tiled) tiled.shade(encoder, bufs);
 }
@@ -2382,12 +2385,10 @@ function visBufferPalette(ctx: any): any[] | undefined {
   return own ? own.map((window as any).__gosx_scene3d_api.sceneObjectMaterialProfile) : ctx.materials || ctx.bundle?.materials;
 }
 
-// The maps of a hierarchy asset's material. Every cluster names that material.
+// The maps of a hierarchy asset's materials.
 function visBufferMaterialMaps(ctx: any): any {
   const clusters: Uint8Array | undefined = ctx.uploadInput?.hierarchy?.meshlets;
-  if (!clusters) return null;
-  const material = new DataView(clusters.buffer, clusters.byteOffset).getUint32(40, true);
-  return (window as any).__gosx_scene3d_gpu_scene_wgpu_api.materialMaps(ctx.maps, visBufferPalette(ctx), material);
+  return clusters ? (window as any).__gosx_scene3d_gpu_scene_wgpu_api.assetMaps(ctx.maps, visBufferPalette(ctx), clusters) : null;
 }
 
 // Every cascade of the renderer's shadow maps that was drawn earlier this frame.

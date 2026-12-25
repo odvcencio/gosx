@@ -8,7 +8,7 @@ import { hierarchyAsset } from "./scene3d-hierarchy-asset.mts";
 import type { NewPages } from "../runtime/scene3d/cluster-shadow-pages-wgpu.mts";
 import type { ShadowMap } from "../runtime/scene3d/cluster-shadows-wgpu.mts";
 
-const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts",
+const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-tiles-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts",
   "cluster-shadows-wgpu.mts", "cluster-shadow-pages-wgpu.mts", "sw-raster-wgpu.mts", "vsm-casters-wgpu.mts", "vsm-wgpu.ts", "visbuffer-wgpu.ts"];
 
 // A level that shows x and z from -8 to 8, z downwards.

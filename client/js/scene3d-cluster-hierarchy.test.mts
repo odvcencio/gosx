@@ -8,7 +8,7 @@ import { add, hierarchyAsset, layoutOf, treeLevels } from "./scene3d-hierarchy-a
 import type { HierarchyPage } from "../runtime/scene3d/cluster-pages-wgpu.mts";
 import type { Bounds } from "../runtime/scene3d/cluster-shadows-wgpu.mts";
 
-const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
+const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-tiles-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
 
 const LEAF = 0x80000000, CLOSED = 0x80000000;
 
@@ -426,27 +426,34 @@ test("thousands of copies are uploaded once and drawn with two draw calls", () =
 // The URL of each map that a material has, by its property.
 type MaterialMapURLs = Record<string, string>;
 
-test("an asset is shaded with the maps of its own material while it has some", () => {
+test("an asset is shaded with the maps of its own materials while they have some", () => {
   const { gpuScene, render, calls, device } = loadVisBuffer(FILES);
   const pipelines: string[] = [], create = device.createComputePipeline;
   device.createComputePipeline = (d: { label: string }) => { pipelines.push(d.label); return create(d); };
-  const asset = hierarchyAsset([2]);
-  new DataView(asset.buffer).setUint32(layoutOf(2, 2, 1).clusters + 40, 1, true); // material 1
-  const uploadInput = gpuScene.decodeDAG(asset, [{}, {}]);
+  const asset = hierarchyAsset([3]), clusters = layoutOf(3, 2, 1).clusters;
+  [1, 3, 1].forEach((material, i) => new DataView(asset.buffer).setUint32(clusters + i * 48 + 40, material, true));
+  const uploadInput = gpuScene.decodeDAG(asset, [{}, {}, {}, {}]);
   // The engine leaves two slots null for a material with an ORM map; none here has one.
   const maps = { slots: ["texture", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "occlusionMap"].map((prop, index) => ({ prop, index })),
     fill: (material: MaterialMapURLs, loaded: Uint32Array, slots: ({ prop: string; index: number } | null)[], _: number, views: object[], samplers: object[]) => slots.forEach((slot, i) => {
       loaded[slot!.index] = Number(Boolean(material[slot!.prop])); views[i] = samplers[i] = maps;
     }) };
   const frame = (...materials: MaterialMapURLs[]) => {
-    assert.equal(render({ materials }, {}, { uploadInput, maps }).rendered, true);
-    return calls.buffers.filter((b) => b.label.endsWith("maps") && !b.destroyed).length;
+    const result = render({ materials }, {}, { uploadInput, maps });
+    assert.equal(result.rendered, true);
+    return [calls.buffers.filter((b) => b.label.endsWith("maps") && !b.destroyed).length, result.controller.stats().indirectMaterialPasses];
   };
-  assert.equal(frame({ texture: "/a.png" }, {}), 0, "the map of another material");
-  assert.equal(frame({}, { texture: "/a.png" }), 1);
-  assert.equal(frame({}, { normalMap: "/b.png" }), 1);
-  assert.equal(pipelines.filter((label) => /shade-maps/.test(label)).length, 1);
-  assert.equal(frame({}, {}), 0);
+  const built = () => pipelines.filter((label) => /shade-maps|material-tiles/.test(label)).length;
+  const a = { texture: "/a.png" }, b = { normalMap: "/b.png" };
+  assert.deepEqual(frame(a, {}, a, {}), [0, 0], "the maps of other materials");
+  assert.deepEqual(frame({}, a, a, {}), [1, 0], "one pass over the whole picture");
+  assert.deepEqual(frame({}, {}, a, b), [1, 0]);
+  assert.equal(built(), 1);
+  assert.deepEqual(frame({}, a, {}, b), [3, 3], "a pass for each, and one for all that has no maps");
+  assert.deepEqual(frame({}, b, {}, a), [3, 3]);
+  assert.equal(built(), 3);
+  assert.deepEqual(frame({}, {}, {}, {}), [0, 0]);
+  assert.deepEqual(calls.buffers.filter((made) => /material-(tile|slots)/.test(made.label) && !made.destroyed), []);
 });
 
 test("the walk's buffers go when the scene has no hierarchy any more", () => {
