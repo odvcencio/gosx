@@ -36,6 +36,9 @@ func TestDefaultBudgetFileProfilesResolveAndAssertionsEvaluate(t *testing.T) {
 
 	for name, profile := range budget.Profiles {
 		t.Run("profile/"+name, func(t *testing.T) {
+			if _, err := NormalizeBackend(profile.Backend); err != nil {
+				t.Errorf("profile %q invalid backend: %v", name, err)
+			}
 			if len(profile.Assertions) == 0 {
 				t.Fatalf("profile %q has no assertions", name)
 			}

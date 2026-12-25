@@ -9,15 +9,21 @@ func TestInterspersedPerfArgsMovesFlagsBeforeURLs(t *testing.T) {
 	got := interspersedPerfArgs([]string{
 		"http://localhost:3000/",
 		"--mobile", "pixel7",
+		"--backend", "webgpu",
+		"--recovery-retries", "2",
 		"http://localhost:3000/scene",
 		"--throttle=4",
 		"--coverage",
+		"--fail-on-inconclusive",
 		"--budget", "perf-budget.json",
 	})
 	want := []string{
 		"--mobile", "pixel7",
+		"--backend", "webgpu",
+		"--recovery-retries", "2",
 		"--throttle=4",
 		"--coverage",
+		"--fail-on-inconclusive",
 		"--budget", "perf-budget.json",
 		"http://localhost:3000/",
 		"http://localhost:3000/scene",

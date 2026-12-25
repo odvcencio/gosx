@@ -48,12 +48,33 @@ func cmdPerf() {
 	fs.Var(&asserts, "assert", "assertion expression (repeatable)")
 	budgetPath := fs.String("budget", "", "perf budget JSON to evaluate after profiling")
 	budgetProfile := fs.String("budget-profile", "", "budget profile to apply to every page")
+	backend := fs.String("backend", "", "pin Scene3D renderer backend: webgpu | webgl")
+	failOnInconclusive := fs.Bool("fail-on-inconclusive", false, "with --budget, fail instead of passing when renderer recovery leaves a page inconclusive")
+	recoveryRetries := fs.Int("recovery-retries", 0, "with --budget, maximum fresh-browser retries after renderer recovery (0 means the default of 2)")
 	timingSamples := fs.Int("timing-samples", 0, "with --budget, measure each route this many times and gate load timings (lcp, tbt, ttfb, ...) on the median; 0 means the default of 3, 1 means a single sample")
 	fs.Parse(interspersedPerfArgs(os.Args[2:]))
 
 	urls := fs.Args()
 	if len(urls) == 0 {
 		fatal("usage: gosx perf <url> [url...] [flags]")
+	}
+
+	normalizedBackend, err := perf.NormalizeBackend(*backend)
+	if err != nil {
+		fatal("gosx perf: %v", err)
+	}
+
+	var budget *perf.BudgetFile
+	var routeBackends map[string]string
+	if strings.TrimSpace(*budgetPath) != "" {
+		budget, err = perf.LoadBudgetFile(*budgetPath)
+		if err != nil {
+			fatal("gosx perf: load budget: %v", err)
+		}
+		routeBackends, err = perf.ResolveRouteBackends(budget, urls, *budgetProfile, normalizedBackend)
+		if err != nil {
+			fatal("gosx perf: budget: %v", err)
+		}
 	}
 
 	scenario := &perf.Scenario{
@@ -66,6 +87,9 @@ func cmdPerf() {
 		TracePath:        *trace,
 		CPUThrottle:      *throttle,
 		MobileName:       *mobile,
+		Backend:          normalizedBackend,
+		RouteBackends:    routeBackends,
+		RecoveryRetries:  *recoveryRetries,
 		Coverage:         *coverage,
 		HeapSnapshotPath: *heapSnap,
 	}
@@ -153,12 +177,10 @@ func cmdPerf() {
 		}
 	}
 
-	if strings.TrimSpace(*budgetPath) != "" {
-		budget, err := perf.LoadBudgetFile(*budgetPath)
-		if err != nil {
-			fatal("gosx perf: load budget: %v", err)
-		}
-		result, err := perf.EvaluateBudget(report, budget, *budgetProfile)
+	if budget != nil {
+		result, err := perf.EvaluateBudgetWithOptions(report, budget, *budgetProfile, perf.BudgetEvalOptions{
+			FailOnInconclusive: *failOnInconclusive,
+		})
 		if err != nil {
 			fatal("gosx perf: budget: %v", err)
 		}
@@ -256,11 +278,12 @@ func cmdPerfCompare() {
 func cmdPerfBudget() {
 	fs := flag.NewFlagSet("perf budget", flag.ExitOnError)
 	profile := fs.String("profile", "", "budget profile to apply to every page, ignoring route mappings")
+	failOnInconclusive := fs.Bool("fail-on-inconclusive", false, "fail instead of passing when renderer recovery leaves a page inconclusive")
 	jsonOut := fs.Bool("json", false, "output as JSON")
 	fs.Parse(os.Args[3:])
 
 	if fs.NArg() != 2 {
-		fatal("usage: gosx perf budget <report.json> <budget.json> [--profile name] [--json]")
+		fatal("usage: gosx perf budget <report.json> <budget.json> [--profile name] [--fail-on-inconclusive] [--json]")
 	}
 
 	report, err := perf.LoadReport(fs.Arg(0))
@@ -272,7 +295,9 @@ func cmdPerfBudget() {
 		fatal("gosx perf budget: load budget: %v", err)
 	}
 
-	result, err := perf.EvaluateBudget(report, budget, *profile)
+	result, err := perf.EvaluateBudgetWithOptions(report, budget, *profile, perf.BudgetEvalOptions{
+		FailOnInconclusive: *failOnInconclusive,
+	})
 	if err != nil {
 		fatal("gosx perf budget: %v", err)
 	}
@@ -304,21 +329,23 @@ func interspersedPerfArgs(args []string) []string {
 		return nil
 	}
 	valueFlags := map[string]bool{
-		"assert":         true,
-		"budget":         true,
-		"budget-profile": true,
-		"click":          true,
-		"frames":         true,
-		"wait-for":       true,
-		"heap-snapshot":  true,
-		"mobile":         true,
-		"record":         true,
-		"scroll":         true,
-		"throttle":       true,
-		"timeout":        true,
-		"timing-samples": true,
-		"trace":          true,
-		"type":           true,
+		"assert":           true,
+		"backend":          true,
+		"budget":           true,
+		"budget-profile":   true,
+		"click":            true,
+		"frames":           true,
+		"wait-for":         true,
+		"heap-snapshot":    true,
+		"mobile":           true,
+		"record":           true,
+		"recovery-retries": true,
+		"scroll":           true,
+		"throttle":         true,
+		"timeout":          true,
+		"timing-samples":   true,
+		"trace":            true,
+		"type":             true,
 	}
 	flags := make([]string, 0, len(args))
 	positionals := make([]string, 0, len(args))
