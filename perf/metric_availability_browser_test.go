@@ -209,25 +209,22 @@ reset('kept', 'restored', 'webgl', 'webgl-context-restored');
 	if p.Scene == nil || len(p.Scene.Mounts) != 2 {
 		t.Fatalf("expected two observed scene mounts: %+v", p.Scene)
 	}
-	// Read the losses from the JSON, as a reader of the report does.
+	// Read the losses from the JSON, as a reader of the report does. Maps,
+	// because a struct would also accept names in another case.
 	data, err := json.Marshal(p.Scene.Mounts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var mounts []struct {
-		DeviceLoss *struct {
-			Count             int
-			AfterNavigationMs float64
-		}
-	}
+	var mounts []map[string]any
 	if err := json.Unmarshal(data, &mounts); err != nil {
 		t.Fatal(err)
 	}
-	if loss := mounts[0].DeviceLoss; loss == nil || loss.Count != 2 || loss.AfterNavigationMs < lostAt {
-		t.Errorf("lost WebGPU device: %+v (event at %.2f ms)", loss, lostAt)
+	loss, _ := mounts[0]["deviceLoss"].(map[string]any)
+	if at, _ := loss["afterNavigationMs"].(float64); loss["count"] != 2.0 || at < lostAt {
+		t.Errorf("lost WebGPU device: %v (event at %.2f ms)", mounts[0]["deviceLoss"], lostAt)
 	}
-	if loss := mounts[1].DeviceLoss; loss != nil {
-		t.Errorf("a lost WebGL context counts as a lost device: %+v", loss)
+	if loss, ok := mounts[1]["deviceLoss"]; ok {
+		t.Errorf("a lost WebGL context counts as a lost device: %v", loss)
 	}
 	if got := RendererRecovery(*p); got != "webgpu-device-lost" {
 		t.Errorf("recovery %q", got)
