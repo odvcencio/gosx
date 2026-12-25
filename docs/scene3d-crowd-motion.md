@@ -134,8 +134,8 @@ Limits:
   the Canvas fallback ignore `Color`.
 - An agent that leaves its batch because its transform is not a plain matrix or
   its appearance differs still draws on the crowd shader, and keeps its colour.
-- Vertex colours are not read. The PBR mesh path of both renderers has no
-  vertex-colour attribute, for batches or for ordinary meshes.
+- An agent's colour also multiplies the vertex colours of its model. Shadows,
+  materials with `Detail` and authored shaders ignore vertex colours.
 
 ## Cost
 

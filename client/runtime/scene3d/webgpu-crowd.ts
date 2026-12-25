@@ -497,15 +497,15 @@ function sceneWebGPUCrowdSlotLayouts(): any[] {
 }
 
 // Color and shadow share layout lifetime, topology and depth policy.
-function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string, doubleSided?: boolean): any {
+function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipelines: any, module: (name: string, code: string) => any, motion: boolean, shadow: boolean, blendMode?: string, doubleSided?: boolean, color0?: any): any {
   const mode = !shadow && (blendMode === "alpha" || blendMode === "additive") ? blendMode : "opaque";
-  const name = (shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose") + (mode !== "opaque" ? "-" + mode : "") + (doubleSided ? "-double" : "");
+  const name = (shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose") + (mode !== "opaque" ? "-" + mode : "") + (doubleSided ? "-double" : "") + (color0 ? "-vertex-colors" : "");
   const key = shadow ? name : name + "|" + target.format + "|" + target.sampleCount + "|" + (target.specular ? 1 : 0) + "|" + (target.stage?.entryPoint || "");
   if (pipelines[key]) return pipelines[key];
   let fragment: any;
   if (shadow) fragment = { module: module("shadow-fragment", WGSL_SHADOW_FRAGMENT), entryPoint: "fragmentMain", targets: [] };
   else {
-    const color = module("color-fragment", WGSL_PBR_FRAGMENT);
+    const color = color0 ? module("vertex-colors-fragment", color0.wgslFragment(WGSL_PBR_FRAGMENT)) : module("color-fragment", WGSL_PBR_FRAGMENT);
     fragment = target.stage ? { ...target.stage, module: color } : sceneWebGPUColorFragment(color, sceneWebGPUColorTarget(target.format, target.specular), wgpuBlendState(mode));
     if (doubleSided) fragment.entryPoint += "DoubleSided";
   }
@@ -513,10 +513,11 @@ function sceneWebGPUCrowdRenderPipeline(device: any, target: any, l: any, pipeli
     label: "gosx-crowd-" + name,
     layout: device.createPipelineLayout({ bindGroupLayouts: shadow ? [l.shadow, l.crowd] : [l.frame, l.material, l.crowd] }),
     vertex: {
-      module: module((shadow ? "shadow-" : "color-") + (motion ? "motion" : "pose"), shadow ? sceneWebGPUCrowdShadowVertexWGSL(motion) : sceneWebGPUCrowdColorVertexWGSL(motion)),
+      module: module((shadow ? "shadow-" : color0 ? "vertex-colors-" : "color-") + (motion ? "motion" : "pose"), shadow ? sceneWebGPUCrowdShadowVertexWGSL(motion)
+        : color0 ? color0.wgslVertex(sceneWebGPUCrowdColorVertexWGSL(motion)) : sceneWebGPUCrowdColorVertexWGSL(motion)),
       entryPoint: "vertexMain",
       constants: doubleSided ? { GOSX_CROWD_DOUBLE_SIDED: 1 } : undefined,
-      buffers: (shadow ? [WGPU_SHADOW_VERTEX_LAYOUT[0]] : WGPU_PBR_VERTEX_LAYOUT).concat(sceneWebGPUCrowdSlotLayouts()),
+      buffers: (shadow ? [WGPU_SHADOW_VERTEX_LAYOUT[0]] : WGPU_PBR_VERTEX_LAYOUT).concat(sceneWebGPUCrowdSlotLayouts(), color0 ? [color0.slot] : []),
     },
     fragment,
     primitive: { topology: "triangle-list", cullMode: "none", frontFace: "ccw" },
@@ -914,13 +915,13 @@ function createSceneWebGPUCrowd(device: any, hooks: any): any {
   // bind: which list of survivors a draw reads. Slot 0 is the early camera
   // list, 1 the late camera list, 2 and 3 the two shadow lights.
   function drawBatch(pass: any, state: any, slot: number, shadow: boolean, stage?: any, doubleSided?: boolean): boolean {
-    const record = state.record;
-    const motion = state.motion;
+    const record = state.record, motion = state.motion;
+    const color0 = !shadow && record.vertices?.colors ? window.__gosx_scene3d_asset_ext.color0 : null;
     const indexed = record.vertices && record.vertices.indices instanceof Uint32Array && record.vertices.indices.length >= 3;
-    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, stage ? { format: "rgba16float", sampleCount: 1, stage } : target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass, doubleSided));
+    const pipeline = wgpuRequirePipeline(sceneWebGPUCrowdRenderPipeline(device, stage ? { format: "rgba16float", sampleCount: 1, stage } : target, ensureLayouts(), pipelines, module, motion, shadow, record.renderPass, doubleSided, color0));
     pass.setPipeline(pipeline);
     pass.setBindGroup(shadow ? 1 : 2, state.group);
-    const attributes = shadow ? [["positions", 3, 0]] : [["positions", 3, 0], ["normals", 3, 1], ["uvs", 2, 2], ["tangents", 4, 3]];
+    const attributes = shadow ? [["positions", 3, 0]] : [["positions", 3, 0], ["normals", 3, 1], ["uvs", 2, 2], ["tangents", 4, 3], ...(color0 ? [["colors", 4, 7]] : [])];
     for (let a = 0; a < attributes.length; a++) {
       if (!hooks.bindAttribute(pass, attributes[a][2], record, attributes[a][0], attributes[a][1])) return false;
     }

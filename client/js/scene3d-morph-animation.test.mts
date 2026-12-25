@@ -15,7 +15,7 @@ import { createRequire } from "node:module";
 
 const ts = createRequire(new URL("../runtime/package.json", import.meta.url))("typescript");
 
-interface VertexStreams { positions: Float32Array; normals: Float32Array; uvs: Float32Array; tangents: Float32Array; count: number }
+interface VertexStreams { colors?: Float32Array | null; uvs1?: Float32Array | null; positions: Float32Array; normals: Float32Array; uvs: Float32Array; tangents: Float32Array; count: number }
 interface MorphMeta {
   nodeIndex: number; defaults: Float32Array; basePositions: Float32Array; baseNormals: Float32Array | null; instanced: boolean;
   targetPositions: Float32Array[]; targetNormals: (Float32Array | null)[]; targetTangents: (Float32Array | null)[];
@@ -37,7 +37,7 @@ interface GLTFApi {
 interface FixtureOptions {
   indexed?: boolean; withNormals?: boolean; withTangents?: boolean; malformed?: boolean; extra?: boolean; parent?: boolean;
   node?: { mesh: number; translation?: number[]; scale?: number[] };
-  translate?: number[][]; instances?: { t: number[]; r: number[]; s: number[] }[];
+  translate?: number[][]; colors?: boolean; instances?: { t: number[]; r: number[]; s: number[] }[];
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -107,6 +107,8 @@ const FIXTURE_SOURCE = [
   "  var normalAccessor = withNormals ? pushAccessor(baseNormals, 'VEC3', 3) : -1;",
   "  var tangentAccessor = withTangents ? pushAccessor(baseTangents, 'VEC4', 3) : -1;",
   "  var uvAccessor = pushAccessor(baseUVs, 'VEC2', 3);",
+  "  var uv1Accessor = opts.colors ? pushAccessor([.1,.2, .3,.4, .5,.6], 'VEC2', 3) : -1;",
+  "  var colorAccessor = opts.colors ? pushAccessor([1,0,0, 0,1,0, 0,0,1], 'VEC3', 3) : -1;",
   "  var instanceAttributes = null;",
   "  if (instances) {",
   "    var instanceTranslations = [];",
@@ -163,6 +165,7 @@ const FIXTURE_SOURCE = [
   "  var primitive = { attributes: { POSITION: posAccessor, TEXCOORD_0: uvAccessor }, mode: 4, targets: targets };",
   "  if (normalAccessor >= 0) primitive.attributes.NORMAL = normalAccessor;",
   "  if (tangentAccessor >= 0) primitive.attributes.TANGENT = tangentAccessor;",
+  "  if (opts.colors) { primitive.attributes.TEXCOORD_1 = uv1Accessor; primitive.attributes.COLOR_0 = colorAccessor; }",
   "  if (indicesAccessor >= 0) primitive.indices = indicesAccessor;",
   "  if (instances) {",
   "    node.extensions = { EXT_mesh_gpu_instancing: { attributes: instanceAttributes } };",
@@ -177,6 +180,12 @@ const FIXTURE_SOURCE = [
   "    accessors: accessors",
   "  };",
   "  if (instances) { doc.extensionsUsed = ['EXT_mesh_gpu_instancing']; }",
+  "  if (opts.colors) {",
+  "    primitive.material = 0;",
+  "    doc.materials = [{ pbrMetallicRoughness: { baseColorTexture: { index: 0 } }, occlusionTexture: { index: 0, texCoord: 1 } }];",
+  "    doc.textures = [{ source: 0 }];",
+  "    doc.images = [{ uri: 'base.png' }];",
+  "  }",
   "  var floatArray = new Float32Array(floats);",
   "  var floatBytes = new Uint8Array(floatArray.buffer);",
   "  var indexBytes = indexed ? new Uint8Array(new Uint16Array([0, 1, 2]).buffer) : new Uint8Array(0);",
@@ -609,6 +618,21 @@ test("unindexed primitives pair deltas vertex-direct", async () => {
   api.applyMorphPose([entry], weightsMap(0, FINAL_WEIGHTS));
   assertTriangle(Array.from(entry.vertices.positions), FULL_FOLD, "unindexed fold");
   assert.equal(env.consoleLogs.error.length, 0);
+});
+
+test("a morphing mesh keeps its vertex colors and second UV set", async () => {
+  for (const options of [{}, { indexed: false }, { withNormals: false }] as FixtureOptions[]) {
+    const env = createContextWithFetch();
+    const { asset, api } = await parseMorphAsset(env.context, { ...options, colors: true });
+    const entry = makeEntry(asset.objects[0], null, false, true);
+    api.applyMorphPose([entry], weightsMap(0, FINAL_WEIGHTS));
+    for (const vertices of [entry.vertices, entry.modelLocalVertices]) {
+      const label = JSON.stringify(options);
+      assertTriangle(Array.from(vertices.positions), FULL_FOLD, label);
+      assertClose(vertices.colors!, [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1], label + " colors");
+      assertClose(vertices.uvs1!, [.1, .2, .3, .4, .5, .6], label + " second UV set");
+    }
+  }
 });
 
 test("no authored normals: fallback flat normals regenerate from the folded surface", async () => {

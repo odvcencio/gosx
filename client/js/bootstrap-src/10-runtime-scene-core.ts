@@ -870,6 +870,7 @@
       uvs: sceneMeshSnapshotAttribute(uvs, count, [0, 0], snapshot),
       // Optional second UV set (TEXCOORD_1) for occlusion and emissive maps.
       uvs1: item.uvs1 && item.uvs1.length >= count * 2 ? sceneNormalizeMeshFloatArray(item.uvs1, 2).slice(0, count * 2) : null,
+      colors: item.colors && item.colors.length >= count * 4 ? sceneNormalizeMeshFloatArray(item.colors, 4).slice(0, count * 4) : null,
       tangents: sceneMeshSnapshotAttribute(tangents, count, [1, 0, 0, 1], snapshot),
       joints: joints.length >= count * 4 ? joints.slice(0, count * 4) : new Float32Array(0),
       weights: weights.length >= count * 4 ? weights.slice(0, count * 4) : new Float32Array(0),
@@ -8661,10 +8662,12 @@
       sceneReserveWorldMeshAttributes(bundle, bakedVertexCount);
     }
     if (!cacheEligible) sceneDropWorldBakedGeometryCache(object);
-    // Occlusion and emissive maps on TEXCOORD_1 read this per-object stream. It
-    // follows the same corner order as the world stream: index dereference and
-    // the mirrored-winding swap. The renderers bind it with the object.
-    const uvs1Out = !cachedGeometry && vertices.uvs1 ? new Float32Array(bakedVertexCount * 2) : null;
+    // Occlusion and emissive maps on TEXCOORD_1 and vertex colors read these
+    // per-object streams. They follow the same corner order as the world stream:
+    // index dereference and the mirrored-winding swap. The renderers bind them
+    // with the object.
+    const extraStreams = cachedGeometry ? [] : [["uvs1", 2], ["colors", 4]].filter(([name]) => vertices[name])
+      .map(([name, width]) => ({ name, width, source: vertices[name], out: new Float32Array(bakedVertexCount * width) }));
     if (cachedGeometry) {
       // Cached attributes already have the final Float32 representation.
       // Backends without direct world views receive their own aggregate copy.
@@ -8757,12 +8760,13 @@
         sceneMeshVertexUVInto(uvs[0], vertices, source0);
         sceneMeshVertexUVInto(uvs[1], vertices, source1);
         sceneMeshVertexUVInto(uvs[2], vertices, source2);
-        if (uvs1Out) {
-          const u1 = vertices.uvs1;
-          const o1 = meshVertexCount * 2;
-          uvs1Out[o1] = u1[source0 * 2]; uvs1Out[o1 + 1] = u1[source0 * 2 + 1];
-          uvs1Out[o1 + 2] = u1[source1 * 2]; uvs1Out[o1 + 3] = u1[source1 * 2 + 1];
-          uvs1Out[o1 + 4] = u1[source2 * 2]; uvs1Out[o1 + 5] = u1[source2 * 2 + 1];
+        for (const { width, source, out } of extraStreams) {
+          const at = meshVertexCount * width;
+          for (let c = 0; c < width; c += 1) {
+            out[at + c] = source[source0 * width + c];
+            out[at + width + c] = source[source1 * width + c];
+            out[at + 2 * width + c] = source[source2 * width + c];
+          }
         }
 
         for (let index = 0; index < 3; index += 1) {
@@ -8865,7 +8869,7 @@
       vertexOffset: meshVertexOffset,
       vertexCount: meshVertexCount,
     });
-    if (uvs1Out) meshRecord.uvs1 = meshVertexCount * 2 === uvs1Out.length ? uvs1Out : uvs1Out.subarray(0, meshVertexCount * 2);
+    for (const { name, width, out } of extraStreams) meshRecord[name] = out.subarray(0, meshVertexCount * width);
     if (cachedView) {
       // These vertices already include the authored transform, index expansion
       // and mirrored winding. Use the ordinary direct draw contract with an

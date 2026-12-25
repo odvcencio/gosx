@@ -422,7 +422,7 @@
       // program complete. Location queries are allowed to synchronize an
       // unfinished link just like LINK_STATUS, so moving only the status check
       // would merely move the cold-frame stall.
-      const attributes = scenePBRAttributeLocations(gl, linked.program, "position normal uv tangent");
+      const attributes = scenePBRAttributeLocations(gl, linked.program, "position normal uv tangent uv1 color0");
 
       // Cache uniform locations.
       const uniforms = scenePBRCacheBaseUniforms(gl, linked.program);

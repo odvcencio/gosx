@@ -84,6 +84,7 @@
 - **Glass in the native renderer as in the browser (`render/bundle`, `scene/preview`):**
   - **This changes how existing native scenes look.** A material with `Transmission` shows the scene behind it, bent by `IOR` and `Thickness`, blurred by its roughness, and colored by `AttenuationColor` and `AttenuationDistance`. `Dispersion` splits the colors. Before, it only got a paler color, and native scenes reported the last four fields and left them out. The presets `PBRGlassMaterial`, `CrystalMaterial`, `FrostedAcrylicMaterial`, `HologramMaterial` and `JadeMaterial` set it. `engine.RenderMaterial` has the four fields too.
   - Glass shows the solid meshes behind it, but no other glass, as in the browser.
+- **Vertex colors of glTF models (`client/runtime/scene3d`):** meshes of a model draw their vertex colors (`COLOR_0`), multiplied with the base color, on WebGL2 and WebGPU. **A model that carries them looks different.**
 
 ### Fixed
 

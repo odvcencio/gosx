@@ -43,7 +43,7 @@
 	    // Skinned PBR program — compiled lazily on first skinned object.
 	    var skinnedProgram: any = null;
 	    var skinnedProgramFailed = false;
-    var detailResources: any = { programs: new Map(), atlases: new Map(), materials: new Map(), bake: null }, lobeResources = sceneWebGLSafeCreatePBRLobeResources();
+    var detailResources: any = { programs: new Map(), atlases: new Map(), materials: new Map(), bake: null }, lobeResources = sceneWebGLSafeCreatePBRLobeResources(), pbrVariantCreators = sceneWebGLVariantCreators(lobeResources);
     var clusteredPBRProgram: any = null, clusteredPBRProgramFailed = false;
     var clusterLightingResources: any = { clusterLightTexture: null, clusterDataTexture: null };
     var detailEnabled = true;
@@ -2283,11 +2283,10 @@
 
     function drawRigidPBRBatch(batch: any, mat: any, switchPBRProgram: any, frameRequest: any) {
       if (batch.motion) prepareCrowdMotionShaders();
-      const ip = pbrDetailLobeProgram(mat, batch.motion ? "motion" : batch.atlas ? "crowd" : "instanced", function() {
-        return batch.motion ? createScenePBRCrowdMotionProgram(gl, Boolean(mat && mat.detail), true) : createScenePBRInstancedProgram(gl, Boolean(batch.atlas), Boolean(mat && mat.detail), true);
-      }) || (batch.motion ? crowdMotionProgram : batch.atlas ? (crowdProgram as any) : ensureInstancedProgram());
+      const kind = batch.motion ? "motion" : batch.atlas ? "crowd" : "instanced", obj = batch.objects[0], uv1 = window.__gosx_scene3d_asset_ext.uv1;
+      const ip = uv1.use?.(gl, obj, mat, kind, pbrVariantCreators) || pbrDetailLobeProgram(mat, kind, () => batch.motion ? createScenePBRCrowdMotionProgram(gl, Boolean(mat && mat.detail), true)
+        : createScenePBRInstancedProgram(gl, Boolean(batch.atlas), Boolean(mat && mat.detail), true)) || (batch.motion ? crowdMotionProgram : batch.atlas ? (crowdProgram as any) : ensureInstancedProgram());
       if (!scenePBRPassReady(gl, ip) || !batch.motion && ip.attributes.instanceMatrix < 0) return false;
-      const obj = batch.objects[0];
       switchPBRProgram(ip, true);
       uploadPBRMaterial(ip.program, ip.uniforms, mat, obj.materialIndex);
       if (mat && mat.detail) sceneWebGLUploadDetail(gl, detailResources, ip.uniforms, mat, detailEnabled);
@@ -2311,6 +2310,7 @@
           if (size === 4) gl.vertexAttrib4f(location, fallback[0], fallback[1], fallback[2], fallback[3]);
         }
       }
+      uv1.bind?.(gl, ip.program, obj, mat, (name: string, location: number, size: number) => (allowed[location] = true) && bindScenePBRDirectAttribute(obj, name, location, size, scenePBRDirectAttribute(obj.vertices, name, obj.vertexCount, size)));
       sceneWebGLWithDoubleSided(gl, obj, mat, () => bindAndDrawRigidBatch(batch, ip, allowed));
       if (frameRequest) for (const object of batch.members || batch.objects) frameRequest.record(object.id);
       rigidFrameDraws++;
@@ -2359,7 +2359,7 @@
 
     function resolveClusteredDrawState(bundle: any, staticBound: boolean) {
       const clusteredSelection = sceneWebGLSelectClusterLights(gl, bundle && bundle.lights, bundle && bundle.environment);
-      const clusteredInfo = clusteredSelection ? ensureClusteredPBRProgram() : null;
+      const clusteredInfo = clusteredSelection ? ensureClusteredPBRProgram() : null; pbrVariantCreators.many = Boolean(clusteredInfo);
       const drawInfo = clusteredInfo || pbrProgram;
       if (!staticBound || clusteredInfo) gl.useProgram(drawInfo.program);
       return { clusteredSelection, clusteredInfo, drawInfo };
@@ -2486,7 +2486,7 @@
           continue;
         }
 
-        var customProgram = sceneWebGLAuthoredProgram(gl, selenaSurfacePrograms, mat, isSkinned, ensureCustomProgram, obj, { base: createScenePBRProgram, skinned: createScenePBRSkinnedProgram, usable: scenePBRUsableProgramInfo });
+        var customProgram = sceneWebGLAuthoredProgram(gl, selenaSurfacePrograms, mat, isSkinned, ensureCustomProgram, obj, pbrVariantCreators);
         if (customProgram === false) continue;
 
         // Reaching this line means the object is about to draw with the
@@ -2552,17 +2552,16 @@
         const offset = obj.vertexOffset;
         const count = obj.vertexCount;
         const directVertices = Boolean(obj.directVertices && obj.vertices);
-        const uv1Ext = window.__gosx_scene3d_asset_ext.uv1, uv1Want = Boolean(uv1Ext?.wanted?.(obj, mat));
-        const uv1Loc = uv1Want ? (currentAttribs.uv1 >= 0 ? currentAttribs.uv1 : (currentAttribs.uv1 = gl.getAttribLocation(currentProgram, "a_uv1"))) : -1;
+        // The second UV set and the vertex colors. Only the programs built for
+        // them read these. direct is as in asset-ext.ts.
+        const bindExtraStreams = (direct: any) => window.__gosx_scene3d_asset_ext.uv1.bind?.(gl, currentProgram, obj, mat, direct);
         const cachedDirect = directVertices ? directMeshAttributeCache.get(obj.vertices) : null;
-        let boundDirectVAO = Boolean(cachedDirect?.retained && obj.retainedGeometry === true && cachedDirect.revision === obj.geometryRevision && (!uv1Want || uv1Loc < 0 || cachedDirect.attributes?.uvs1)) && sceneWebGLSafeBindDirectVAO(gl, currentProgram, obj, currentAttribs, directMeshAttributeCache);
+        const resident = Boolean(cachedDirect?.retained && obj.retainedGeometry === true && cachedDirect.revision === obj.geometryRevision);
+        // False while a stream of this program has no buffer yet. The branch
+        // below then uploads what is missing.
+        let boundDirectVAO = resident && sceneWebGLSafeBindDirectVAO(gl, currentProgram, obj, currentAttribs, directMeshAttributeCache);
         if (boundDirectVAO) retainedMeshBufferStats.hits += 1;
         let directIndexCount = 0;
-        const setUV1Flags = () => {
-          const set1i = sceneWebGLSetCached1i;
-          set1i(gl, currentProgram, currentAttribs, "u_occlusionUV1", mat?.occlusionTexCoord === 1 ? 1 : 0);
-          set1i(gl, currentProgram, currentAttribs, "u_emissiveUV1", mat?.emissiveTexCoord === 1 ? 1 : 0);
-        };
         if (!boundDirectVAO) {
           const bindStream = (nm: string, loc: number, buf: any, n: number, wArr?: any, def?: number[]) => {
             const d = directVertices ? scenePBRDirectAttribute(obj.vertices, nm, count, n) : null;
@@ -2575,14 +2574,15 @@
           bindStream("normals", currentAttribs.normal, normalBuffer, 3, bundle.worldMeshNormals);
           bindStream("uvs", currentAttribs.uv, uvBuffer, 2, bundle.worldMeshUVs, [0, 0, 0, 1]);
           bindStream("tangents", currentAttribs.tangent, tangentBuffer, 4, bundle.worldMeshTangents, [1, 0, 0, 1]);
-          const dUV1 = directVertices && uv1Want && uv1Loc >= 0 ? scenePBRDirectAttribute(obj.vertices, "uvs1", count, 2) : null;
-          if (!bindScenePBRDirectAttribute(obj, "uvs1", uv1Loc, 2, dUV1)) uv1Ext?.bind?.(gl, currentProgram, obj, mat);
-          else setUV1Flags();
+          bindExtraStreams((nm: string, loc: number, n: number) => {
+            return directVertices && bindScenePBRDirectAttribute(obj, nm, loc, n, scenePBRDirectAttribute(obj.vertices, nm, count, n));
+          });
           bindSkinStreams(obj, directVertices, count, isSkinned, currentAttribs);
-          const direct = directVertices ? obj : null; directIndexCount = bindScenePBRDirectIndexBuffer(direct);
+          const direct = directVertices ? obj : null;
+          directIndexCount = bindScenePBRDirectIndexBuffer(direct);
           boundDirectVAO = sceneWebGLSafeBindDirectVAO(gl, currentProgram, direct, currentAttribs, directMeshAttributeCache);
         } else {
-          if (uv1Want) setUV1Flags();
+          bindExtraStreams(() => true); // The vertex array holds the streams.
           directIndexCount = (cachedDirect.attributes.indices?.byteLength || 0) / Uint32Array.BYTES_PER_ELEMENT;
         }
         var reflectedDirect = sceneWebGLObjectReflected(obj, directVertices);

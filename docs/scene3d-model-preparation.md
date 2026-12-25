@@ -192,6 +192,17 @@ correctly on WebGPU and WebGL2. The second stream applies to static models.
 Skinned and morphing meshes, models whose material carries a Selena shader or a
 detail layer, and instanced models still sample every map from the first set.
 
+### Vertex colors
+
+The colors in `COLOR_0` multiply the base color and the opacity, as glTF asks.
+This works on WebGPU and WebGL2, for static, skinned, morphing and instanced
+models and for crowds. The colors are linear, not sRGB. If a model came out
+white from its tool, its colors are probably here.
+
+Materials with a detail layer or a Selena shader ignore vertex colors. So do the
+shadow of a cutout material, traced light and reflections, the reflections and
+refractions of a water surface on WebGPU, and the Canvas 2D fallback.
+
 ### Joint limits
 
 A skin may have up to 256 joints. WebGPU reads the joints from a storage

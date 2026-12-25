@@ -320,6 +320,34 @@ test("transformed authored meshes reserve their complete world payload without c
   assert.deepEqual(Array.from(second.worldMeshPositions), Array.from(first.worldMeshPositions));
 });
 
+test("a mesh in world coordinates carries its second UV set and vertex colors in the order of its corners", () => {
+  const env = importedMeshRuntime();
+  const F32 = vm.runInContext("Float32Array", env.context);
+  const U32 = vm.runInContext("Uint32Array", env.context);
+  const mesh = (id: string, scaleX: number) => {
+    const object = immutableAuthoredShaderTriangle(env, { id, scaleX });
+    // Four corners, of which the mesh draws the last three.
+    Object.assign(object.vertices, {
+      count: 4, dynamic: true, indices: new U32([3, 1, 2]),
+      positions: new F32([9,9,9, 1,0,0, 0,1,0, 0,0,0]), normals: new F32([0,0,1, 0,0,1, 0,0,1, 0,0,1]),
+      uvs: new F32(8), tangents: new F32([1,0,0,1, 1,0,0,1, 1,0,0,1, 1,0,0,1]),
+      uvs1: new F32([90,91, 10,11, 20,21, 30,31]),
+      colors: new F32([9,9,9,9, .1,.2,.3,.4, .5,.6,.7,.8, 1,0,0,1]),
+    });
+    return object;
+  };
+  const plain = immutableAuthoredShaderTriangle(env, { id: "plain" });
+  const [as, mirrored, none] = buildWorldBakedBundle(env, [mesh("as-is", 1), mesh("mirrored", -1), plain]).meshObjects as
+    (MeshRecord & { uvs1?: Float32Array; colors?: Float32Array })[];
+  assert.deepEqual(Array.from(as.uvs1!), [30,31, 10,11, 20,21]);
+  assert.deepEqual(Array.from(as.colors!), Array.from(new F32([1,0,0,1, .1,.2,.3,.4, .5,.6,.7,.8])));
+  // A mirrored mesh swaps two corners of each triangle, so its streams do too.
+  assert.deepEqual(Array.from(mirrored.uvs1!), [30,31, 20,21, 10,11]);
+  assert.deepEqual(Array.from(mirrored.colors!), Array.from(new F32([1,0,0,1, .5,.6,.7,.8, .1,.2,.3,.4])));
+  assert.equal(none.uvs1, undefined);
+  assert.equal(none.colors, undefined);
+});
+
 test("cached world attributes preserve mixed object offsets and independent frame snapshots", () => {
   const env = importedMeshRuntime();
   const objects = [

@@ -93,22 +93,22 @@
       }
       if (mat && mat.detail) pass.setBindGroup(2, sceneWebGPUUploadDetail(device, drawState.pipeState.detailResources, mat, drawState.pipeState.detailEnabled));
       const getMatBG = (m: any, r: any, o: any) => createMaterialBindGroup(drawState.uniformState, drawState.gpuRes, drawState.meshState, device, m, r, o, lean ? drawState.gpuRes._lmb : (m?.detail && drawState.gpuRes.detailPackedLayout || drawState.gpuRes.materialBindGroupLayout));
-      const uv1 = window.__gosx_scene3d_asset_ext.uv1;
+      // Which of the second UV set and the vertex colors this draw reads.
+      const uv1 = window.__gosx_scene3d_asset_ext.uv1, uv1Key = defRec ? "" : uv1.gpuWanted(obj, mat);
       if (isSkinned || defRec) {
-        bindPBRPipeline(reflectedDirect, mat);
+        bindPBRPipeline(reflectedDirect, mat, uv1Key);
         var dynBG = webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG), dynOwner = defRec ? dynBG : (mat || obj);
         if (matIndex !== lastMaterialIndex || receiveShadow !== lastReceiveShadow || dynOwner !== lastMaterialOwner || lastModelOffset !== 0) {
           pass.setBindGroup(1, dynBG, [0]); lastModelOffset = 0; lastMaterialIndex = matIndex; lastReceiveShadow = receiveShadow; lastMaterialOwner = dynOwner;
         }
         if (defRec) { defRec.draw(pass); recDraw(); }
-        else if (webGPUBindElioSkinnedBuffers(drawState.meshState, device, pass, obj, count)) {
+        else if (webGPUBindElioSkinnedBuffers(drawState.meshState, device, pass, obj, count) && webGPUBindExtraStreams(drawState, device, pass, obj, count, uv1Key)) {
           var sIdx = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
           if (sIdx > 0) pass.drawIndexed(sIdx); else pass.draw(count);
           recDraw();
         }
         continue;
       }
-      var uv1Key = uv1.gpuWanted(obj, mat);
       bindPBRPipeline(reflectedDirect, mat, uv1Key);
       var matBG = webGPUFrameMaterialGroup(drawState.uniformState.materialFrame, matIndex, mat, receiveShadow, lean, getMatBG);
       var modelOffset = webGPUCutawayOffset(drawState.uniformState.materialFrame, obj);
@@ -121,18 +121,18 @@
         if (!webGPUBindComputedMorphBuffer(pass, 0, computedMorphRecord.positionBuffer, count, 3) ||
             !webGPUBindComputedMorphBuffer(pass, 1, computedMorphRecord.normalBuffer, count, 3) ||
             !webGPUBindSceneMeshVertexBuffer(pass, 2, pbrBuffers && pbrBuffers.uvs, offset, count) ||
-            !webGPUBindComputedMorphBuffer(pass, 3, computedMorphRecord.tangentBuffer, count, 4)) continue;
+            !webGPUBindComputedMorphBuffer(pass, 3, computedMorphRecord.tangentBuffer, count, 4) || !webGPUBindExtraStreams(drawState, device, pass, obj, count, uv1Key)) continue;
         pass.draw(count); recDraw(); continue;
       }
       if (obj.retainedGeometry) {
-        if (!webGPUBindRetainedPBR(drawState.meshState, device, pass, obj) || (uv1Key && !uv1.gpuBind(device, pass, obj, 4, drawState.pipeState._owner))) continue;
+        if (!webGPUBindRetainedPBR(drawState.meshState, device, pass, obj) || !webGPUBindExtraStreams(drawState, device, pass, obj, count, uv1Key)) continue;
         var pbrIndexCount = webGPUBindRetainedMeshIndexBuffer(drawState.meshState, device, pass, obj);
         if (pbrIndexCount > 0) pass.drawIndexed(pbrIndexCount); else pass.draw(count);
         recDraw(); continue;
       }
       if (!worldBuffersBound) worldBuffersBound = wgpuBindWorldMeshBuffers(pass, pbrBuffers);
       if (!worldBuffersBound) continue;
-      uv1Key ? (worldBuffersBound = false, uv1.gpuDraw(device, pass, obj, offset, count, webGPUBindSceneMeshVertexBuffer, pbrBuffers, drawState.pipeState._owner)) : pass.draw(count, 1, offset);
+      uv1Key ? (worldBuffersBound = false, uv1.gpuDraw(device, pass, obj, offset, count, webGPUBindSceneMeshVertexBuffer, pbrBuffers, drawState.pipeState._owner, uv1Key)) : pass.draw(count, 1, offset);
       recDraw();
     }
   }

@@ -6392,7 +6392,7 @@ type Bounds = Record<"minX" | "minY" | "minZ" | "maxX" | "maxY" | "maxZ", number
 interface SceneMeshVertices extends Record<"positions" | "normals" | "uvs" | "tangents", Float32Array> {
   count: number;
   indices?: Uint32Array | null;
-  uvs1?: Float32Array | null; joints?: Float32Array; weights?: Float32Array;
+  uvs1?: Float32Array | null; colors?: Float32Array | null; joints?: Float32Array; weights?: Float32Array;
   immutable: boolean; revision: number | null; dynamic: boolean;
 }
 // A mesh of a frame that the runtime builds, or a batch of equal meshes. Its

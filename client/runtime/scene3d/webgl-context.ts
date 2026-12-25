@@ -393,7 +393,6 @@
     else gl.drawArraysInstanced(gl.TRIANGLES, 0, vertexCount, instanceCount);
     if (!acq && indexBuffer) gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
   }
-  function sceneWebGLSetCached1i(gl: WebGL2RenderingContext, prog: any, cache: any, name: string, val: number): void { const l = name in cache ? cache[name] : (cache[name] = gl.getUniformLocation(prog, name)); if (l) gl.uniform1i(l, val); }
   function scenePBRDepthMatSort(a: any, b: any): number {
     const da = sceneNumber(a && a.depthCenter, 0), db = sceneNumber(b && b.depthCenter, 0);
     const ba = Math.floor(da * 0.25), bb = Math.floor(db * 0.25);

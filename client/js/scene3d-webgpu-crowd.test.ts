@@ -11,6 +11,8 @@ const vm = require("node:vm");
 const assert: typeof import("node:assert/strict") = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const ts = require("../runtime/node_modules/typescript");
 const { createBoardWebGPUHarness, flushAsyncWork, mainRenderPasses, renderPreparedFrame } = require("./runtime-test-harness.ts");
 const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
 
@@ -36,7 +38,7 @@ interface CrowdDraw extends RecordedDraw {
   };
 }
 interface CrowdAgent extends SceneObjectRecord {
-  vertices: ReturnType<typeof crowdVertices>; parentMatrix: Float32Array; color: string; doubleSided?: boolean;
+  vertices: ReturnType<typeof crowdVertices> & { colors?: Float32Array }; parentMatrix: Float32Array; color: string; doubleSided?: boolean;
   // crowd() adds these to a normalized object, the second one in motion mode.
   _crowdSkin: CrowdSkin; _crowdMotion?: CrowdMotion;
 }
@@ -430,6 +432,35 @@ test("a batch without tints leaves the colour switch off", async () => {
   await draw(harness, bundleOf(harness.api, agents));
   assert.equal(writesTo(harness, bufferWithLabel(harness, "params")[0]).pop()!.data[18], 0);
   assert.equal(writesTo(harness, bufferWithLabel(harness, "tints")[0]).length, 0, "no colours uploaded");
+});
+
+test("a crowd with vertex colors multiplies them by the agents' colours", async (t: import("node:test").TestContext) => {
+  for (const motion of [false, true]) {
+    const harness = await setup();
+    // It ships with the glTF loader, which this harness leaves out.
+    const { outputText } = ts.transpileModule(runtimeSource("asset-ext.ts"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
+    vm.runInContext(outputText, harness.env.context);
+    const { agents, atlas, vertices } = crowd(harness.api, 3, { motion, shadows: true });
+    const colors = new F32(24).map((_v, i) => i / 24);
+    for (const agent of agents) agent.vertices.colors = colors;
+    agents[0]._crowdSkin.tint = new F32([1, 0, 0, 1]);
+    harness.renderer.prepareCrowdAtlas(atlas);
+    await draw(harness, bundleOf(harness.api, agents));
+    const label = "gosx-crowd-color-" + (motion ? "motion" : "pose") + "-vertex-colors";
+    const pass = harness.fake.state.renderPasses.find((made) => made.draws.some((d) => d.pipeline && d.pipeline.desc.label === label));
+    assert.ok(pass, label);
+    const { vertex, fragment } = pass.draws.find((d) => d.pipeline && d.pipeline.desc.label === label)!.pipeline!.desc;
+    const slot = vertex.buffers!.at(-1)!;
+    assert.deepEqual([vertex.buffers!.length, slot.stepMode, slot.arrayStride, slot.attributes[0].shaderLocation], [8, "vertex", 16, 10]);
+    assert.equal(pass.vertexBuffers.find((bound) => bound.slot === 7)!.size, vertices.count * 16);
+    assert.match(vertex.module.code, /out\.instanceColor = in\.color0;\s*if \(crowdParams\.timing\.z > 0\.5\) \{ out\.instanceColor \*= crowdTints\[in\.crowdSlot\]; \}/);
+    for (const { code } of [vertex.module, fragment!.module]) {
+      assert.match(code, /@location\(5\)\s*instanceColor: vec4f/, "both stages blend the color between corners");
+      if (spawnSync("naga", ["--version"]).status !== 0) { t.diagnostic("naga is not on PATH"); continue; }
+      const checked = spawnSync("naga", ["--stdin-file-path", "crowd.wgsl"], { input: code, encoding: "utf8" });
+      assert.equal(checked.status, 0, label + ": " + checked.stderr);
+    }
+  }
 });
 
 test("a crowd agent is not a GPU pick target", async () => {
