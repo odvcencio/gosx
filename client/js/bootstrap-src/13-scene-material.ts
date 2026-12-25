@@ -669,6 +669,7 @@
     "_blendModeDerived", "_renderPassDerived",
     "ormMap", "heightMap", "parallaxScale", "neuralBRDF",
     "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap",
+    "rimColor", "rimPower", "rimStrength",
   ];
 
   function sceneMaterialInputEqual(value, snapshot) {
@@ -788,7 +789,10 @@
       sceneMaterialInputEqual(object.diffuseTransmission, inputs[75]) &&
       sceneMaterialInputEqual(object.diffuseTransmissionColor, inputs[76]) &&
       sceneMaterialInputEqual(object.diffuseTransmissionMap, inputs[77]) &&
-      sceneMaterialInputEqual(object.diffuseTransmissionColorMap, inputs[78]);
+      sceneMaterialInputEqual(object.diffuseTransmissionColorMap, inputs[78]) &&
+      sceneMaterialTintEqual(object.rimColor, inputs[79]) &&
+      sceneMaterialInputEqual(object.rimPower, inputs[80]) &&
+      sceneMaterialInputEqual(object.rimStrength, inputs[81]);
   }
 
   // sceneNormalUVScale normalizes a normal-map UV scale (a tiling detail map)
@@ -904,6 +908,9 @@
       anisotropy: sceneNumberOrCSSVar(object && object.anisotropy, 0),
       anisotropyRotation: sceneNumber(object && object.anisotropyRotation, 0),
       anisotropyMap: object && typeof object.anisotropyMap === "string" ? object.anisotropyMap.trim() : "",
+      rimColor: object && object.rimColor,
+      rimPower: object && object.rimPower,
+      rimStrength: object && object.rimStrength,
       lineDash: sceneBool(object && object.lineDash, false),
       dashSize: sceneNumber(object && object.dashSize, 0),
       gapSize: sceneNumber(object && object.gapSize, 0),
@@ -1050,6 +1057,7 @@
       sceneCSSVarReference(profile && profile.anisotropy) ? String(profile.anisotropy).trim() : sceneNumber(profile && profile.anisotropy, 0).toFixed(3),
       String(sceneNumber(profile && profile.anisotropyRotation, 0)),
       String(profile && profile.anisotropyMap || ""),
+      JSON.stringify(profile && profile.rimStrength ? [profile.rimColor, profile.rimPower, profile.rimStrength] : null),
       String(sceneBool(profile && profile.lineDash, false)),
       sceneNumber(profile && profile.dashSize, 0).toFixed(3),
       sceneNumber(profile && profile.gapSize, 0).toFixed(3),
