@@ -23,8 +23,10 @@ const (
 	nativePostFXCustom
 	nativePostFXReflections
 	nativePostFXOcclusion
-	nativePostFXEdges     // FXAA in front of sharpen and grain, see finish.go
-	nativePostFXToneCurve // stands for the tone curve, see tone_order.go
+	nativePostFXEdges       // FXAA in front of sharpen and grain, see finish.go
+	nativePostFXToneCurve   // stands for the tone curve, see tone_order.go
+	nativePostFXSubsurfaceX // sideways, see subsurface.go
+	nativePostFXSubsurfaceY // up and down
 )
 
 type nativePostFXEffect struct {
@@ -785,6 +787,19 @@ func (r *Renderer) recordNativePostFXPasses(enc gpu.CommandEncoder, effects []na
 			var err error
 			label, pipeline = "bundle.postfx.contacts", r.contactPipeline
 			if bg, err = r.contactGroup(source, sourceScratch); err != nil {
+				return nil, false, err
+			}
+		case nativePostFXSubsurfaceX, nativePostFXSubsurfaceY:
+			if !r.strengths.active {
+				continue
+			}
+			source := r.hdrView
+			if sourceScratch {
+				source = r.nativePostFX.view
+			}
+			var err error
+			label, pipeline = "bundle.postfx.subsurface", r.subsurfacePipeline
+			if bg, err = r.subsurfaceGroup(source, r.nativePostFX.lastDepthView, effect.kind == nativePostFXSubsurfaceY); err != nil {
 				return nil, false, err
 			}
 		case nativePostFXRays:

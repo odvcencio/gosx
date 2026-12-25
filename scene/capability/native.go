@@ -64,6 +64,7 @@ var NativeGaps = map[string]string{
 	"decal pools by name":          "fixed decals are drawn; a native program appends the records of a DecalPool to the effect itself",
 	"deformable bodies":            "there is no deformable solver",
 	"glTF model parts":             "a model draws its triangles, lines and points; Draco and KTX2 files are not decoded",
+	"hair strands":                 "Environment.HairSSS spreads light under skin, but its strands are not drawn",
 	"mesh geometry behind a URL":   "vertices that GeometryAssets serves are not loaded",
 	"per-instance attributes":      "only custom shaders read them, and standard shading replaces those",
 	"ribbons":                      "there is no ribbon pipeline",

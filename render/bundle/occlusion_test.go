@@ -138,7 +138,7 @@ func TestOcclusionResourcesFollowTheEffect(t *testing.T) {
 	}
 	gtao, ssr := gtaoEffect(nil), ssrEffect(nil)
 	frame(32)
-	if r.occlusionUniform != nil || r.normalsTargets[0] != nil {
+	if r.occlusionUniform != nil || r.normals.targets[0] != nil {
 		t.Error("a frame without the effect builds its resources")
 	}
 	for range 3 {
@@ -152,11 +152,11 @@ func TestOcclusionResourcesFollowTheEffect(t *testing.T) {
 	}
 	// Reflections read the same normals, whichever effect goes first.
 	frame(32, ssr, gtao)
-	if len(d.textures) <= textures || r.normalsTargets[0] == nil || r.occlusionNormals != r.reflectionNormals {
+	if len(d.textures) <= textures || r.normals.targets[0] == nil || r.occlusionNormals != r.reflectionNormals {
 		t.Error("the two effects do not share the normals")
 	}
 	frame(32, ssr)
-	if r.occlusionUniform != nil || r.normalsTargets[0] == nil {
+	if r.occlusionUniform != nil || r.normals.targets[0] == nil {
 		t.Error("without GTAO its resources stay, or reflections lose the normals")
 	}
 	frame(32, gtao)

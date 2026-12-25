@@ -166,6 +166,17 @@ type RenderEnvironment struct {
 	IBL RenderIBL `json:"ibl,omitzero"`
 	// Sky replaces the background color.
 	Sky *RenderSky `json:"sky,omitempty"`
+	// Subsurface spreads the light under materials with a Subsurface strength.
+	Subsurface *RenderSubsurface `json:"subsurface,omitempty"`
+}
+
+// RenderSubsurface holds the settings of the light that spreads under skin or wax.
+type RenderSubsurface struct {
+	// ScatterRadius is how far the light spreads. Zero means 1.5.
+	ScatterRadius float64 `json:"scatterRadius,omitempty"`
+	// Samples is how many colors a pixel mixes in each direction, an odd number from
+	// 3 to 15. Zero means 11.
+	Samples int `json:"samples,omitempty"`
 }
 
 // RenderSky is the background of a scene. In "gradient" mode it blends the three
@@ -300,11 +311,14 @@ type RenderMaterial struct {
 	EmissiveMap        string      `json:"emissiveMap,omitempty"`
 	// ORMMap supplies linear occlusion, roughness and metalness in RGB.
 	// Parallax reads HeightMap.r or, if omitted, ORMMap.a. White is the top.
-	ORMMap                      string         `json:"ormMap,omitempty"`
-	HeightMap                   string         `json:"heightMap,omitempty"`
-	OcclusionMap                string         `json:"occlusionMap,omitempty"`
-	SpecularIntensityMap        string         `json:"specularIntensityMap,omitempty"`
-	SpecularColorMap            string         `json:"specularColorMap,omitempty"`
+	ORMMap               string `json:"ormMap,omitempty"`
+	HeightMap            string `json:"heightMap,omitempty"`
+	OcclusionMap         string `json:"occlusionMap,omitempty"`
+	SpecularIntensityMap string `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap     string `json:"specularColorMap,omitempty"`
+	// Subsurface is how strongly light spreads under the surface, from 0 to 1. It
+	// takes effect with RenderEnvironment.Subsurface.
+	Subsurface                  float64        `json:"subsurface,omitempty"`
 	DiffuseTransmission         float64        `json:"diffuseTransmission,omitempty"`
 	DiffuseTransmissionColor    *[3]float64    `json:"diffuseTransmissionColor,omitempty"`
 	DiffuseTransmissionMap      string         `json:"diffuseTransmissionMap,omitempty"`

@@ -95,6 +95,8 @@ type materialFingerprint struct {
 	useVertexColor bool
 	// look holds the lookBlended, lookUnlit and lookAdditive flags.
 	look uint8
+	// subsurface is the strength of the light that spreads under the surface.
+	subsurface uint8
 }
 
 // The look flags match the LOOK_ constants of litWGSL.
@@ -377,6 +379,7 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 		emissiveURL:      mat.EmissiveMap,
 		useVertexColor:   false,
 		look:             materialLook(mat, opacity),
+		subsurface:       uint8(math.Round(min(max(mat.Subsurface, 0), 1) * 255)),
 	}
 	if mat.NormalScale != nil {
 		if scale := *mat.NormalScale; math.Abs(scale) <= math.MaxFloat32 {
@@ -798,7 +801,7 @@ func validEmissionColor(color [4]float32) bool {
 //	48..64  textureParams vec4 (hasBaseColor, hasNormal, hasRoughMap, hasMetalMap)
 //	64..80  textureParams2 vec4 (hasEmissiveMap, alphaCutoff, mapFlags, parallaxScale)
 //	80..96  physicalParams vec4 (clearcoat, sheen, transmission, iridescence)
-//	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, occlusionStrength, look flags)
+//	96..112 physicalParams2 vec4 (anisotropy, dielectricF0, occlusionStrength, look flags and 256 times the subsurface strength)
 //	112..128 specularParams vec4 (effective F0 rgb, F90)
 //	128..144 emissionColor vec4 (authored emissive rgb, 1 when there is one)
 //	144..160 rimLight vec4 (linear rgb times strength, power)
@@ -837,7 +840,7 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		// physicalParams (clearcoat, sheen, transmission, iridescence)
 		dequantize(fp.clearcoat), dequantize(fp.sheen), dequantize(fp.transmission), dequantize(fp.iridescence),
 		// physicalParams2 (anisotropy, dielectricF0, occlusionStrength, look flags)
-		dequantizeSignedUnit(fp.anisotropy), fp.dielectricF0, fp.occlusionStrength, float32(fp.look),
+		dequantizeSignedUnit(fp.anisotropy), fp.dielectricF0, fp.occlusionStrength, float32(uint32(fp.look) | uint32(fp.subsurface)<<8),
 		// specularParams (effective dielectric F0 rgb, F90)
 		fp.specF0R, fp.specF0G, fp.specF0B, fp.specF90,
 		// emissionColor (rgb, 1 when authored)

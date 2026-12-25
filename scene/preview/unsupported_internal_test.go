@@ -317,9 +317,10 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"Priority Occlude Collision " +
 		// TestRimLightFollowsItsFields covers these.
 		"RimColor RimPower " +
+		// TestLightSpreadsUnderSkin covers Subsurface.
 		// TestLayerMapsReadTheirChannel and TestClearcoatNormalMapBendsOnlyTheCoat cover these.
 		"IridescenceThicknessMin ClearcoatRoughnessMap ClearcoatNormalMap ClearcoatNormalScale SheenColorMap SheenRoughnessMap " +
-		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap DiffuseTransmissionMap DiffuseTransmissionColorMap " +
+		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap Subsurface DiffuseTransmissionMap DiffuseTransmissionColorMap " +
 		// A box has flat sides. TestSpecularAAWidensHighlightsOfCurvedMeshes covers it.
 		"SpecularAA " +
 		// TestGlassFollowsItsFields covers these.

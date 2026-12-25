@@ -185,7 +185,8 @@ func environmentMapBackendDiagnostic(env scene.EnvironmentIR) (engine.RenderDiag
 // for it, and the rest of Optics is not drawn.
 //
 // The environmentFields table lists the fields that remain. An IBL counts too when
-// ignoresBakedLight says so, and so do two parts of a physical sky.
+// ignoresBakedLight says so, and so do hair strands and two parts of
+// a physical sky.
 //
 // This function reports only what THIS device drops. It says nothing about the
 // browser, and dropping envMap from the list above created a second problem it
@@ -196,6 +197,9 @@ func environmentDiagnostic(env scene.EnvironmentIR) (engine.RenderDiagnostic, bo
 	environmentReader.count(used, &env)
 	if ignoresBakedLight(env.IBL) {
 		used["ibl"] = 1
+	}
+	if c := env.HairSSS; c.IsEnabled() && len(c.Strands) > 0 && (c.HairMarschner || !c.Subsurface && !c.LTCAreaLights) {
+		used["hairSSS.strands"] = len(c.Strands)
 	}
 	if sky := env.Sky; sky != nil && strings.EqualFold(strings.TrimSpace(sky.Mode), "physical") {
 		if sky.Clouds != nil {

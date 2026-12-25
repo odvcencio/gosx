@@ -233,7 +233,7 @@ fn fs_main(@builtin(position) position : vec4<f32>) -> @location(0) vec4<f32> {
 
 // reflectionLayer runs the SSR effect. It holds nothing while no frame asks for it.
 type reflectionLayer struct {
-	normalsLayer
+	normals litTarget
 
 	reflections       [2]gpu.RenderPipeline // trace, then resolve
 	reflectionUniform gpu.Buffer
@@ -281,7 +281,7 @@ func (r *Renderer) prepareReflections(b engine.RenderBundle, effects []nativePos
 	if r.temporalActive && index < effectsBeforeTemporal(b.PostEffects, effects) {
 		frame = float32(r.temporalFrames % 64) // TAA blends the noise of several frames
 	}
-	data := reflectionUniforms(b.Camera, b.PostEffects[effects[index].order], drawn, frame, r.normalsActive)
+	data := reflectionUniforms(b.Camera, b.PostEffects[effects[index].order], drawn, frame, r.normals.active)
 	if data != r.reflectionWritten {
 		r.device.Queue().WriteBuffer(r.reflectionUniform, 0, data[:])
 		r.reflectionWritten = data
@@ -450,6 +450,6 @@ func (r *Renderer) releaseReflections() {
 
 func (r *Renderer) destroyReflections() {
 	r.releaseReflections()
-	r.destroyNormals()
+	r.normals.release()
 	r.normals.destroy()
 }

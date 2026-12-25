@@ -675,7 +675,15 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		SkyColor: env.SkyColor, SkyIntensity: env.SkyIntensity, GroundColor: env.GroundColor,
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
-		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky)}
+		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Subsurface: renderSubsurface(env.HairSSS)}
+}
+
+// renderSubsurface follows scene.HairSSSConfig: with no effect set, all of them run.
+func renderSubsurface(c *scene.HairSSSConfig) *engine.RenderSubsurface {
+	if !c.IsEnabled() || !c.Subsurface && (c.HairMarschner || c.LTCAreaLights) {
+		return nil
+	}
+	return &engine.RenderSubsurface{ScatterRadius: c.ScatterRadius, Samples: c.SampleCount}
 }
 
 func renderSky(sky *scene.Sky) *engine.RenderSky {
@@ -763,7 +771,7 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 		ORMMap: o.ORMMap, HeightMap: o.HeightMap, ParallaxScale: o.ParallaxScale,
 		OcclusionMap: o.OcclusionMap, OcclusionStrength: o.OcclusionStrength,
 		SpecularIntensityMap: o.SpecularIntensityMap, SpecularColorMap: o.SpecularColorMap,
-		DiffuseTransmission: o.DiffuseTransmission, DiffuseTransmissionColor: o.DiffuseTransmissionColor,
+		Subsurface: o.Subsurface, DiffuseTransmission: o.DiffuseTransmission, DiffuseTransmissionColor: o.DiffuseTransmissionColor,
 		DiffuseTransmissionMap: o.DiffuseTransmissionMap, DiffuseTransmissionColorMap: o.DiffuseTransmissionColorMap,
 		CustomVertex: o.CustomVertex, CustomFragment: o.CustomFragment, CustomVertexWGSL: o.CustomVertexWGSL,
 		CustomFragmentWGSL: o.CustomFragmentWGSL, CustomUniforms: o.CustomUniforms,

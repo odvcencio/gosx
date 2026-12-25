@@ -115,7 +115,8 @@ scene.Environment{HairSSS: &scene.HairSSSConfig{
 ```
 
 Setting any of `HairMarschner`, `Subsurface` or `LTCAreaLights` runs only the
-ones set. With none of them, all three run. Subsurface scattering needs WebGPU.
+ones set. With none of them, all three run. Subsurface scattering
+needs WebGPU or the native renderer.
 
 ## Add directional ambient light
 

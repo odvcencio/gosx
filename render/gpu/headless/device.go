@@ -1527,6 +1527,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		label = strings.TrimSuffix(label, variant)
 	}
 	label, normalsOnly := strings.CutSuffix(label, ".normals")
+	label, strengthOnly := strings.CutSuffix(label, ".subsurface")
 	label, weighted := strings.CutSuffix(label, ".weighted")
 	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
 		return
@@ -1619,7 +1620,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	var shading *litProgram
 	if isLit {
 		program := newLitProgram(lighting, material)
-		program.normalsOnly = normalsOnly
+		program.normalsOnly, program.strengthOnly = normalsOnly, strengthOnly
 		program.tinted = tints(readVertexColor(colorBuf, 0))
 		if weighted {
 			program.weighted = r.weighted(target)
@@ -2474,6 +2475,7 @@ const (
 // shader would shade differently and no golden frame can see the difference.
 type materialState struct {
 	look          uint8
+	subsurface    uint8
 	baseColor     [3]float32
 	opacity       float32
 	alphaCutoff   float32
@@ -2649,7 +2651,8 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.transmission = readFloat32At(data, offset+88)
 			state.iridescence = readFloat32At(data, offset+92)
 			state.anisotropy = readFloat32At(data, offset+96)
-			state.look = uint8(readFloat32At(data, offset+108))
+			packed := uint32(readFloat32At(data, offset+108))
+			state.look, state.subsurface = uint8(packed), uint8(packed>>8)
 			if f0, ok := materialDielectricF0(data, offset); ok {
 				state.dielectricF0 = f0
 			}
@@ -3124,6 +3127,8 @@ type litProgram struct {
 	motion    *motionProgram // replaces the lighting in the motion pass
 	// normalsOnly stores the normal and the roughness instead of the light.
 	normalsOnly bool
+	// strengthOnly stores how strongly light spreads under the surface.
+	strengthOnly bool
 	// weighted adds up see-through surfaces in any order, or is nil.
 	weighted *weightedProgram
 	// orientation is the sign of the current instance's model determinant, set
@@ -4272,6 +4277,8 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 				}
 				if shading.normalsOnly {
 					out = shading.normalRoughness(frag)
+				} else if shading.strengthOnly {
+					out = shading.material.subsurfaceStrength()
 				} else {
 					out = shading.finish(shading.shade(frag), out[3])
 					if shading.weighted != nil {

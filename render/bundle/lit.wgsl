@@ -40,7 +40,7 @@ struct Material {
   textureParams : vec4<f32>, // x=hasBaseColor, y=hasNormal, z=hasRoughMap, w=hasMetalMap
   textureParams2: vec4<f32>, // x=hasEmissiveMap, y=alphaCutoff, z=map flags, w=parallax scale
   physicalParams : vec4<f32>, // x=clearcoat, y=sheen, z=transmission, w=iridescence
-  physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0, z=occlusion strength, w=look flags
+  physicalParams2: vec4<f32>, // x=anisotropy, y=dielectricF0, z=occlusion strength, w=look flags, 256 times the subsurface strength
   specularParams : vec4<f32>, // xyz = effective dielectric F0, w = F90
   emissionColor  : vec4<f32>, // rgb = authored emissive color, w = 1 when there is one
   rimLight       : vec4<f32>, // rgb = linear color times strength, w = power
@@ -934,6 +934,15 @@ fn fs_main(in : VSOut, @builtin(front_facing) frontFacing : bool) -> FSOut {
 fn fs_normals(in : VSOut, @builtin(front_facing) frontFacing : bool) -> @location(0) vec4<f32> {
   let shaded = shadeSurface(in, frontFacing);
   return shadedNormalRoughness;
+}
+
+// fs_subsurface writes how strongly light spreads under the surface.
+@fragment
+fn fs_subsurface(in : VSOut, @builtin(front_facing) frontFacing : bool) -> @location(0) vec4<f32> {
+  let shaded = shadeSurface(in, frontFacing);
+  let packed = u32(material.physicalParams2.w);
+  if ((packed & LOOK_UNLIT) != 0u) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
+  return vec4<f32>(f32(packed >> 8u) / 255.0, 0.0, 0.0, 1.0);
 }
 
 fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {

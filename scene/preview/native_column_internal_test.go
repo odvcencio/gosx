@@ -290,6 +290,9 @@ var nativeGaps = map[string][]columnCase{
 			})}}
 		}, report: "KHR_draco_mesh_compression"},
 	},
+	"hair strands": {{gap: func(ir *scene.SceneIR) {
+		ir.Environment.HairSSS = &scene.HairSSSConfig{Enabled: true, HairMarschner: true, Strands: []scene.HairStrand{{Points: []scene.Vector3{{}, {Y: 1}}}}}
+	}, report: "hairSSS.strands"}},
 	"mesh geometry behind a URL": {{gap: func(ir *scene.SceneIR) {
 		ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "ring", Kind: "gltf-mesh", VerticesURL: "/geometry/ab.json"})
 	}, report: "unsupported_geometry"}},

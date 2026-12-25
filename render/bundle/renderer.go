@@ -59,6 +59,7 @@ type Renderer struct {
 	unlitPipeline gpu.RenderPipeline
 	decalLayer
 	contactLayer
+	subsurfaceLayer
 	glassLayer
 	weightedLayer
 	overlayLayer
@@ -519,6 +520,8 @@ func New(cfg Config) (*Renderer, error) {
 		return nil, fmt.Errorf("bundle.New: HDR format %v is not supported by device", hdrFormat)
 	}
 	r := &Renderer{
+		reflectionLayer:              reflectionLayer{normals: normalsTarget()},
+		subsurfaceLayer:              subsurfaceLayer{strengths: strengthsTarget()},
 		device:                       cfg.Device,
 		surface:                      cfg.Surface,
 		surfaceFormat:                cfg.Device.PreferredSurfaceFormat(),
@@ -807,6 +810,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.destroyDecals()
 	r.destroyContacts()
+	r.destroySubsurface()
 	r.destroyGlass()
 	r.destroySMAA()
 	r.destroyRays()
@@ -1060,7 +1064,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	bloom := resolveBloomConfig(b)
-	nativePostFX := resolveNativePostFXEffects(b)
+	nativePostFX := withSubsurface(resolveNativePostFXEffects(b), b)
 	r.pruneCustomPostPipelines(nativePostFX)
 
 	// The main pass now writes into the HDR intermediate instead of the
@@ -1098,7 +1102,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 	// The pass of the normals copies the scene bind groups, so it follows them.
 	needNormals := nativeEffectIndex(nativePostFX, nativePostFXReflections) >= 0 || nativeEffectIndex(nativePostFX, nativePostFXOcclusion) >= 0
-	if err := r.prepareNormals(b, needNormals, width, height); err != nil {
+	if err := r.prepareLitTarget(&r.normals, b, needNormals, width, height); err != nil {
+		return err
+	}
+	if err := r.prepareSubsurface(b, width, height); err != nil {
 		return err
 	}
 	if err := r.prepareWeighted(b, width, height); err != nil {
@@ -1312,8 +1319,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 
-	if err := r.recordNormals(enc, b); err != nil {
-		return err
+	for _, target := range [...]*litTarget{&r.normals, &r.strengths} {
+		if err := r.recordLitTarget(enc, target, b); err != nil {
+			return err
+		}
 	}
 	if r.temporalActive {
 		// The effects in front of TAA run first, so it smooths them too.

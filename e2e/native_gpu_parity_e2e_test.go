@@ -478,7 +478,19 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Model{ID: "clear", Src: nativeGPUPaintedModel(t, "BLEND"), Position: scene.Vec3(1.4, 0.8, 0)},
 		scene.Model{ID: "cut", Src: nativeGPUPaintedModel(t, "MASK"), Position: scene.Vec3(1.4, -0.9, 0)})
 
-	return []nativeGPUFixture{{"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// Light that spreads under the surface, on meshes and instances, across an edge.
+	waxen := base
+	waxen.Environment.HairSSS = &scene.HairSSSConfig{Enabled: true, Subsurface: true, ScatterRadius: 4}
+	block := func(id, color string, x, strength float64) scene.Mesh {
+		return scene.Mesh{ID: id, Geometry: scene.BoxGeometry{Width: 0.5, Height: 1.4, Depth: 0.5}, Position: scene.Vec3(x, -0.6, 0),
+			Material: scene.StandardMaterial{Color: color, Subsurface: strength}}
+	}
+	waxen.Graph = scene.NewGraph(light, ball("skin", -1.6, 0.8, scene.StandardMaterial{Color: "#e0b8a0", Subsurface: 1}),
+		ball("stone", 0, 0.8, scene.StandardMaterial{Color: "#e0b8a0"}), block("white", "#ffffff", -0.5, 1), block("black", "#101010", 0, 1), block("half", "#ffffff", 0.5, 0.5),
+		scene.InstancedMesh{ID: "wax", Count: 2, Geometry: scene.BoxGeometry{Width: 0.6, Height: 0.6, Depth: 0.6}, Material: scene.StandardMaterial{Color: "#ff6040", Subsurface: 0.8},
+			Positions: []scene.Vector3{{X: 1.6, Y: 0.8}, {X: 1.9, Y: -0.6, Z: -0.5}}})
+
+	return []nativeGPUFixture{{"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 // nativeGPUPaintedModel writes a square whose corners differ in color and opacity.

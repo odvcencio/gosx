@@ -343,7 +343,7 @@ func (r *Renderer) occlusionUniforms(b engine.RenderBundle, effect engine.Render
 		float32(int(postSetting(effect, "slices", 3, 1, 8))), float32(int(postSetting(effect, "steps", 6, 2, 12))), float32(r.occlusionFrames % 1024), 0,
 		postSetting(effect, "bilateralBlur", 1, 0, 2), postSetting(effect, "indirectStrength", 1, 0, 1), history, 0,
 	})
-	if r.normalsActive {
+	if r.normals.active {
 		values[71] = 1
 	}
 	// The browser takes this for the ambient light of a scene, and dims no more.

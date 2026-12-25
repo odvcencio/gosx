@@ -48,11 +48,12 @@ var environmentFields = fieldTable{
 	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity " +
 		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity AreaLights",
 	ignored: "Haze VolumetricFog StudioIBL Probes ClusteredLighting LightModel " +
-		"Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
+		"Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
-	// environmentDiagnostic reports an IBL that lights nothing and parts of a physical sky.
-	elsewhere: "IBL Sky",
+	// environmentDiagnostic reports an IBL that lights nothing, hair strands and parts of
+	// a physical sky.
+	elsewhere: "IBL Sky HairSSS",
 	inert:     "PipelineIDBCache GPUDriven FrameGraph",
 }
 
@@ -66,8 +67,8 @@ const (
 		"IridescenceIOR IridescenceThicknessMin IridescenceThicknessMax Thickness AttenuationDistance AttenuationColor Dispersion " +
 		"ClearcoatRoughnessMap ClearcoatNormalMap ClearcoatNormalScale SheenColorMap SheenRoughnessMap " +
 		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap " +
-		"DiffuseTransmission DiffuseTransmissionColor DiffuseTransmissionMap DiffuseTransmissionColorMap "
-	surfaceIgnored   = " SpecularFragmentGLSL SpecularFragmentWGSL Subsurface NeuralBRDF TextureDescriptors "
+		"Subsurface DiffuseTransmission DiffuseTransmissionColor DiffuseTransmissionMap DiffuseTransmissionColorMap "
+	surfaceIgnored   = " SpecularFragmentGLSL SpecularFragmentWGSL NeuralBRDF TextureDescriptors "
 	surfaceElsewhere = " CustomVertex CustomFragment CustomVertexWGSL CustomFragmentWGSL CustomUniforms ShaderBackend ShaderLayout "
 	shapeDrawn       = " ParentNode ID Kind Size Width Height Depth Radius RadiusTop RadiusBottom Tube Segments RadialSegments TubularSegments "
 )
