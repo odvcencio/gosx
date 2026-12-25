@@ -122,7 +122,7 @@ func (r *Renderer) prepareWeighted(b engine.RenderBundle, width, height int) err
 	}); err != nil {
 		return err
 	}
-	if err := r.bindLitVariant(&r.weighted, "weighted", b.Environment); err != nil {
+	if err := r.bindLitVariant(&r.weighted, "weighted", b.Environment, b.EnvironmentProbes); err != nil {
 		return err
 	}
 	if err := r.ensureWeightedOver(); err != nil {

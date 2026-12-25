@@ -25,10 +25,12 @@ type environmentTextures struct {
 	// is negative for baked light, where cube holds the radiance and panorama
 	// the BRDF table.
 	levels int
+	// probes is nil without a usable environment probe.
+	probes *imageProbes
 }
 
 func (r *Renderer) ensureEnvironmentBindGroups(env engine.RenderEnvironment) error {
-	textures, err := r.environment(env)
+	textures, err := r.environment(env, nil)
 	if err != nil {
 		return err
 	}
@@ -70,8 +72,17 @@ func (r *Renderer) fallbackEnvironment() (environmentTextures, error) {
 	return environmentTextures{key: fallbackEnvironmentKey, cube: cube, irradiance: cube, panorama: image}, err
 }
 
-// environment prefers baked light to an environment map, as the browser does.
-func (r *Renderer) environment(env engine.RenderEnvironment) (environmentTextures, error) {
+// environment finds or loads the light of the whole scene and of its probes.
+func (r *Renderer) environment(env engine.RenderEnvironment, probes []engine.RenderEnvironmentProbe) (environmentTextures, error) {
+	textures, err := r.sceneEnvironment(env)
+	if err != nil {
+		return textures, err
+	}
+	return r.addProbes(textures, env, probes), nil
+}
+
+// sceneEnvironment prefers baked light to an environment map, as the browser does.
+func (r *Renderer) sceneEnvironment(env engine.RenderEnvironment) (environmentTextures, error) {
 	if first := cmp.Or(env.IBL.Radiance, env.IBL.Irradiance, env.IBL.BRDFLUT); first != "" {
 		if textures, ok := r.bakedEnvironment(env.IBL); ok {
 			return textures, nil

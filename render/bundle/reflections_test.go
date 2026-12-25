@@ -118,7 +118,7 @@ func TestReflectionResourcesFollowTheEffect(t *testing.T) {
 		}
 	}
 	frame(off, 32)
-	if r.reflectionUniform != nil || r.normalsTargets[0] != nil {
+	if r.reflectionUniform != nil || r.normals.targets[0] != nil {
 		t.Error("a frame without the effect builds its resources")
 	}
 	frame(on, 32)
@@ -129,11 +129,11 @@ func TestReflectionResourcesFollowTheEffect(t *testing.T) {
 		t.Errorf("a frame at rest makes %d textures and %d bind groups", len(d.textures)-textures, len(d.bindGroups)-groups)
 	}
 	frame(on, 48)
-	if r.reflectionSize != [2]int{48, 48} || r.normalsSize != [2]int{48, 48} {
-		t.Errorf("after a resize the targets are %v and %v", r.reflectionSize, r.normalsSize)
+	if r.reflectionSize != [2]int{48, 48} || r.normals.size != [2]int{48, 48} {
+		t.Errorf("after a resize the targets are %v and %v", r.reflectionSize, r.normals.size)
 	}
 	frame(off, 48)
-	if r.reflectionUniform != nil || r.reflectionHits != nil || r.normalsTargets[0] != nil || !reflect.ValueOf(r.reflectionGroups).IsZero() {
+	if r.reflectionUniform != nil || r.reflectionHits != nil || r.normals.targets[0] != nil || !reflect.ValueOf(r.reflectionGroups).IsZero() {
 		t.Error("the effect leaves resources behind")
 	}
 	frame(on, 48)

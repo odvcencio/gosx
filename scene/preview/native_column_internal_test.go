@@ -84,7 +84,18 @@ var nativeColumn = map[capability.Feature]columnCase{
 	capability.FeatureClusteredLighting: {
 		gap: func(ir *scene.SceneIR) { ir.Environment.ClusteredLighting = true }, report: "clusteredLighting"},
 	capability.FeatureEnvironmentProbes: {
-		gap: func(ir *scene.SceneIR) { ir.Environment.Probes = []scene.EnvironmentProbe{{ID: "room"}} }, report: "probes"},
+		gap: func(ir *scene.SceneIR) { ir.Environment.Probes = []scene.EnvironmentProbe{{ID: "room"}} }, report: "environment_probe_ignored",
+		works: func(t *testing.T) {
+			ir := probeScene()
+			ir.Environment.Probes = []scene.EnvironmentProbe{greenRoom(t)}
+			after := renderProbe(t, ir)
+			if same(after, renderProbe(t, probeScene())) {
+				t.Error("a probe changes no pixel")
+			}
+			if len(after.Bundle.Diagnostics) != 0 {
+				t.Errorf("a probe is reported: %+v", after.Bundle.Diagnostics)
+			}
+		}},
 	capability.FeatureElioVFX: {
 		gap: func(ir *scene.SceneIR) { ir.Environment.ElioVFX = &scene.ElioVFXConfig{Enabled: true} }, report: "elioVFX"},
 	capability.FeatureVirtualShadowMaps: {
@@ -290,6 +301,9 @@ var nativeGaps = map[string][]columnCase{
 			})}}
 		}, report: "KHR_draco_mesh_compression"},
 	},
+	"hair strands": {{gap: func(ir *scene.SceneIR) {
+		ir.Environment.HairSSS = &scene.HairSSSConfig{Enabled: true, HairMarschner: true, Strands: []scene.HairStrand{{Points: []scene.Vector3{{}, {Y: 1}}}}}
+	}, report: "hairSSS.strands"}},
 	"mesh geometry behind a URL": {{gap: func(ir *scene.SceneIR) {
 		ir.Objects = append(ir.Objects, scene.ObjectIR{ID: "ring", Kind: "gltf-mesh", VerticesURL: "/geometry/ab.json"})
 	}, report: "unsupported_geometry"}},

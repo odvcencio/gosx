@@ -32,7 +32,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | compute-particles | supported | unsupported | unsupported | partial |
 | elio-vfx | supported | unsupported | unsupported | unsupported |
 | environment-map | supported | supported | unsupported | partial |
-| environment-probes | supported | unsupported | unsupported | unsupported |
+| environment-probes | supported | unsupported | unsupported | partial |
 | global-illumination | supported | unsupported | unsupported | unsupported |
 | gpu-bvh | supported | unsupported | unsupported | unsupported |
 | gpu-cull | supported | unsupported | unsupported | partial |
@@ -67,7 +67,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | compute-particles | partial | a program that renders many frames sees particles; a one-frame preview does not. Authored kernels, emitter shapes, alpha blending and fog are ignored |
 | elio-vfx | unsupported | the particle fountain is not simulated or drawn |
 | environment-map | partial | PNG, JPEG, HDR and KTX2 images light the scene; WebP and AVIF images are replaced by colors made from the file name |
-| environment-probes | unsupported | no probe data is loaded or blended |
+| environment-probes | partial | probes light their boxes beside baked image light, a panorama or ambient colors; beside a cube environment map they are ignored |
 | global-illumination | unsupported | surfaces get no light from other surfaces |
 | gpu-bvh | unsupported | no triangle tree is built, because nothing traces rays |
 | gpu-cull | partial | a built-in kernel culls instances; an authored kernel is ignored |
@@ -85,6 +85,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | decal pools by name | unsupported | fixed decals are drawn; a native program appends the records of a DecalPool to the effect itself |
 | deformable bodies | unsupported | there is no deformable solver |
 | glTF model parts | unsupported | a model draws its triangles, lines and points; Draco and KTX2 files are not decoded |
+| hair strands | unsupported | Environment.HairSSS spreads light under skin, but its strands are not drawn |
 | mesh geometry behind a URL | unsupported | vertices that GeometryAssets serves are not loaded |
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | ribbons | unsupported | there is no ribbon pipeline |

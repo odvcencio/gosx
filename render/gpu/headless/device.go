@@ -1527,6 +1527,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		label = strings.TrimSuffix(label, variant)
 	}
 	label, normalsOnly := strings.CutSuffix(label, ".normals")
+	label, strengthOnly := strings.CutSuffix(label, ".subsurface")
 	label, weighted := strings.CutSuffix(label, ".weighted")
 	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
 		return
@@ -1619,7 +1620,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	var shading *litProgram
 	if isLit {
 		program := newLitProgram(lighting, material)
-		program.normalsOnly = normalsOnly
+		program.normalsOnly, program.strengthOnly = normalsOnly, strengthOnly
 		program.tinted = tints(readVertexColor(colorBuf, 0))
 		if weighted {
 			program.weighted = r.weighted(target)
@@ -1632,6 +1633,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	var tri [3]clipVertex
 	var clipScratch [4]clipVertex
 	var basis affineBasis
+	var sway instanceSway
 	batch := newTriangleBatch()
 	defer triangleBatches.Put(batch)
 	for inst := firstInstance; inst < firstInstance+instanceCount; inst++ {
@@ -1653,6 +1655,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 			shading.instanceColor = [4]float32{1, 1, 1, 1}
 			if isLit {
 				shading.instanceColor = readInstanceColor(instanceBuf, inst, instanceStride)
+				sway = newInstanceSway(&lighting, model, readInstanceWind(instanceBuf, inst, instanceStride))
 			}
 			if instanceBuf != nil {
 				basis = newAffineBasis(model)
@@ -1726,6 +1729,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 					hasSkinnedNormal = true
 				} else if instanceBuf != nil {
 					worldPos = transformPoint(model, pos)
+					if sway.amount != 0 {
+						worldPos = addVec3(worldPos, sway.offset(pos))
+					}
 				}
 				if hasClipPos {
 					tri[i].clip = clipPos
@@ -2474,6 +2480,7 @@ const (
 // shader would shade differently and no golden frame can see the difference.
 type materialState struct {
 	look          uint8
+	subsurface    uint8
 	baseColor     [3]float32
 	opacity       float32
 	alphaCutoff   float32
@@ -2496,6 +2503,7 @@ type materialState struct {
 	film           [2]float32
 	glass          [4]float32
 	glassColor     [3]float32
+	thin           [4]float32
 	normalScale    float32
 	useVertexColor bool
 	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
@@ -2631,6 +2639,9 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 				state.glass, state.glassColor = readVec4At(data, offset+208), readVec3At(data, offset+224)
 				state.coatNormalScale = readFloat32At(data, offset+236)
 			}
+			if len(data)-offset >= 256 {
+				state.thin = readVec4At(data, offset+240)
+			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
 			state.hasMetalMap = readFloat32At(data, offset+60) >= 0.5
@@ -2645,7 +2656,8 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			state.transmission = readFloat32At(data, offset+88)
 			state.iridescence = readFloat32At(data, offset+92)
 			state.anisotropy = readFloat32At(data, offset+96)
-			state.look = uint8(readFloat32At(data, offset+108))
+			packed := uint32(readFloat32At(data, offset+108))
+			state.look, state.subsurface = uint8(packed), uint8(packed>>8)
 			if f0, ok := materialDielectricF0(data, offset); ok {
 				state.dielectricF0 = f0
 			}
@@ -2793,6 +2805,9 @@ type sceneLighting struct {
 	behindLevels float32
 	irradiance   textureBinding
 	probeSH      [7][4]float32
+	// probeInfo and probeVolumes describe the environment probes.
+	probeInfo    [4]float32
+	probeVolumes [4]probeVolume
 	shadow       *Texture
 	shadowLayer  int
 
@@ -2824,6 +2839,8 @@ type sceneLighting struct {
 	// that the materials apply, or zero, the exposure, whether to encode sRGB, and
 	// a flag for textured surfaces.
 	displayParams [4]float32
+	// wind and windGust mirror the lanes at 960 and 976, see windOffset.
+	wind, windGust [4]float32
 }
 
 // sceneLight is one decoded record of the light storage buffer. Every field
@@ -2879,6 +2896,13 @@ const sceneUniformSizeWithDisplay = 512
 
 // sceneUniformSizeWithProbes adds the seven vec4 of the light probes at 512.
 const sceneUniformSizeWithProbes = 624
+
+// sceneUniformSizeWithVolumes adds the environment probes at 624: a vec4 and four
+// volumes of five vec4.
+const sceneUniformSizeWithVolumes = 960
+
+// sceneUniformSizeWithWind adds the two vec4 of the wind at 960.
+const sceneUniformSizeWithWind = 992
 
 // staticShadowLayer is the array layer of the shadow map that holds the static
 // layer. It follows the three cascade layers.
@@ -2980,6 +3004,15 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 				for i := range state.probeSH {
 					state.probeSH[i] = readVec4At(buf.data, offset+512+i*16)
 				}
+			}
+			if offset+sceneUniformSizeWithVolumes <= len(buf.data) {
+				state.probeInfo = readVec4At(buf.data, offset+624)
+				for i := range state.probeVolumes {
+					state.probeVolumes[i] = readProbeVolume(buf.data, offset+640+i*80)
+				}
+			}
+			if offset+sceneUniformSizeWithWind <= len(buf.data) {
+				state.wind, state.windGust = readVec4At(buf.data, offset+960), readVec4At(buf.data, offset+976)
 			}
 		case 5:
 			buf, ok := entry.Buffer.(*Buffer)
@@ -3120,6 +3153,8 @@ type litProgram struct {
 	motion    *motionProgram // replaces the lighting in the motion pass
 	// normalsOnly stores the normal and the roughness instead of the light.
 	normalsOnly bool
+	// strengthOnly stores how strongly light spreads under the surface.
+	strengthOnly bool
 	// weighted adds up see-through surfaces in any order, or is nil.
 	weighted *weightedProgram
 	// orientation is the sign of the current instance's model determinant, set
@@ -3464,7 +3499,9 @@ func (p *litProgram) directLight(
 	coat clearCoat,
 	fuzz *fabricSheen,
 	brushed *brushedHighlight,
-	N, V, baseColor, bodyColor, f0 [3]float32,
+	N, V [3]float32,
+	thin thinSurface,
+	bodyColor, f0 [3]float32,
 	f90 float32,
 	dielectricF0 [3]float32,
 	dielectricF90 float32,
@@ -3476,7 +3513,7 @@ func (p *litProgram) directLight(
 	if p.lighting.probeSH[6][3] > 0 {
 		sum = p.lighting.probeDiffuse(N)
 		for i := range sum {
-			sum[i] = float32(sum[i] * baseColor[i] * f.ao)
+			sum[i] = float32(sum[i] * thin.even[i] * f.ao)
 		}
 	}
 	for index := range p.lights {
@@ -3484,18 +3521,22 @@ func (p *litProgram) directLight(
 		switch light.kind {
 		case lightKindAmbient:
 			for i := 0; i < 3; i++ {
-				sum[i] += float32(baseColor[i] * light.color[i] * light.intensity * f.ao)
+				sum[i] += float32(thin.even[i] * light.color[i] * light.intensity * f.ao)
 			}
 			continue
 		case lightKindHemisphere:
 			hemiBlend := N[1]*0.5 + 0.5
 			for i := 0; i < 3; i++ {
 				hemiColor := mix(light.groundColor[i], light.color[i], hemiBlend)
-				sum[i] += float32(baseColor[i] * hemiColor * light.intensity * f.ao)
+				sum[i] += float32(thin.even[i] * hemiColor * light.intensity * f.ao)
+				if thin.share > 0 {
+					across := mix(light.color[i], light.groundColor[i], hemiBlend) - hemiColor
+					sum[i] += float32(across * light.intensity * f.ao * thin.body[i] * (1 - metalness))
+				}
 			}
 			continue
 		case lightKindRectArea:
-			added := p.rectAreaRadiance(light, f.world, N, V, baseColor, f0, f90, metalness, roughness, NdotV)
+			added := p.rectAreaRadiance(light, f.world, N, V, thin.front, thin.behind, f0, f90, metalness, roughness, NdotV)
 			for i := range sum {
 				sum[i] += added[i]
 			}
@@ -3525,7 +3566,11 @@ func (p *litProgram) directLight(
 		}
 
 		H := normalize3(add3(V, L))
-		NdotL := max(0, dotVec3(N, L))
+		facing := dotVec3(N, L)
+		if facing <= 0 && thin.share <= 0 {
+			continue
+		}
+		NdotL := max(0, facing)
 		NdotH := max(0, dotVec3(N, H))
 		VdotH := max(0, dotVec3(V, H))
 
@@ -3546,6 +3591,14 @@ func (p *litProgram) directLight(
 			shadow = p.lighting.sampleShadow(f.world)
 		} else if light.firstMap > 0 {
 			shadow = p.lighting.sampleLocalShadow(light, f.world)
+		}
+		if facing <= 0 {
+			// The light is on the other side. Only a thin surface shows it.
+			for i := range sum {
+				radiance := float32(light.color[i] * light.intensity * attenuation)
+				sum[i] += float32(thin.behind[i] * invPi * radiance * -facing * shadow)
+			}
+			continue
 		}
 		sheenScale, sheenLight := float32(1), float32(0)
 		if fuzz.peak > 0 && NdotL > 0 {
@@ -3763,10 +3816,12 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 
 	// What passes through the surface scatters no light in it.
 	transmission := float32(clamp01f(m.transmission) * (1 - metalness) * m.mappedTransmission(f.uv))
-	bodyColor := scaleVec3(baseColor, 1-transmission)
+	thin := m.shineThrough(f.uv, baseColor, specF0, metalness, transmission)
+	bodyColor := scaleVec3(thin.front, 1-transmission)
+	evenBody := add3(bodyColor, thin.body)
 
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
-	direct := p.directLight(f, coat, &fuzz, &brushed, N, V, baseColor, bodyColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
+	direct := p.directLight(f, coat, &fuzz, &brushed, N, V, thin, bodyColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
 
 	// Environment ambient: three independent terms, each gated by its own
 	// intensity only. The sky and ground intensities arrive premultiplied into
@@ -3777,7 +3832,12 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	for i := 0; i < 3; i++ {
 		envDiffuse[i] = float32(l.ambientColor[i]*l.ambientColor[3]) +
 			float32(l.skyColor[i]*hemi) + float32(l.groundColor[i]*(1-hemi))
-		ambient[i] = float32(envDiffuse[i] * bodyColor[i] * ao)
+		light := float32(envDiffuse[i] * bodyColor[i])
+		if thin.share > 0 {
+			behind := float32(l.ambientColor[i]*l.ambientColor[3]) + float32(l.skyColor[i]*(1-hemi)) + float32(l.groundColor[i]*hemi)
+			light += float32(behind * thin.body[i])
+		}
+		ambient[i] = float32(light * ao)
 		color[i] += ambient[i]
 	}
 
@@ -3791,19 +3851,19 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		gain := float32(l.envParams[0] * l.envParams[2] * ao)
 		roughFade := 1 - float32(roughness*envSpecularRoughFade)
 		for i := 0; i < 3; i++ {
-			cubeDiffuse := float32(diffuseEnv[i] * bodyColor[i] * kD)
+			cubeDiffuse := float32(diffuseEnv[i] * evenBody[i] * kD)
 			cubeSpecular := float32(specularEnv[i] * fresnel[i] * roughFade)
 			color[i] += float32((cubeDiffuse + cubeSpecular) * gain)
 		}
 	}
 
 	if l.envParams[3] > 0 {
-		light := l.panoramaLight(N, mirrorRay, bodyColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
+		light := l.panoramaLight(N, mirrorRay, bodyColor, thin.body, f0, f90, specF0, specF90, metalness, roughness, NdotV)
 		for i := range color {
 			color[i] += float32(light[i] * ao)
 		}
 	} else if l.envParams[3] < 0 {
-		light := l.bakedLight(N, mirrorRay, bodyColor, f0, f90, specF0, specF90, metalness, roughness, dfg)
+		light := l.bakedLight(N, mirrorRay, evenBody, f0, f90, specF0, specF90, metalness, roughness, dfg)
 		for i := range color {
 			color[i] += float32(light[i] * ao)
 		}
@@ -3826,10 +3886,8 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		}
 	}
 
-	// The emissive term is added after the light, so a dark face still glows.
-	color = add3(color, emissive)
-
 	// Glass shows the scene behind it.
+	var shown [3]float32
 	if transmission > 0 {
 		glassEdge := fresnelSchlickRoughness(specF0, specF90, NdotV, roughness)
 		var mirrored [3]float32
@@ -3840,9 +3898,19 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		}
 		through := p.throughGlass(f.world, N, V, roughness, m.mappedThickness(f.uv))
 		for i := range color {
-			color[i] += float32(transmission * (float32(glassEdge[i]*mirrored[i]*ao) + float32((1-glassEdge[i])*through[i])))
+			color[i] += float32(transmission * float32(glassEdge[i]*mirrored[i]*ao))
+			shown[i] = float32(transmission * float32((1-glassEdge[i])*through[i]))
 		}
 	}
+
+	if l.probeInfo[0] > 0 {
+		around := subVec3(color, direct)
+		color = add3(direct, l.probeLight(around, f.world, N, V, NdotV, evenBody, f0, f90, specF0, specF90, metalness, roughness, coat.strength, coat.roughness, ao))
+	}
+
+	// The emissive term is added after the light, so a dark face still glows.
+	color = add3(color, emissive)
+	color = add3(color, shown)
 
 	// Rim: light at the silhouette, on top of the lit surface.
 	if rim := m.rimLight; rim[3] > 0 {
@@ -4243,6 +4311,8 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 				}
 				if shading.normalsOnly {
 					out = shading.normalRoughness(frag)
+				} else if shading.strengthOnly {
+					out = shading.material.subsurfaceStrength()
 				} else {
 					out = shading.finish(shading.shade(frag), out[3])
 					if shading.weighted != nil {

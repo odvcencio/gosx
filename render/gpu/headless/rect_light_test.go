@@ -81,7 +81,7 @@ func TestRectHighlightMatchesTheIntegral(t *testing.T) {
 			}
 		}
 		normal := [3]float32{0, 0, 1}
-		got := program.rectAreaRadiance(&light, [3]float32{}, normal, [3]float32{float32(view[0]), float32(view[1]), float32(view[2])}, white, white, 1, 1, float32(tc.roughness), float32(facing))
+		got := program.rectAreaRadiance(&light, [3]float32{}, normal, [3]float32{float32(view[0]), float32(view[1]), float32(view[2])}, white, [3]float32{}, white, 1, 1, float32(tc.roughness), float32(facing))
 		t.Logf("view %v roughness %g: %.4f, integral %.4f", tc.view, tc.roughness, got[0], want)
 		if math.Abs(float64(got[0])-want) > 0.1*want {
 			t.Errorf("view %v roughness %g: %.4f, want %.4f", tc.view, tc.roughness, got[0], want)
@@ -95,7 +95,7 @@ func TestTubeLightsLikeTheStripThatFacesThePoint(t *testing.T) {
 	program := litProgram{lighting: sceneLighting{rectTable: make([]byte, 64*64*32)}}
 	shade := func(light sceneLight, at, normal [3]float32) float32 {
 		black := [3]float32{}
-		return program.rectAreaRadiance(&light, at, normal, normal, [3]float32{1, 1, 1}, black, 0, 0, 0.5, 1)[0]
+		return program.rectAreaRadiance(&light, at, normal, normal, [3]float32{1, 1, 1}, black, black, 0, 0, 0.5, 1)[0]
 	}
 	light := sceneLight{kind: lightKindRectArea, intensity: 1, color: [3]float32{1, 1, 1}, decay: 2, halfWidth: [3]float32{1.5, 0, 0}}
 	tube, strip := light, light

@@ -153,6 +153,8 @@ func postFragmentFor(label string, bg *BindGroup, dst postTarget) postFragment {
 		return newDepthPostFragment(bg, dst)
 	case "bundle.postfx.reflections":
 		return newReflectionFragment(bg, dst)
+	case "bundle.postfx.subsurface":
+		return newSubsurface(bg, dst)
 	case "bundle.postfx.contacts":
 		return newContactFragment(bg, dst)
 	case "bundle.postfx.occlusion":

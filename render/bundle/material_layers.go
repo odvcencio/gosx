@@ -23,7 +23,7 @@ type layerMapStack struct {
 }
 
 // layerMaps joins the maps of the clear coat, the sheen, the film, the stretched
-// highlight and the glass, or returns "" when none changes the look. A fragment shader
+// highlight, the glass and the thin surface, or returns "" when none changes the look. A fragment shader
 // may read 16 textures and the other maps fill 15, so these share one array. One
 // string keeps the fingerprint small.
 func layerMaps(mat *engine.RenderMaterial, fp *materialFingerprint) string {
@@ -42,6 +42,9 @@ func layerMaps(mat *engine.RenderMaterial, fp *materialFingerprint) string {
 	}
 	if fp.transmission > 0 {
 		urls[litmaps.MappedTransmission], urls[litmaps.MappedThickness] = mat.TransmissionMap, mat.ThicknessMap
+	}
+	if fp.thin[3] > 0 {
+		urls[litmaps.MappedThin], urls[litmaps.MappedThinColor] = mat.DiffuseTransmissionMap, mat.DiffuseTransmissionColorMap
 	}
 	any := false
 	for i := range urls {

@@ -106,8 +106,8 @@ func TestRegisterKTX2TextureFeedsEnvironmentCubemap(t *testing.T) {
 
 	bg := r.litBindGrp.(*fakeBindGroup)
 	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
-	if view.desc.Dimension != gpu.TextureViewDimensionCube || view.desc.ArrayLayerCount != 6 {
-		t.Fatalf("environment view desc = %+v, want registered cube", view.desc)
+	if view.desc.Dimension != gpu.TextureViewDimensionCubeArray || view.desc.ArrayLayerCount != 6 {
+		t.Fatalf("environment view desc = %+v, want the registered cube as an array of one", view.desc)
 	}
 }
 
@@ -224,8 +224,8 @@ func TestRegisterKTX2CubeArrayFeedsEnvironmentAsSingleCube(t *testing.T) {
 	}
 	bg := r.litBindGrp.(*fakeBindGroup)
 	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
-	if view.desc.Dimension != gpu.TextureViewDimensionCube || view.desc.ArrayLayerCount != 6 {
-		t.Fatalf("environment view desc = %+v, want single-cube view over 6 layers", view.desc)
+	if view.desc.Dimension != gpu.TextureViewDimensionCubeArray || view.desc.ArrayLayerCount != 6 {
+		t.Fatalf("environment view desc = %+v, want an array of one cube over 6 layers", view.desc)
 	}
 }
 
@@ -445,7 +445,7 @@ func TestRegisterKTX2ReplacingCubeArrayEvictsDerivedEnvView(t *testing.T) {
 	}
 	bg := r.litBindGrp.(*fakeBindGroup)
 	view := bg.desc.Entries[3].TextureView.(*fakeTextureView)
-	if view != r.textureCache["env-arr.ktx2"].view {
+	if view != r.textureCache["env-arr.ktx2"].arrayView {
 		t.Fatal("environment bind group still bound stale cube-array view")
 	}
 }

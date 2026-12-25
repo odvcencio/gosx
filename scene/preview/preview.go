@@ -383,6 +383,9 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			SphericalHarmonics: frame.Environment.IBL.SphericalHarmonics,
 		}
 	}
+	probes, notes := environmentProbes(ir.Environment.Probes, textures.resolve)
+	frame.EnvironmentProbes = probes
+	frame.Diagnostics = append(frame.Diagnostics, notes...)
 	for _, object := range ir.Objects {
 		moveObject(&object, opts.Time)
 		object.ParentMatrix = parentMatrix(object.ParentNode, object.ParentMatrix)
@@ -462,6 +465,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Transforms: append([]float64(nil), transforms...), Colors: instanceColors(mesh.Colors, count),
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
 			DepthWrite: mesh.DepthWrite, Overlay: mesh.Overlay, OverlayOrder: mesh.OverlayOrder,
+			Wind: renderInstancedWind(mesh.Wind),
 		})
 	}
 	for _, points := range ir.Points {
@@ -675,7 +679,30 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		SkyColor: env.SkyColor, SkyIntensity: env.SkyIntensity, GroundColor: env.GroundColor,
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
-		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky)}
+		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind)}
+}
+
+func renderWind(w *scene.WindIR) *engine.RenderWind {
+	if w == nil {
+		return nil
+	}
+	return &engine.RenderWind{DirectionX: w.DirectionX, DirectionZ: w.DirectionZ, Speed: w.Speed,
+		Gust: w.Gust, GustScale: w.GustScale, GustSpeed: w.GustSpeed, Frequency: w.Frequency}
+}
+
+func renderInstancedWind(w *scene.InstancedWindIR) *engine.RenderInstancedWind {
+	if w == nil {
+		return nil
+	}
+	return &engine.RenderInstancedWind{Sway: w.Sway, Height: w.Height}
+}
+
+// renderSubsurface follows scene.HairSSSConfig: with no effect set, all of them run.
+func renderSubsurface(c *scene.HairSSSConfig) *engine.RenderSubsurface {
+	if !c.IsEnabled() || !c.Subsurface && (c.HairMarschner || c.LTCAreaLights) {
+		return nil
+	}
+	return &engine.RenderSubsurface{ScatterRadius: c.ScatterRadius, Samples: c.SampleCount}
 }
 
 func renderSky(sky *scene.Sky) *engine.RenderSky {
@@ -763,7 +790,7 @@ func materialFromObject(o scene.ObjectIR) engine.RenderMaterial {
 		ORMMap: o.ORMMap, HeightMap: o.HeightMap, ParallaxScale: o.ParallaxScale,
 		OcclusionMap: o.OcclusionMap, OcclusionStrength: o.OcclusionStrength,
 		SpecularIntensityMap: o.SpecularIntensityMap, SpecularColorMap: o.SpecularColorMap,
-		DiffuseTransmission: o.DiffuseTransmission, DiffuseTransmissionColor: o.DiffuseTransmissionColor,
+		Subsurface: o.Subsurface, DiffuseTransmission: o.DiffuseTransmission, DiffuseTransmissionColor: o.DiffuseTransmissionColor,
 		DiffuseTransmissionMap: o.DiffuseTransmissionMap, DiffuseTransmissionColorMap: o.DiffuseTransmissionColorMap,
 		CustomVertex: o.CustomVertex, CustomFragment: o.CustomFragment, CustomVertexWGSL: o.CustomVertexWGSL,
 		CustomFragmentWGSL: o.CustomFragmentWGSL, CustomUniforms: o.CustomUniforms,

@@ -59,6 +59,7 @@ type Renderer struct {
 	unlitPipeline gpu.RenderPipeline
 	decalLayer
 	contactLayer
+	subsurfaceLayer
 	glassLayer
 	weightedLayer
 	overlayLayer
@@ -156,7 +157,10 @@ type Renderer struct {
 	// 1x1 white fallback texture bound when a material has no Texture URL.
 	fallbackTexture     *textureResources
 	fallbackCubeTexture *textureResources
-	envBindGroupKey     string
+	imageProbes         imageProbes
+	// probeSets counts how often imageProbes was filled.
+	probeSets       int
+	envBindGroupKey string
 
 	// GPU-driven culling pipeline + layout. Per-mesh resources live in
 	// cullCache.
@@ -519,6 +523,8 @@ func New(cfg Config) (*Renderer, error) {
 		return nil, fmt.Errorf("bundle.New: HDR format %v is not supported by device", hdrFormat)
 	}
 	r := &Renderer{
+		reflectionLayer:              reflectionLayer{normals: normalsTarget()},
+		subsurfaceLayer:              subsurfaceLayer{strengths: strengthsTarget()},
 		device:                       cfg.Device,
 		surface:                      cfg.Surface,
 		surfaceFormat:                cfg.Device.PreferredSurfaceFormat(),
@@ -773,6 +779,7 @@ func (r *Renderer) Destroy() {
 		r.shadowTex = nil
 	}
 	r.destroyLocalShadows()
+	r.imageProbes.release()
 	if r.sceneUniformBuf != nil {
 		r.sceneUniformBuf.Destroy()
 	}
@@ -807,6 +814,7 @@ func (r *Renderer) Destroy() {
 	}
 	r.destroyDecals()
 	r.destroyContacts()
+	r.destroySubsurface()
 	r.destroyGlass()
 	r.destroySMAA()
 	r.destroyRays()
@@ -952,7 +960,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if b.Camera.Mode == "orthographic" {
 		orthographic = 1
 	}
-	env, err := r.environment(b.Environment)
+	env, err := r.environment(b.Environment, b.EnvironmentProbes)
 	if err != nil {
 		return err
 	}
@@ -978,6 +986,8 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		staticParams:        staticParams,
 		fogParams:           fogParams(b.Environment),
 		displayParams:       r.displayParams(b),
+		imageProbes:         r.probeBlock(env, b.EnvironmentProbes),
+		wind:                windUniform(b.Environment.Wind, timeSeconds),
 		probes:              resolveProbeLight(b, env.levels != 0 || strings.TrimSpace(b.Environment.EnvMap) != ""),
 	}))
 	for i := 0; i < cascadeCount; i++ {
@@ -1060,7 +1070,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	bloom := resolveBloomConfig(b)
-	nativePostFX := resolveNativePostFXEffects(b)
+	nativePostFX := withSubsurface(resolveNativePostFXEffects(b), b)
 	r.pruneCustomPostPipelines(nativePostFX)
 
 	// The main pass now writes into the HDR intermediate instead of the
@@ -1098,7 +1108,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 	// The pass of the normals copies the scene bind groups, so it follows them.
 	needNormals := nativeEffectIndex(nativePostFX, nativePostFXReflections) >= 0 || nativeEffectIndex(nativePostFX, nativePostFXOcclusion) >= 0
-	if err := r.prepareNormals(b, needNormals, width, height); err != nil {
+	if err := r.prepareLitTarget(&r.normals, b, needNormals, width, height); err != nil {
+		return err
+	}
+	if err := r.prepareSubsurface(b, width, height); err != nil {
 		return err
 	}
 	if err := r.prepareWeighted(b, width, height); err != nil {
@@ -1312,8 +1325,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 
-	if err := r.recordNormals(enc, b); err != nil {
-		return err
+	for _, target := range [...]*litTarget{&r.normals, &r.strengths} {
+		if err := r.recordLitTarget(enc, target, b); err != nil {
+			return err
+		}
 	}
 	if r.temporalActive {
 		// The effects in front of TAA run first, so it smooths them too.
@@ -1628,17 +1643,19 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		cull := st.cull
 		transforms := b.InstancedMeshes[i].Transforms
 		colors := liveColors(b.InstancedMeshes[i].Colors, st.instanceCount)
+		wind := windLane(b.InstancedMeshes[i].Wind)
 		// sceneBounds compares the instances first when a light needs the box.
 		held := st.held
 		if !st.compared {
-			held = cull.holds(transforms, colors, st.instanceCount, st.pickBase)
+			held = cull.holds(transforms, colors, st.instanceCount, st.pickBase, wind)
 		}
 		if !held {
 			records := r.instanceScratch(st.instanceCount * instanceRecordStride)
 			instanceRecordInto(records, transforms, st.instanceCount, st.pickBase)
 			instanceColorsInto(records, colors, st.instanceCount, r.srgbColors)
+			instanceWindInto(records, wind, st.instanceCount)
 			r.device.Queue().WriteBuffer(cull.inputBuf, 0, records)
-			cull.remember(transforms, colors, st.instanceCount, st.pickBase)
+			cull.remember(transforms, colors, st.instanceCount, st.pickBase, wind)
 		}
 		if st.compared && !cull.haveBox {
 			cull.box, cull.boxRadius, cull.haveBox = r.local.meshes[i], st.radius, true
@@ -1649,7 +1666,7 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		// Omitting it writes 0xffffffff, which makes min() select arrayLength
 		// and lets the kernel compact zero-matrix records past the live count.
 		r.device.Queue().WriteBuffer(cull.cullUniform, 0,
-			r.cullUniformBytes(frustum, uint32(st.vertexCount), st.radius, uint32(st.instanceCount)))
+			r.cullUniformBytes(frustum, uint32(st.vertexCount), st.radius+windReach(b.Environment.Wind, b.InstancedMeshes[i].Wind), uint32(st.instanceCount)))
 		if !r.castsIntoCascades(st) {
 			// A mesh that stopped casting shadows keeps its caster buffers, but
 			// nothing reads them. Skip the writes and the dispatch. A static
@@ -2508,10 +2525,17 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 	if r.local.texture == nil {
 		localMap = r.shadowArrayView
 	}
+	radiance, irradiance, panorama := env.cube.cubeArrayView(), env.irradiance.cubeArrayView(), env.panorama.view
+	if env.probes != nil {
+		radiance, irradiance = env.probes.radiance.view, env.probes.irradiance.view
+		if env.levels == 0 {
+			panorama = env.probes.brdf.view
+		}
+	}
 	// Without glass no shader reads the copy of the scene, so any texture will do.
 	behind, sampler := r.glassView, r.glassSampler
 	if behind == nil {
-		behind, sampler = env.panorama.view, r.panoramaSampler
+		behind, sampler = panorama, r.panoramaSampler
 	}
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
@@ -2519,12 +2543,12 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 			{Binding: 0, Buffer: r.sceneUniformBuf, Size: sceneUniformSize},
 			{Binding: 1, TextureView: r.shadowArrayView},
 			{Binding: 2, Sampler: r.shadowSampler},
-			{Binding: 3, TextureView: env.cube.view},
+			{Binding: 3, TextureView: radiance},
 			{Binding: 4, Sampler: r.materialSampler},
 			{Binding: 5, Buffer: r.lightStorageBuf, Size: r.lightStorageCap * lightRecordSize},
-			{Binding: 6, TextureView: env.panorama.view},
+			{Binding: 6, TextureView: panorama},
 			{Binding: 7, Sampler: r.panoramaSampler},
-			{Binding: 8, TextureView: env.irradiance.view},
+			{Binding: 8, TextureView: irradiance},
 			{Binding: 9, Buffer: r.rectTableBuf, Size: r.rectTableSize},
 			{Binding: 10, TextureView: localMap},
 			{Binding: 11, Buffer: r.local.records, Size: maxLocalShadowMaps * localShadowRecordSize},
@@ -2539,12 +2563,14 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 // (viewProj + 3 cascade lightViewProjs) = 256, plus 9 vec4 = 144 -> 400 bytes,
 // plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes,
 // plus the fog vec4 at 480 and the display vec4 at 496 -> 512 bytes, plus the
-// seven vec4 of the light probes at 512 -> 624 bytes.
+// seven vec4 of the light probes at 512 -> 624 bytes, plus the environment probes:
+// a vec4 at 624 and four volumes of five vec4 -> 960 bytes, plus the two vec4 of
+// the wind at 960 -> 992 bytes.
 //
 // lightParams was appended at 384, the static layer lanes at 400, fog at 480,
 // displayParams at 496 and the probes at 512. Every earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
 // activeLighting needs one added read and no edit to an existing one.
-const sceneUniformSize = 624
+const sceneUniformSize = 992
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2583,6 +2609,8 @@ type sceneUniformBlock struct {
 	// surfaces do so for their texture alone.
 	displayParams [4]float32
 	probes        probeLight
+	imageProbes   environmentProbeBlock
+	wind          [2][4]float32
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2610,6 +2638,9 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	putFloat32s(out[base+224:base+240], s.fogParams[:])
 	putFloat32s(out[base+240:base+256], s.displayParams[:])
 	putFloat32s(out[base+256:base+368], s.probes[:])
+	s.imageProbes.pack(out[base+368:])
+	putFloat32s(out[base+704:base+720], s.wind[0][:])
+	putFloat32s(out[base+720:base+736], s.wind[1][:])
 	return out
 }
 

@@ -166,6 +166,64 @@ type RenderEnvironment struct {
 	IBL RenderIBL `json:"ibl,omitzero"`
 	// Sky replaces the background color.
 	Sky *RenderSky `json:"sky,omitempty"`
+	// Subsurface spreads the light under materials with a Subsurface strength.
+	Subsurface *RenderSubsurface `json:"subsurface,omitempty"`
+	// Wind bends the instanced meshes that have a Wind of their own.
+	Wind *RenderWind `json:"wind,omitempty"`
+}
+
+// RenderWind is the wind of a scene. It has no defaults: a Speed of zero is calm.
+// See scene.Wind.
+type RenderWind struct {
+	// DirectionX and DirectionZ are a unit vector that points where the wind blows.
+	DirectionX float64 `json:"directionX,omitempty"`
+	DirectionZ float64 `json:"directionZ,omitempty"`
+	Speed      float64 `json:"speed,omitempty"`
+	Gust       float64 `json:"gust,omitempty"`
+	GustScale  float64 `json:"gustScale,omitempty"` // at least 1
+	GustSpeed  float64 `json:"gustSpeed,omitempty"`
+	Frequency  float64 `json:"frequency,omitempty"`
+}
+
+// RenderInstancedWind says how much the wind of a scene bends a mesh. Sway goes from
+// 0 to 1. A vertex at Height above the origin of its instance bends the full way, and
+// one at the origin stays. The shadow stays too.
+type RenderInstancedWind struct {
+	Sway   float64 `json:"sway,omitempty"`
+	Height float64 `json:"height,omitempty"`
+}
+
+// RenderEnvironmentProbe is image light captured at Position, for the surfaces inside
+// Influence. All probes of a frame, and the IBL of the scene, need cubes of the same
+// size with the same mip levels. A frame can have four probes.
+type RenderEnvironmentProbe struct {
+	ID        string     `json:"id,omitempty"`
+	Position  [3]float64 `json:"position,omitzero"`
+	Influence RenderBox  `json:"influence,omitzero"`
+	// Projection is the box of walls that the reflections show. Nil means Influence.
+	Projection *RenderBox `json:"projection,omitempty"`
+	// BlendDistance is how far inside Influence the light reaches full strength. Zero
+	// means 0.5.
+	BlendDistance float64 `json:"blendDistance,omitempty"`
+	// Intensity multiplies the light. Zero means 1.
+	Intensity float64 `json:"intensity,omitempty"`
+	// IBL needs all three textures, as files or data URLs of half floats.
+	IBL RenderIBL `json:"ibl,omitzero"`
+}
+
+// RenderBox is a box along the axes of the world.
+type RenderBox struct {
+	Min [3]float64 `json:"min,omitzero"`
+	Max [3]float64 `json:"max,omitzero"`
+}
+
+// RenderSubsurface holds the settings of the light that spreads under skin or wax.
+type RenderSubsurface struct {
+	// ScatterRadius is how far the light spreads. Zero means 1.5.
+	ScatterRadius float64 `json:"scatterRadius,omitempty"`
+	// Samples is how many colors a pixel mixes in each direction, an odd number from
+	// 3 to 15. Zero means 11.
+	Samples int `json:"samples,omitempty"`
 }
 
 // RenderSky is the background of a scene. In "gradient" mode it blends the three
@@ -300,11 +358,14 @@ type RenderMaterial struct {
 	EmissiveMap        string      `json:"emissiveMap,omitempty"`
 	// ORMMap supplies linear occlusion, roughness and metalness in RGB.
 	// Parallax reads HeightMap.r or, if omitted, ORMMap.a. White is the top.
-	ORMMap                      string         `json:"ormMap,omitempty"`
-	HeightMap                   string         `json:"heightMap,omitempty"`
-	OcclusionMap                string         `json:"occlusionMap,omitempty"`
-	SpecularIntensityMap        string         `json:"specularIntensityMap,omitempty"`
-	SpecularColorMap            string         `json:"specularColorMap,omitempty"`
+	ORMMap               string `json:"ormMap,omitempty"`
+	HeightMap            string `json:"heightMap,omitempty"`
+	OcclusionMap         string `json:"occlusionMap,omitempty"`
+	SpecularIntensityMap string `json:"specularIntensityMap,omitempty"`
+	SpecularColorMap     string `json:"specularColorMap,omitempty"`
+	// Subsurface is how strongly light spreads under the surface, from 0 to 1. It
+	// takes effect with RenderEnvironment.Subsurface.
+	Subsurface                  float64        `json:"subsurface,omitempty"`
 	DiffuseTransmission         float64        `json:"diffuseTransmission,omitempty"`
 	DiffuseTransmissionColor    *[3]float64    `json:"diffuseTransmissionColor,omitempty"`
 	DiffuseTransmissionMap      string         `json:"diffuseTransmissionMap,omitempty"`
@@ -563,6 +624,8 @@ type RenderInstancedMesh struct {
 	OverlayOrder int    `json:"overlayOrder,omitempty"`
 	// Vertices replaces the built-in shape that Kind and the sizes name.
 	Vertices *RenderMeshVertices `json:"vertices,omitempty"`
+	// Wind bends the mesh in the wind of RenderEnvironment. A skinned mesh ignores it.
+	Wind *RenderInstancedWind `json:"wind,omitempty"`
 }
 
 // RenderParticleEmitter describes an emitter for the render bundle particle system.
@@ -627,30 +690,32 @@ type RenderComputeParticles struct {
 // RenderBundle is the renderer-facing scene payload emitted by the shared
 // engine runtime for a single frame.
 type RenderBundle struct {
-	Background       string                   `json:"background,omitempty"`
-	Camera           RenderCamera             `json:"camera,omitempty"`
-	Lights           []RenderLight            `json:"lights,omitempty"`
-	Environment      RenderEnvironment        `json:"environment,omitempty"`
-	Materials        []RenderMaterial         `json:"materials,omitempty"`
-	Objects          []RenderObject           `json:"objects,omitempty"`
-	Points           []RenderPoints           `json:"points,omitempty"`
-	InstancedMeshes  []RenderInstancedMesh    `json:"instancedMeshes,omitempty"`
-	ComputeParticles []RenderComputeParticles `json:"computeParticles,omitempty"`
-	Surfaces         []RenderSurface          `json:"surfaces,omitempty"`
-	Passes           []RenderPassBundle       `json:"passes,omitempty"`
-	Lines            []RenderLine             `json:"lines,omitempty"`
-	Labels           []RenderLabel            `json:"labels,omitempty"`
-	Sprites          []RenderSprite           `json:"sprites,omitempty"`
-	HTML             []RenderHTML             `json:"html,omitempty"`
-	Positions        []float64                `json:"positions,omitempty"`
-	Colors           []float64                `json:"colors,omitempty"`
-	VertexCount      int                      `json:"vertexCount,omitempty"`
-	WorldPositions   []float64                `json:"worldPositions,omitempty"`
-	WorldColors      []float64                `json:"worldColors,omitempty"`
-	WorldVertexCount int                      `json:"worldVertexCount,omitempty"`
-	WorldNormals     []float64                `json:"worldNormals,omitempty"`
-	WorldUVs         []float64                `json:"worldUVs,omitempty"`
-	WorldTangents    []float64                `json:"worldTangents,omitempty"`
+	Background  string            `json:"background,omitempty"`
+	Camera      RenderCamera      `json:"camera,omitempty"`
+	Lights      []RenderLight     `json:"lights,omitempty"`
+	Environment RenderEnvironment `json:"environment,omitempty"`
+	// EnvironmentProbes replace the light from around inside their boxes.
+	EnvironmentProbes []RenderEnvironmentProbe `json:"environmentProbes,omitempty"`
+	Materials         []RenderMaterial         `json:"materials,omitempty"`
+	Objects           []RenderObject           `json:"objects,omitempty"`
+	Points            []RenderPoints           `json:"points,omitempty"`
+	InstancedMeshes   []RenderInstancedMesh    `json:"instancedMeshes,omitempty"`
+	ComputeParticles  []RenderComputeParticles `json:"computeParticles,omitempty"`
+	Surfaces          []RenderSurface          `json:"surfaces,omitempty"`
+	Passes            []RenderPassBundle       `json:"passes,omitempty"`
+	Lines             []RenderLine             `json:"lines,omitempty"`
+	Labels            []RenderLabel            `json:"labels,omitempty"`
+	Sprites           []RenderSprite           `json:"sprites,omitempty"`
+	HTML              []RenderHTML             `json:"html,omitempty"`
+	Positions         []float64                `json:"positions,omitempty"`
+	Colors            []float64                `json:"colors,omitempty"`
+	VertexCount       int                      `json:"vertexCount,omitempty"`
+	WorldPositions    []float64                `json:"worldPositions,omitempty"`
+	WorldColors       []float64                `json:"worldColors,omitempty"`
+	WorldVertexCount  int                      `json:"worldVertexCount,omitempty"`
+	WorldNormals      []float64                `json:"worldNormals,omitempty"`
+	WorldUVs          []float64                `json:"worldUVs,omitempty"`
+	WorldTangents     []float64                `json:"worldTangents,omitempty"`
 	// Triangle/PBR bundle streams for typed primitive meshes. Objects that
 	// carry solid shaded geometry land here; line-only wireframes keep using
 	// the worldPositions/worldColors path above. MeshObjects entries point at

@@ -45,14 +45,15 @@ var sceneFields = fieldTable{
 }
 
 var environmentFields = fieldTable{
-	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity " +
+	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity Wind " +
 		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity AreaLights",
-	ignored: "Haze VolumetricFog StudioIBL Probes ClusteredLighting LightModel " +
-		"Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU HairSSS " +
+	ignored: "Haze VolumetricFog StudioIBL ClusteredLighting LightModel " +
+		"Ocean WaterWakes Terrain Foliage Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
-	// environmentDiagnostic reports an IBL that lights nothing and parts of a physical sky.
-	elsewhere: "IBL Sky",
+	// environmentDiagnostic reports an IBL that lights nothing, hair strands and parts of
+	// a physical sky. environmentProbes reports a probe that it cannot use.
+	elsewhere: "IBL Sky HairSSS Probes",
 	inert:     "PipelineIDBCache GPUDriven FrameGraph",
 }
 
@@ -65,10 +66,9 @@ const (
 		"MaterialKind BlendMode EmissiveColor NormalScale DoubleSided SpecularAA ClearcoatRoughness SheenColor SheenRoughness AnisotropyRotation " +
 		"IridescenceIOR IridescenceThicknessMin IridescenceThicknessMax Thickness AttenuationDistance AttenuationColor Dispersion " +
 		"ClearcoatRoughnessMap ClearcoatNormalMap ClearcoatNormalScale SheenColorMap SheenRoughnessMap " +
-		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap "
-	surfaceIgnored = " SpecularFragmentGLSL SpecularFragmentWGSL Subsurface " +
-		"DiffuseTransmission DiffuseTransmissionColor DiffuseTransmissionMap DiffuseTransmissionColorMap NeuralBRDF " +
-		"TextureDescriptors "
+		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap " +
+		"Subsurface DiffuseTransmission DiffuseTransmissionColor DiffuseTransmissionMap DiffuseTransmissionColorMap "
+	surfaceIgnored   = " SpecularFragmentGLSL SpecularFragmentWGSL NeuralBRDF TextureDescriptors "
 	surfaceElsewhere = " CustomVertex CustomFragment CustomVertexWGSL CustomFragmentWGSL CustomUniforms ShaderBackend ShaderLayout "
 	shapeDrawn       = " ParentNode ID Kind Size Width Height Depth Radius RadiusTop RadiusBottom Tube Segments RadialSegments TubularSegments "
 )
@@ -98,8 +98,8 @@ var objectFields = fieldTable{
 
 var instanceFields = fieldTable{
 	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow ReceiveShadow Colors Vertices Points LineSegments " +
-		"X Y Z LODGroup LODLevel LODMinDistance LODMaxDistance Overlay OverlayOrder",
-	ignored: "Attributes Wind Detail " +
+		"X Y Z LODGroup LODLevel LODMinDistance LODMaxDistance Overlay OverlayOrder Wind",
+	ignored: "Attributes Detail " +
 		"Transition InState OutState Live CullKernelWGSL",
 	elsewhere: "VerticesURL",
 	// PreviewTransforms is an early copy of Transforms.

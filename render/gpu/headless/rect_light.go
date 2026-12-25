@@ -61,7 +61,7 @@ func rectFormFactor(center, halfWidth, halfHeight [3]float64) float64 {
 }
 
 // rectAreaRadiance is the CPU copy of rectAreaLightRadiance in litWGSL.
-func (p *litProgram) rectAreaRadiance(light *sceneLight, world, normal, view, albedo, f0 [3]float32, f90, metalness, roughness, NdotV float32) (out [3]float32) {
+func (p *litProgram) rectAreaRadiance(light *sceneLight, world, normal, view, albedo, behind, f0 [3]float32, f90, metalness, roughness, NdotV float32) (out [3]float32) {
 	wide := func(v [3]float32) [3]float64 { return [3]float64{float64(v[0]), float64(v[1]), float64(v[2])} }
 	center, halfWidth, halfHeight := wide(light.position), wide(light.halfWidth), wide(light.halfHeight)
 	N, V := wide(normal), wide(view)
@@ -105,15 +105,26 @@ func (p *litProgram) rectAreaRadiance(light *sceneLight, world, normal, view, al
 	for i, v := range vectors {
 		vectors[i] = [3]float64{dot64(tangent, v), dot64(side, v), dot64(N, v)}
 	}
-	diffuse := rectFormFactor(vectors[0], vectors[1], vectors[2])
-	if diffuse <= 0 {
+	diffuse, through := rectFormFactor(vectors[0], vectors[1], vectors[2]), 0.0
+	if max(behind[0], behind[1], behind[2]) > 0 {
+		// The same rectangle, seen from the other side.
+		turned := vectors
+		for i := range turned {
+			turned[i][1], turned[i][2] = -turned[i][1], -turned[i][2]
+		}
+		through = rectFormFactor(turned[0], turned[1], turned[2])
+	}
+	if diffuse <= 0 && through <= 0 {
 		return out
 	}
 	k, amplitude := p.lighting.rectLTCFit(float64(NdotV), float64(roughness))
 	for i, v := range vectors {
 		vectors[i] = [3]float64{float64(k[0]*v[0]) + float64(k[1]*v[2]), float64(k[2] * v[1]), float64(k[3]*v[0]) + v[2]}
 	}
-	highlight := rectFormFactor(vectors[0], vectors[1], vectors[2])
+	highlight := 0.0
+	if diffuse > 0 {
+		highlight = rectFormFactor(vectors[0], vectors[1], vectors[2])
+	}
 
 	distance := math.Sqrt(dot64(center, center))
 	fade := det.Pow(math.Max(distance, 1), 2-float64(light.decay))
@@ -126,7 +137,7 @@ func (p *litProgram) rectAreaRadiance(light *sceneLight, world, normal, view, al
 	}
 	for i := range out {
 		specular := float64(float64(f0[i])*amplitude[0]) + float64((float64(f90)-float64(f0[i]))*amplitude[1])
-		surface := float64(float64(albedo[i])*(1-float64(metalness))*diffuse) + float64(specular*highlight)
+		surface := float64(float64(albedo[i])*(1-float64(metalness))*diffuse) + float64(specular*highlight) + float64(float64(behind[i])*through)
 		out[i] = float32(float64(light.color[i]) * float64(light.intensity) * fade * surface)
 	}
 	return out

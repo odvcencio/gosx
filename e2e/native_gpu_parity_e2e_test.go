@@ -292,6 +292,16 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	// The same balls under baked image light, bright on one side.
 	baked := reflected
 	baked.Environment.EnvironmentMap, baked.Environment.IBL = "", bakedStudio(t)
+	// Two rooms with image light of their own, which share the middle ball.
+	rooms := baked
+	rooms.Environment.IBL = scene.EnvironmentIBL{}
+	dim := 0.6
+	studio := bakedStudio(t)
+	rooms.Environment.Probes = []scene.EnvironmentProbe{
+		{ID: "left", Position: scene.Vec3(-1.5, 0.5, 0), IBL: studio, Influence: scene.ProbeBounds{Min: scene.Vec3(-2.3, -2, -2), Max: scene.Vec3(0.4, 2, 2)}},
+		{ID: "right", Position: scene.Vec3(1.5, -0.5, 1), IBL: studio, BlendDistance: 0.8, Intensity: &dim, Influence: scene.ProbeBounds{Min: scene.Vec3(-0.5, -2, -2), Max: scene.Vec3(3, 2, 2)},
+			Projection: &scene.ProbeBounds{Min: scene.Vec3(-1, -1, -3), Max: scene.Vec3(4, 3, 3)}},
+	}
 	// And under a light probe, with every band in use.
 	probes := reflected
 	probes.Environment.EnvironmentMap = ""
@@ -446,6 +456,20 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		ball("oiled", -0.7, -0.7, scene.StandardMaterial{Metalness: 1, Iridescence: 1, IridescenceThicknessMax: scene.Float(600), IridescenceThicknessMap: texels}),
 		ball("crystal", 0.8, -0.7, scene.StandardMaterial{Transmission: 1, TransmissionMap: texels, Thickness: 0.8, ThicknessMap: texels, AttenuationColor: &[3]float64{0.9, 0.6, 0.3}, AttenuationDistance: 0.5}),
 	)
+	// Thin surfaces under light from behind, from each kind of light.
+	leaves := base
+	leaves.Graph = scene.NewGraph(
+		scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1, Direction: scene.Vector3{X: 0.5, Y: -0.3, Z: 1}},
+		scene.PointLight{ID: "lamp", Color: "#80a0ff", Intensity: 4, Position: scene.Vector3{X: -1, Z: -1.5}},
+		scene.RectAreaLight{ID: "window", Color: "#ffd0a0", Intensity: 4, Position: scene.Vector3{Z: -2}, Direction: scene.Vector3{Z: 1}, Width: 3, Height: 1},
+		scene.HemisphereLight{ID: "sky", SkyColor: "#4060ff", GroundColor: "#a04010", Intensity: 0.4},
+		ball("solid", -1.6, 0.8, scene.StandardMaterial{}),
+		ball("leaf", 0, 0.8, scene.StandardMaterial{DiffuseTransmission: 0.7, DiffuseTransmissionColor: &[3]float64{0.6, 0.9, 0.1}}),
+		ball("half-metal", 1.6, 0.8, scene.StandardMaterial{DiffuseTransmission: 1, Metalness: 0.5}),
+		ball("mapped-strength", -1.6, -0.8, scene.StandardMaterial{DiffuseTransmission: 1, DiffuseTransmissionMap: texels}),
+		ball("mapped-color", 0, -0.8, scene.StandardMaterial{DiffuseTransmission: 1, DiffuseTransmissionColorMap: texels}),
+		ball("glass", 1.6, -0.8, scene.StandardMaterial{DiffuseTransmission: 0.6, Transmission: 0.5}),
+	)
 
 	// Light beyond the half floats that a scene is drawn into, with an exposure that
 	// brings it back.
@@ -464,7 +488,28 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Model{ID: "clear", Src: nativeGPUPaintedModel(t, "BLEND"), Position: scene.Vec3(1.4, 0.8, 0)},
 		scene.Model{ID: "cut", Src: nativeGPUPaintedModel(t, "MASK"), Position: scene.Vec3(1.4, -0.9, 0)})
 
-	return []nativeGPUFixture{{"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// Light that spreads under the surface, on meshes and instances, across an edge.
+	waxen := base
+	waxen.Environment.HairSSS = &scene.HairSSSConfig{Enabled: true, Subsurface: true, ScatterRadius: 4}
+	block := func(id, color string, x, strength float64) scene.Mesh {
+		return scene.Mesh{ID: id, Geometry: scene.BoxGeometry{Width: 0.5, Height: 1.4, Depth: 0.5}, Position: scene.Vec3(x, -0.6, 0),
+			Material: scene.StandardMaterial{Color: color, Subsurface: strength}}
+	}
+	waxen.Graph = scene.NewGraph(light, ball("skin", -1.6, 0.8, scene.StandardMaterial{Color: "#e0b8a0", Subsurface: 1}),
+		ball("stone", 0, 0.8, scene.StandardMaterial{Color: "#e0b8a0"}), block("white", "#ffffff", -0.5, 1), block("black", "#101010", 0, 1), block("half", "#ffffff", 0.5, 0.5),
+		scene.InstancedMesh{ID: "wax", Count: 2, Geometry: scene.BoxGeometry{Width: 0.6, Height: 0.6, Depth: 0.6}, Material: scene.StandardMaterial{Color: "#ff6040", Subsurface: 0.8},
+			Positions: []scene.Vector3{{X: 1.6, Y: 0.8}, {X: 1.9, Y: -0.6, Z: -0.5}}})
+
+	// Reeds that a gust bends by different amounts, and a rigid post among them.
+	windy, calm := base, &scene.Terrain{Heightmap: &scene.Heightmap{Columns: 2, Rows: 2, Data: []uint16{0, 0, 0, 0}}, Width: 5, Position: scene.Vec3(0, -1.2, 0)}
+	windy.Environment.Wind = &scene.Wind{Direction: 70, Speed: 9, Gust: 0.6, GustScale: 3}
+	plant := func(name, color string, sway float64) scene.ScatterSpecies {
+		return scene.ScatterSpecies{Name: name, Density: 0.6, MinScale: 0.7, MaxScale: 1.3, Wind: sway, WindHeight: 1, LODs: []scene.ScatterLOD{{Distance: 100,
+			Geometry: scene.BoxGeometry{Width: 0.15, Height: 2, Depth: 0.15}, Material: scene.StandardMaterial{Color: color}}}}
+	}
+	windy.Graph = scene.NewGraph(light, scene.Scatter{ID: "bank", Terrain: calm, Seed: 4, Species: []scene.ScatterSpecies{plant("reed", "#80b040", 0.9), plant("post", "#b0b0b0", 0)}})
+
+	return []nativeGPUFixture{{"windy", windy}, {"rooms", rooms}, {"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 // nativeGPUPaintedModel writes a square whose corners differ in color and opacity.

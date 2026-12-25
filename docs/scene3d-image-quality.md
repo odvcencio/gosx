@@ -115,7 +115,8 @@ scene.Environment{HairSSS: &scene.HairSSSConfig{
 ```
 
 Setting any of `HairMarschner`, `Subsurface` or `LTCAreaLights` runs only the
-ones set. With none of them, all three run. Subsurface scattering needs WebGPU.
+ones set. With none of them, all three run. Subsurface scattering
+needs WebGPU or the native renderer.
 
 ## Add directional ambient light
 
@@ -247,7 +248,7 @@ environment.Probes = []scene.EnvironmentProbe{{
 
 For an enclosed space, set `Projection` to a box following the room's surfaces and place the capture position inside it. With no projection box, the influence box serves both purposes. Place influence boundaries at partition walls and use `BlendDistance` to fade toward the scene-wide environment. Overlapping volumes share the indirect-light contribution. Reflections inside the projection box use the world-space shading point and bounce direction to look up a direction from the capture position. `Intensity` defaults to one. Set it to zero to disable a probe.
 
-WebGPU's built-in PBR materials sample the local products per fragment. WebGL2 falls back to the scene's global IBL, environment map, or ambient lighting. Keep that fallback authored for rooms that must remain readable in both backends. The probe asset chunk is fetched only when the WebGPU renderer encounters probes. Failed products leave their share of lighting to the remaining volumes and the global environment. Check the mount's `data-gosx-scene3d-probes-active`, `-pending`, and `-failed` attributes to see which resources became usable.
+WebGPU's built-in PBR materials sample the local products per fragment, and so does the native renderer. WebGL2 falls back to the scene's global IBL, environment map, or ambient lighting. Keep that fallback authored for rooms that must remain readable in both backends. The probe asset chunk is fetched only when the WebGPU renderer encounters probes. Failed products leave their share of lighting to the remaining volumes and the global environment. Check the mount's `data-gosx-scene3d-probes-active`, `-pending`, and `-failed` attributes to see which resources became usable.
 
 ## Clustered lighting
 

@@ -85,11 +85,11 @@ func (r *Renderer) ensureLitVariant(v *litVariant, name string, edit func(*gpu.R
 }
 
 // bindLitVariant mirrors the scene bind groups of the opaque pipelines.
-func (r *Renderer) bindLitVariant(v *litVariant, name string, env engine.RenderEnvironment) error {
+func (r *Renderer) bindLitVariant(v *litVariant, name string, env engine.RenderEnvironment, probes []engine.RenderEnvironmentProbe) error {
 	if v.mirrors == r.litBindGrp && v.rigidScene != nil {
 		return nil
 	}
-	textures, err := r.environment(env)
+	textures, err := r.environment(env, probes)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 	if err := r.ensureBlendedPipelines(); err != nil {
 		return err
 	}
-	if err := r.bindLitVariant(&r.blended, "blended", b.Environment); err != nil {
+	if err := r.bindLitVariant(&r.blended, "blended", b.Environment, b.EnvironmentProbes); err != nil {
 		return err
 	}
 	for rest := r.blendedDraws; len(rest) > 0; {
@@ -147,7 +147,7 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 		v := &r.blended
 		if rest[0].writes {
 			v = &r.depthWriting
-			if err := r.ensureDepthVariant(v, "blended.depth", b.Environment, premultipliedBlendState()); err != nil {
+			if err := r.ensureDepthVariant(v, "blended.depth", b, premultipliedBlendState()); err != nil {
 				return err
 			}
 		}
@@ -161,7 +161,7 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 
 // ensureDepthVariant builds the pipelines for one side of DepthWrite: a mesh with a
 // blend state writes depth, an opaque one does not.
-func (r *Renderer) ensureDepthVariant(v *litVariant, name string, env engine.RenderEnvironment, blend *gpu.BlendState) error {
+func (r *Renderer) ensureDepthVariant(v *litVariant, name string, b engine.RenderBundle, blend *gpu.BlendState) error {
 	if err := r.ensureLitVariant(v, name, func(d *gpu.RenderPipelineDesc) {
 		d.Fragment.Targets[0].Blend = blend
 		d.DepthStencil.DepthWriteEnabled = blend != nil
@@ -169,7 +169,7 @@ func (r *Renderer) ensureDepthVariant(v *litVariant, name string, env engine.Ren
 	}); err != nil {
 		return err
 	}
-	return r.bindLitVariant(v, name, env)
+	return r.bindLitVariant(v, name, b.Environment, b.EnvironmentProbes)
 }
 
 // drawDepthless draws the opaque meshes that turn DepthWrite off. As in the browser
@@ -195,7 +195,7 @@ func (r *Renderer) drawDepthless(pass gpu.RenderPassEncoder, b engine.RenderBund
 	if len(draws) == 0 {
 		return nil
 	}
-	if err := r.ensureDepthVariant(&r.depthless, "depthless", b.Environment, nil); err != nil {
+	if err := r.ensureDepthVariant(&r.depthless, "depthless", b, nil); err != nil {
 		return err
 	}
 	return r.drawBlended(pass, b, draws, &r.depthless)

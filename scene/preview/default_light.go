@@ -36,7 +36,7 @@ func setsLight(env scene.EnvironmentIR) bool {
 // The browser draws them black too, but says nothing about it.
 func unlitDiagnostic(frame *engine.RenderBundle) (engine.RenderDiagnostic, bool) {
 	env := &frame.Environment
-	if len(frame.Lights) > 0 || env.AmbientIntensity != 0 || env.SkyIntensity != 0 || env.GroundIntensity != 0 ||
+	if len(frame.Lights) > 0 || len(frame.EnvironmentProbes) > 0 || env.AmbientIntensity != 0 || env.SkyIntensity != 0 || env.GroundIntensity != 0 ||
 		env.EnvMap != "" || env.IBL != (engine.RenderIBL{}) || env.Sky != nil && env.Sky.Mode == "physical" {
 		return engine.RenderDiagnostic{}, false
 	}

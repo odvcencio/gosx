@@ -178,7 +178,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "lambert-diffuse-normalization",
 		effect: "Diffuse brightness shifts by a factor of pi.",
-		goPat:  `let bodyColor = baseColor \* \(1\.0 - transmission\);[\s\S]*kD \* bodyColor / 3\.141592653589793`,
+		goPat:  `let bodyColor = frontColor \* \(1\.0 - transmission\);[\s\S]*kD \* bodyColor / 3\.141592653589793`,
 		jsPat:  `kD \* albedo \* \(1\.0 - transmission\) / PI`,
 	},
 	{
@@ -246,7 +246,7 @@ var litSharedTerms = []sharedTerm{
 		// select(1.0, 1.0 - metalness, env.lightModel == 1u).
 		id:     "ambient-scaled-by-base-colour",
 		effect: "Ambient light stops taking the surface colour, so every shadowed face turns grey.",
-		goPat:  `let ambient = envDiffuse \* bodyColor \* ao;`,
+		goPat:  `let ambient = \(envDiffuse \* bodyColor \+ ambientAround\(-N\.y\) \* thinBody\) \* ao;`,
 		jsPat:  `GosxLit\(\(envDiffuse \* frontAlbedo \+ \(eA \+ mix\(eS, eG, hemi\)\) \* tint\) \* \(1\.0 - transmission\) \* select\(1\.0, 1\.0 - metalness, env\.lightModel == 1u\) \+ envHemiSpec, envHemiSpec\)`,
 	},
 	{
@@ -458,8 +458,20 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "ambient-light-is-flat",
 		effect: "An ambient light picks up a cosine term or a falloff on one backend.",
-		goPat:  `directSum = directSum \+ baseColor \* lightColor \* intensity;`,
+		goPat:  `directSum = directSum \+ evenColor \* lightColor \* intensity;`,
 		jsPat:  `Lo = Lo \+ envAlbedo \* lightColor \* intensity;`,
+	},
+	{
+		id:     "diffuse-transmission-light-from-behind",
+		effect: "A leaf glows under light from behind on one renderer and stays dark on the other.",
+		goPat:  `directSum = directSum \+ behindColor / 3\.141592653589793 \* radiance \* behind \* shadow;`,
+		jsPat:  `Lo \+= back \* lightColor \* intensity \* attenuation \* shadowAtten \* \(-NdotL / PI\); continue;`,
+	},
+	{
+		id:     "diffuse-transmission-share",
+		effect: "The front of a thin surface keeps the light that it lets through, so it gets brighter than the light on it.",
+		goPat:  `let frontColor = baseColor \* \(1\.0 - thin\.w\);`,
+		jsPat:  `let frontAlbedo = albedo \* \(1\.0 - thin\.a\);`,
 	},
 	{
 		id:     "hemisphere-light-blend",
@@ -973,7 +985,7 @@ var litDivergentTerms = []divergentTerm{
 		id:      "environment-specular-roughness-factor",
 		effect:  "Follows from the row above. A rough native surface reflects a registered cube through a linear falloff instead of a prefiltered mip level, so a poster reads glossier than a split-sum fit would.",
 		verdict: "Record only. The factor is not defensible on its own, and neither is deleting it while the cube has no prefiltered levels. It retires when a prefiltered cube and a BRDF lookup table land, which is the same work that closes the row above.",
-		goLine:  "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);",
+		goLine:  "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect, 0).rgb * F * (1.0 - roughness * 0.65);",
 		jsLine:  "var color = ambient + Lo + emission;",
 	},
 	{
@@ -1289,7 +1301,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer drops the base colour from the ambient term",
 		side:    "go",
-		from:    "let ambient = envDiffuse * bodyColor * ao;",
+		from:    "let ambient = (envDiffuse * bodyColor + ambientAround(-N.y) * thinBody) * ao;",
 		to:      "let ambient = envDiffuse;",
 		wantRow: "ambient-scaled-by-base-colour",
 	},
@@ -1441,9 +1453,16 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer gives an ambient light a cosine term",
 		side:    "go",
-		from:    "directSum = directSum + baseColor * lightColor * intensity;",
-		to:      "directSum = directSum + baseColor * lightColor * intensity * NdotV;",
+		from:    "directSum = directSum + evenColor * lightColor * intensity;",
+		to:      "directSum = directSum + evenColor * lightColor * intensity * NdotV;",
 		wantRow: "ambient-light-is-flat",
+	},
+	{
+		name:    "native renderer forgets the shadow on light from behind",
+		side:    "go",
+		from:    "* radiance * behind * shadow;",
+		to:      "* radiance * behind;",
+		wantRow: "diffuse-transmission-light-from-behind",
 	},
 	{
 		name:    "browser skews the hemisphere blend across the normal range",
@@ -1537,7 +1556,7 @@ var litDivergentGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer replaces the underived roughness factor without updating the ledger",
 		side:    "go",
-		from:    "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);",
+		from:    "let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect, 0).rgb * F * (1.0 - roughness * 0.65);",
 		to:      "let envSpecular = textureSampleLevel(envCubeTexture, envCubeSampler, envReflect, roughness * 6.0).rgb * F;",
 		wantRow: "environment-specular-roughness-factor",
 	},

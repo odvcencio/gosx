@@ -317,13 +317,16 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"Priority Occlude Collision " +
 		// TestRimLightFollowsItsFields covers these.
 		"RimColor RimPower " +
+		// TestLightSpreadsUnderSkin covers Subsurface.
 		// TestLayerMapsReadTheirChannel and TestClearcoatNormalMapBendsOnlyTheCoat cover these.
 		"IridescenceThicknessMin ClearcoatRoughnessMap ClearcoatNormalMap ClearcoatNormalScale SheenColorMap SheenRoughnessMap " +
-		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap " +
+		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap Subsurface DiffuseTransmissionMap DiffuseTransmissionColorMap " +
 		// A box has flat sides. TestSpecularAAWidensHighlightsOfCurvedMeshes covers it.
 		"SpecularAA " +
 		// TestGlassFollowsItsFields covers these.
 		"Thickness AttenuationDistance AttenuationColor Dispersion " +
+		// TestWindBendsAMesh and TestWindLeavesWhatDoesNotSway cover it.
+		"Wind " +
 		// TestOneLevelOfDetailDraws covers these.
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter")
 	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")
@@ -369,6 +372,10 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					value.FieldByName("Kind").SetString("lines")
 					value.FieldByName("Points").Set(reflect.ValueOf(acrossLine().Points))
 					value.FieldByName("LineDash").Set(reflect.ValueOf(&on))
+					base = renderProbe(t, ir)
+				}
+				if strings.HasPrefix(name, "DiffuseTransmission") && name != "DiffuseTransmission" {
+					setProbe(t, "DiffuseTransmission", value.FieldByName("DiffuseTransmission")) // The rest colors it.
 					base = renderProbe(t, ir)
 				}
 				if strings.HasPrefix(name, "Outline") {
