@@ -42,10 +42,12 @@
     };
   }
 
+  // The bundle leaves out a materialIndex of 0.
   function materialColor(bundle, index, fallback) {
     var materials = bundle && bundle.materials;
-    if (Array.isArray(materials) && typeof index === "number" && index >= 0 && index < materials.length) {
-      var color = materials[index] && materials[index].color;
+    if (Array.isArray(materials)) {
+      var material = materials[index || 0];
+      var color = material && material.color;
       if (typeof color === "string" && color !== "") {
         return color;
       }
