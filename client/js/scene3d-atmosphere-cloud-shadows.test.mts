@@ -71,14 +71,13 @@ const cloudEnv = (speed = 0) => ({
   },
 });
 
-test("cloud WGSL contains Bayer jitter, opt-in history blending, and projected shadow attenuation", () => {
+test("cloud WGSL draws the shared layer and no other, with Bayer jitter and opt-in history blending", () => {
   const ctx = atmosphereContext();
   const shader = String(ctx.SCENE_CLOUD_SHADER_WGSL).replace("//SKY", "").replace("//CLOUD", ctx.SCENE_CLOUD_WGSL);
-  assert.match(shader, /gosxCloudShadowTransmittance/);
-  assert.match(shader, /cloudShadow\*exp/);
+  assert.deepEqual(shader.match(/\bfn gosx\w*Cloud\w*/g), ["fn gosxCloudSurface", "fn gosxClouds"]);
+  assert.match(shader, /let hg=0\.42\//, "WebGL2 draws a rim near the sun, so WebGPU does too");
   assert.match(shader, /historyWeight=clamp\(cloud\.p\[6\]\.w/);
   assert.match(shader, /select\(0\.0,1\.0,historyWeight>0\.0\)/);
-  assert.match(String(ctx.SCENE_CLOUD_WGSL), /fn gosxCloudShadowTransmittance\(worldXZ:vec2f/);
 
   const schedule = ctx.sceneCloudSubsampleSchedule(0, { divisor: 4 });
   assert.equal(schedule.jitterX, -0.46875);
