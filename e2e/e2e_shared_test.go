@@ -270,6 +270,9 @@ func startDevApp(t *testing.T, appDir, baseURL string) *docsApp {
 			}
 			<-done
 		}
+		if t.Failed() {
+			t.Logf("gosx dev log:\n%s", logs.String())
+		}
 	})
 
 	app := &docsApp{baseURL: baseURL, logs: logs}
