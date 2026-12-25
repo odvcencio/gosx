@@ -273,7 +273,12 @@ func (report WasmImportClosureReport) CheckBlockedImports() error {
 
 func wasmImportBlocked(runtime, importPath string) bool {
 	if runtime == "engine" {
-		return importPath == "m31labs.dev/gosx/render/gpu/jsgpu" || strings.HasPrefix(importPath, "m31labs.dev/gosx/render/gpu/jsgpu/")
+		for _, root := range []string{"image", "m31labs.dev/gosx/render/bundle", "m31labs.dev/gosx/render/gpu/jsgpu"} {
+			if importPath == root || strings.HasPrefix(importPath, root+"/") {
+				return true
+			}
+		}
+		return false
 	}
 	for _, root := range []string{"image", "regexp", "crypto"} {
 		if importPath == root || strings.HasPrefix(importPath, root+"/") {

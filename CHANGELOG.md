@@ -227,6 +227,8 @@
   - A flat surface seen at a flat angle no longer darkens and shows no pattern, on WebGPU and WebGL2. Corners and contacts keep their shade. With `Radius: 3` and `Intensity: 2` a gray floor lost more than half of its brightness before; with the defaults it gets lighter by about 2%.
   - On WebGL2 the last row of a floor in front of a wall no longer shows as a lighter line.
   - The same line is gone from `ContactShadows` on both backends and from `SSR` on WebGL2.
+- **Smaller engine and full WASM runtimes (`client/vm`, `client/wasm`):**
+  - The engine runtime is 110 KiB smaller, about 36 KiB with Brotli. It no longer links the native renderer with its PNG, JPEG and GIF decoders, which it never used. `make wasm-size-budget` refuses them from now on.
 - **Faster page measurements (`gosx perf budget`, `internal/pagecaps`):**
   - Measuring the HTML of a page takes less than half the time, with the same numbers.
 - **`gosx dev` no longer gives the app its own port (`cmd/gosx`, `dev`):**

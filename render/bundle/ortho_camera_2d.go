@@ -2,6 +2,7 @@ package bundle
 
 import (
 	"m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/boardcamera"
 )
 
 // OrthoCamera2DMode is the discriminator string written into
@@ -11,7 +12,7 @@ import (
 //
 // Keep the constant value stable — it crosses the WASM/JSON boundary as part
 // of RenderBundle.Camera.
-const OrthoCamera2DMode = "ortho2d"
+const OrthoCamera2DMode = boardcamera.Mode
 
 // OrthoCamera2D returns a RenderCamera configured for the 2D board path.
 //
@@ -38,26 +39,16 @@ const OrthoCamera2DMode = "ortho2d"
 // returns the same engine.RenderCamera type the rest of the renderer already
 // consumes, with the Mode field acting as the pipeline-config 2D switch.
 func OrthoCamera2D(zoom, panX, panY float64, width, height int) engine.RenderCamera {
-	if zoom <= 0 {
-		zoom = 1
-	}
 	_ = width  // width/height are read by computeMVP via the framebuffer args
 	_ = height // — kept on the signature so callers self-document the inputs.
-	return engine.RenderCamera{
-		Mode: OrthoCamera2DMode,
-		X:    panX,
-		Y:    panY,
-		Z:    zoom,
-		Near: -1,
-		Far:  1,
-	}
+	return boardcamera.New(zoom, panX, panY)
 }
 
 // IsOrthoCamera2D reports whether cam was produced by OrthoCamera2D. Use this
 // in code paths that need to switch behavior (skip depth, skip lighting, skip
 // post-FX) when running in the 2D pipeline.
 func IsOrthoCamera2D(cam engine.RenderCamera) bool {
-	return cam.Mode == OrthoCamera2DMode
+	return boardcamera.Is(cam)
 }
 
 // Configure2DBundle enforces the 2D-mode pipeline config on b:
@@ -77,12 +68,5 @@ func IsOrthoCamera2D(cam engine.RenderCamera) bool {
 //
 // Returns b for chained use.
 func Configure2DBundle(b *engine.RenderBundle) *engine.RenderBundle {
-	if b == nil || !IsOrthoCamera2D(b.Camera) {
-		return b
-	}
-	b.Lights = nil
-	b.Environment = engine.RenderEnvironment{}
-	b.PostEffects = nil
-	b.PostFXMaxPixels = 0
-	return b
+	return boardcamera.Configure(b)
 }

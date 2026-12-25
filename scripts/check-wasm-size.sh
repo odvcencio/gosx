@@ -50,11 +50,12 @@ if [ -n "${blocked_imports}" ]; then
 fi
 
 # The engine and full runtimes leave out the first-party GPU render path unless
-# the build sets gosx_native_render; no shipped browser script calls it.
+# the build sets gosx_native_render; no shipped browser script calls it. Importing
+# render/bundle for one helper links its image decoders, about 110 KiB.
 blocked_engine=$(
   cd "${REPO_ROOT}"
   GOWORK=off GOOS=js GOARCH=wasm go list -tags='tinygo gosx_tiny_runtime gosx_runtime_engine' -deps ./client/wasm |
-    awk '/^m31labs[.]dev\/gosx\/render\/gpu\/jsgpu(\/|$)/'
+    awk '/^image(\/|$)|^m31labs[.]dev\/gosx\/render\/(bundle|gpu\/jsgpu)(\/|$)/'
 )
 if [ -n "${blocked_engine}" ]; then
   printf '[check-wasm-size] FAIL: native render path in the engine runtime\n%s\n' "${blocked_engine}"

@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	rootengine "m31labs.dev/gosx/engine"
+	"m31labs.dev/gosx/internal/boardcamera"
 	islandprogram "m31labs.dev/gosx/island/program"
 	"m31labs.dev/gosx/render/boardgpu"
-	"m31labs.dev/gosx/render/bundle"
 	"m31labs.dev/gosx/signal"
 )
 
@@ -179,7 +179,7 @@ func (rt *CanvasBoardAdapter) Dispose() {
 
 // RenderBundle builds a renderer-facing frame bundle for the current board.
 // The returned bundle always carries an OrthoCamera2D camera and has been
-// passed through bundle.Configure2DBundle (lighting/post-FX stripped per
+// passed through boardcamera.Configure (lighting/post-FX stripped per
 // ADR 0004's 2D-mode pipeline rules).
 //
 // Pan/zoom flow in through the special prop keys "pan.x", "pan.y", and
@@ -764,7 +764,7 @@ func buildCanvasBoardRenderBundleWithCamera(props map[string]any, nodes []resolv
 	if height <= 0 {
 		height = 720
 	}
-	cam := bundle.OrthoCamera2D(zoom, panX, panY, width, height)
+	cam := boardcamera.New(zoom, panX, panY)
 
 	b := rootengine.RenderBundle{
 		Background: canvasBoardBackground(props),
@@ -803,7 +803,7 @@ func buildCanvasBoardRenderBundleWithCamera(props map[string]any, nodes []resolv
 	// Apply ADR 0004's 2D-mode pipeline gate. Belt-and-suspenders: a 2D
 	// bundle should never carry lights/post-FX in the first place, but the
 	// gate makes the property explicit.
-	bundle.Configure2DBundle(&b)
+	boardcamera.Configure(&b)
 	_ = timeSeconds // reserved for time-based motion in future slices
 	return b
 }
