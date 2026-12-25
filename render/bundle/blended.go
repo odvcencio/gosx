@@ -53,33 +53,32 @@ type litVariant struct {
 	mirrors gpu.BindGroup
 }
 
-// ensureLitVariant builds the pipelines that v lacks. edit changes the
+// litVariantRecipes describes the pipelines of a variant. edit changes the
 // description of an opaque one.
+func (r *Renderer) litVariantRecipes(name string, edit func(*gpu.RenderPipelineDesc)) [2]litRecipe {
+	recipes := [...]litRecipe{{desc: r.litPipelineDesc()}, {desc: r.skinnedLitPipelineDesc(), skinned: true}}
+	recipes[0].desc.Label, recipes[1].desc.Label = "bundle.lit."+name, "bundle.lit.skinned."+name
+	for i := range recipes {
+		edit(&recipes[i].desc)
+	}
+	return recipes
+}
+
+// ensureLitVariant builds the pipelines that v lacks.
 func (r *Renderer) ensureLitVariant(v *litVariant, name string, edit func(*gpu.RenderPipelineDesc)) error {
-	for _, build := range [...]struct {
-		into          *gpu.RenderPipeline
-		label, source string
-		desc          func(gpu.ShaderModule) gpu.RenderPipelineDesc
-	}{
-		{&v.rigid, "bundle.lit." + name, litWGSL, r.litPipelineDesc},
-		{&v.skinned, "bundle.lit.skinned." + name, skinnedLitWGSL(), r.skinnedLitPipelineDesc},
-	} {
-		if *build.into != nil {
+	if v.rigid != nil && v.skinned != nil {
+		return nil
+	}
+	recipes := r.litVariantRecipes(name, edit)
+	for i, into := range [...]*gpu.RenderPipeline{&v.rigid, &v.skinned} {
+		if *into != nil {
 			continue
 		}
-		if v == &r.weighted {
-			build.source += weightedWGSL
-		}
-		shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: build.source, Label: build.label})
+		pipeline, err := r.newLitPipeline(recipes[i])
 		if err != nil {
 			return fmt.Errorf("bundle.ensureLitVariant: %w", err)
 		}
-		d := build.desc(shader)
-		d.Label = build.label
-		edit(&d)
-		if *build.into, err = r.device.CreateRenderPipeline(d); err != nil {
-			return fmt.Errorf("bundle.ensureLitVariant: %w", err)
-		}
+		*into = pipeline
 	}
 	return nil
 }
@@ -375,18 +374,18 @@ func (r *Renderer) drawSkinnedMesh(pass gpu.RenderPassEncoder, st *meshFrameStat
 // skinned pipelines has a layout of its own.
 func (r *Renderer) meshBones(im engine.RenderInstancedMesh, pipeline gpu.RenderPipeline, use int) (gpu.BindGroup, error) {
 	palette := r.bonePaletteForMesh(im)
-	if palette == nil || palette.bindGroup == nil {
+	if palette == nil || palette.Buffer == nil {
 		return nil, fmt.Errorf("bundle.Frame: skinned mesh %q has no bone palette", im.ID)
 	}
-	if pipeline == r.skinnedLitPipeline {
-		return palette.bindGroup, nil
-	}
-	if palette.variants[use] == nil {
+	if palette.pipelines[use] != pipeline {
 		group, err := r.createPaletteBindGroup(pipeline.GetBindGroupLayout(2), palette.Buffer, palette.Capacity)
 		if err != nil {
 			return nil, fmt.Errorf("bundle.Frame: bone palette of %q: %w", im.ID, err)
 		}
-		palette.variants[use] = group
+		if old := palette.groups[use]; old != nil {
+			old.Destroy()
+		}
+		palette.groups[use], palette.pipelines[use] = group, pipeline
 	}
-	return palette.variants[use], nil
+	return palette.groups[use], nil
 }

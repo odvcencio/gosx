@@ -44,6 +44,9 @@ func TestNativeInstancedPipelinesClassifyMixedDeterminantsInShader(t *testing.T)
 		t.Fatal(err)
 	}
 	defer renderer.Destroy()
+	if err := renderer.ensureLitPipelines(); err != nil {
+		t.Fatal(err)
+	}
 	want := map[string]bool{"bundle.lit": false, "bundle.lit.skinned": false, "bundle.shadow": false}
 	for _, pipeline := range device.pipelines {
 		if _, ok := want[pipeline.desc.Label]; !ok {

@@ -35,6 +35,12 @@ type FrameStats struct {
 	// UnsupportedDiagnostics. A browser build leaves it empty.
 	Unsupported []engine.RenderDiagnostic
 
+	// ShadersPending is true while shaders are built beside the frames, for a part of
+	// the scene that appeared after the first frame. Until then the renderer draws
+	// the scene without that part, such as the clear coat of a new material. A
+	// frame that native.Device captures waits for its shaders.
+	ShadersPending bool
+
 	// LastFrameMS is the wall-clock duration of the most recent frame, in
 	// milliseconds. Zero on the first frame.
 	LastFrameMS float64
@@ -78,6 +84,7 @@ type frameStatsRecorder struct {
 
 	materialFallbacks []engine.RenderDiagnostic
 	unsupported       []engine.RenderDiagnostic
+	shadersPending    bool
 
 	deviceLost       bool
 	deviceLostReason string
@@ -125,6 +132,7 @@ func (s *frameStatsRecorder) snapshot() FrameStats {
 		FrameCount:        s.totalFrames,
 		MaterialFallbacks: append([]engine.RenderDiagnostic(nil), s.materialFallbacks...),
 		Unsupported:       append([]engine.RenderDiagnostic(nil), s.unsupported...),
+		ShadersPending:    s.shadersPending,
 		LastFrameMS:       float64(s.lastFrameSec * 1000),
 		DroppedCount:      s.droppedCount,
 		DeviceLost:        s.deviceLost,
@@ -171,6 +179,12 @@ func (s *frameStatsRecorder) setMaterialFallbacks(diagnostics []engine.RenderDia
 	defer s.mu.Unlock()
 	// Own the snapshot: renderer diagnostics reuse their backing slice next frame.
 	s.materialFallbacks = append(s.materialFallbacks[:0], diagnostics...)
+}
+
+func (s *frameStatsRecorder) setShadersPending(pending bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shadersPending = pending
 }
 
 func (s *frameStatsRecorder) setUnsupported(diagnostics []engine.RenderDiagnostic) {

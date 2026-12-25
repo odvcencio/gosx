@@ -109,7 +109,7 @@ type Options struct {
 }
 
 // Device draws to one native window. Use it from the goroutine that created
-// it, except for Err.
+// it, except for Err and for the work given to Background.
 type Device struct {
 	backend   Backend
 	instance  *wgpu.Instance
@@ -133,6 +133,7 @@ type Device struct {
 
 var _ gpu.Device = (*Device)(nil)
 var _ gpu.TextureFormatSupporter = (*Device)(nil)
+var _ gpu.BackgroundDevice = (*Device)(nil)
 
 // Open starts the GPU for a native window. Call Resize before the first frame.
 func Open(target SurfaceTarget, options Options) (_ *Device, err error) {
@@ -203,6 +204,14 @@ func Open(target SurfaceTarget, options Options) (_ *Device, err error) {
 func (d *Device) Backend() Backend { return d.backend }
 
 func (d *Device) Queue() gpu.Queue { return &d.queue }
+
+// Background builds shaders beside the frames. Direct3D 12 needs it most, because
+// Microsoft's compiler takes seconds for a large shader.
+func (d *Device) Background(work func()) { go work() }
+
+// FrameMustBeComplete reports whether CaptureNextFrame asked for the next frame. Its
+// picture must not lack an effect whose shaders are still being built.
+func (d *Device) FrameMustBeComplete() bool { return d.captureNext }
 
 func (d *Device) PreferredSurfaceFormat() gpu.TextureFormat { return surfaceFormat }
 

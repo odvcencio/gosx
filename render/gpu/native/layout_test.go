@@ -162,6 +162,9 @@ func (d *pipelineCheckDevice) direct3DSource(groups []map[uint32]gputypes.BindGr
 	return source, err
 }
 
+// Background waits, because the maps of the checks belong to one goroutine.
+func (d *pipelineCheckDevice) Background(work func()) { work() }
+
 func (d *pipelineCheckDevice) CreateShaderModule(desc gpu.ShaderDesc) (gpu.ShaderModule, error) {
 	module, err := d.Device.CreateShaderModule(desc)
 	if err == nil {
@@ -250,8 +253,10 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame.PostEffects = append(frame.PostEffects, engine.RenderPostEffect{Kind: "wboit"}) // takes the place of the blended pass
-	if err := renderer.Frame(frame, 16, 16, 0); err != nil {
-		t.Fatal(err)
+	for range 2 {                                                                         // the first frame only starts to build its shaders
+		if err := renderer.Frame(frame, 16, 16, 0); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, label := range []string{"bundle.postfx.contacts", "bundle.postfx.sharpen", "bundle.postfx.edges", "bundle.postfx.grain", "bundle.motionBlur.velocity", "bundle.motionBlur.tiles", "bundle.motionBlur.neighbors", "bundle.postfx.motionBlur", "bundle.lit.weighted", "bundle.lit.skinned.weighted", "bundle.weighted.over", "bundle.godRays.trace", "bundle.postfx.godRays", "bundle.smaa.edges", "bundle.smaa.weights", "bundle.postfx.smaa",
 		"bundle.lit.overlay.always", "bundle.lit.overlay.bias", "bundle.lit.skinned.overlay.always", "bundle.lit.skinned.overlay.bias",

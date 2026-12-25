@@ -395,7 +395,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "rect-area-light",
 		effect: "A rect-area light contributes nothing on one backend.",
-		goPat:  `if \(kind == 5u\) \{\s*directSum = directSum \+ rectAreaLightRadiance\(`,
+		goPat:  `if \(kind == 5u\) \{\s*if \(USES_RECT_LIGHTS\) \{\s*directSum = directSum \+ rectAreaLightRadiance\(`,
 		jsPat:  `Lo = Lo \+ rectAreaLightRadiance\(`,
 	},
 	{
@@ -536,7 +536,7 @@ var litSharedTerms = []sharedTerm{
 	{
 		id:     "shadow-follows-one-directional-light",
 		effect: "The shadow map lands on a light it was never fitted to, or on every light at once.",
-		goPat:  `if \(kind == 1u && i32\(i\) == shadowLightIndex\)`,
+		goPat:  `if \(USES_SHADOW && kind == 1u && i32\(i\) == shadowLightIndex\)`,
 		jsPat:  `if \(material\.receiveShadow != 0u && i32\(i\) == shadow\.lightIndex\.x\) \{ shadowAtten = shadowSlotFactor\(shadowMap0,`,
 	},
 }
@@ -1530,7 +1530,7 @@ var litSharedGuardMutations = []litGuardMutation{
 	{
 		name:    "native renderer shadows every light with the one shadow map",
 		side:    "go",
-		from:    "if (kind == 1u && i32(i) == shadowLightIndex)",
+		from:    "if (USES_SHADOW && kind == 1u && i32(i) == shadowLightIndex)",
 		to:      "if (kind == 1u)",
 		wantRow: "shadow-follows-one-directional-light",
 	},

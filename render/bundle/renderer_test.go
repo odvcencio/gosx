@@ -22,11 +22,11 @@ func TestNewBuildsAllPipelines(t *testing.T) {
 	}
 	defer r.Destroy()
 
-	if got := len(d.shaders); got != 16 {
-		t.Errorf("expected 16 shader modules (unlit+lit+skinnedLit+surface+worldLine+shadow+cull+present+fxaa+bright+blur+dof+vignette+colorGrade+particleUpdate+particleRender), got %d", got)
+	if got := len(d.shaders); got != 14 {
+		t.Errorf("expected 14 shader modules (unlit+surface+worldLine+shadow+cull+present+fxaa+bright+blur+dof+vignette+colorGrade+particleUpdate+particleRender), got %d", got)
 	}
-	if got := len(d.pipelines); got != 16 {
-		t.Errorf("expected 16 render pipelines (unlit+lit+skinnedLit+3 surface modes+worldLine+shadow+present+fxaa+bright+blur+dof+vignette+colorGrade+particleRender), got %d", got)
+	if got := len(d.pipelines); got != 14 {
+		t.Errorf("expected 14 render pipelines (unlit+3 surface modes+worldLine+shadow+present+fxaa+bright+blur+dof+vignette+colorGrade+particleRender), got %d", got)
 	}
 	if got := len(d.computePipelines); got != 2 {
 		t.Errorf("expected 2 compute pipelines (cull + particleUpdate), got %d", got)
@@ -40,8 +40,8 @@ func TestNewBuildsAllPipelines(t *testing.T) {
 	if got := len(d.samplers); got != 4 {
 		t.Errorf("expected 4 samplers (shadow + material + environment image + present), got %d", got)
 	}
-	if got := len(d.bindGroups); got != 12 {
-		t.Errorf("expected 12 bind groups (default bone + unlit + 3 surface modes + worldLine + lit + skinned lit + 3 shadow cascades + static shadow layer), got %d", got)
+	if got := len(d.bindGroups); got != 9 {
+		t.Errorf("expected 9 bind groups (unlit + 3 surface modes + worldLine + 3 shadow cascades + static shadow layer), got %d", got)
 	}
 
 	// Shadow map is a depth32float render-attachment + texture-binding target.
@@ -56,6 +56,10 @@ func TestNewBuildsAllPipelines(t *testing.T) {
 		t.Error("shadow map must have TextureBinding usage so lit pass can sample it")
 	}
 
+	// The first frame builds the lit pipelines, for the features of its bundle.
+	if err := r.Frame(engine.RenderBundle{}, 8, 8, 0); err != nil {
+		t.Fatal(err)
+	}
 	// Lit pipeline = 5 vertex buffers (positions + colors + normals + uvs + instance record).
 	lit := findPipeline(t, d, "bundle.lit")
 	if got := len(lit.desc.Vertex.Buffers); got != 5 {

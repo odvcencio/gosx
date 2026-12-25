@@ -38,6 +38,9 @@ func (r *Renderer) ensureEnvironmentBindGroups(env engine.RenderEnvironment) err
 }
 
 func (r *Renderer) bindEnvironment(env environmentTextures) error {
+	if err := r.ensureLitPipelines(); err != nil {
+		return err
+	}
 	if env.key == r.envBindGroupKey {
 		return nil
 	}

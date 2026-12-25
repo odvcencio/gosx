@@ -252,6 +252,11 @@
 
 - **Live positions of moving meshes in a turned `Group` (`scene`):**
   - A live command or timeline that sets only a position (`x`, `y` or `z`) or an angle on a mesh with `Spin` or `Drift` in a turned `Group` now moves the mesh inside the group. Before, the values counted from the world. Send the values that you would write in `Mesh.Position`, inside the group. To place the mesh in the world instead, send `scene.SetTransformCommand` with a full `scene.TransformPatch` and no `ParentMatrix`; that works as before. Still meshes and groups that are only shifted don't change.
+- **Native windows open faster (`render/bundle`, `render/gpu/native`):**
+  - The lit shader leaves out the parts that a scene does not use, such as clear coat, glass, area lights and environment images. On Direct3D 12 the first picture of a plain scene took 1.1 s in our test instead of 6.6 s, and 4.8 s instead of 7.0 s with every effect in use.
+  - An effect that appears after the first frame is built beside the frames. Until it is ready, the renderer draws the scene without it, and `FrameStats.ShadersPending` is true. A frame that `CaptureNextFrame` asks for waits for its shaders, so a saved picture is complete.
+  - `bundle.New` no longer builds the lit pipelines. The first `Frame` does, and returns their errors.
+  - `gpu.BackgroundDevice` is new. On a device without it, such as the CPU renderer, a frame waits for its shaders as before.
 - **Shadows only on meshes that ask for them in the native renderer (`render/bundle`):**
   - A mesh, instanced mesh or model without `ReceiveShadow` stays lit inside a shadow, as in the browser. Before, the native renderer drew every shadow on every surface, and reported the setting as ignored.
   - A program that fills `engine.RenderBundle` itself sets `ReceiveShadow` on the `RenderObject` and `RenderInstancedMesh` records that should show shadows.

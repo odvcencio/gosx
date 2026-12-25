@@ -334,7 +334,7 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 		{
 			id:     "one-shadow-map-on-the-primary-directional-light",
 			effect: "A second light reads a shadow map fitted to a different light, so its shadow sits in the wrong place.",
-			needle: "if (kind == 1u && i32(i) == shadowLightIndex) {",
+			needle: "if (USES_SHADOW && kind == 1u && i32(i) == shadowLightIndex) {",
 		},
 		{
 			id:     "rect-area-light",

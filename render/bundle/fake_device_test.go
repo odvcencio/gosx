@@ -222,14 +222,16 @@ func (s *fakeShader) Destroy() {}
 
 // fakePipeline records its descriptor and vends a stub layout.
 type fakePipeline struct {
-	desc   gpu.RenderPipelineDesc
-	layout *fakeBindGroupLayout
+	desc      gpu.RenderPipelineDesc
+	layout    *fakeBindGroupLayout
+	destroyed bool
 }
 
 func (p *fakePipeline) GetBindGroupLayout(int) gpu.BindGroupLayout { return p.layout }
-func (p *fakePipeline) Destroy()                                   {}
+func (p *fakePipeline) Destroy()                                   { p.destroyed = true }
 
-type fakeBindGroupLayout struct{}
+// fakeBindGroupLayout has a size, so that two of them have two addresses.
+type fakeBindGroupLayout struct{ _ byte }
 
 type fakeBindGroup struct {
 	desc      gpu.BindGroupDesc

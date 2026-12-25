@@ -11,6 +11,9 @@ import (
 // DX12 copy encoder currently cannot read its swapchain texture wrapper, so the
 // renderer draws that frame to an identical BGRA texture. Present blits it to
 // the swapchain. All regular frames render directly to the swapchain.
+//
+// Call it before the renderer draws the frame, which then waits for all of its
+// shaders. On Direct3D 12 that can take seconds when an effect has just appeared.
 func (d *Device) CaptureNextFrame() {
 	d.captureNext = true
 }

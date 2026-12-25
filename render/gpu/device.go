@@ -43,6 +43,19 @@ type Device interface {
 	Destroy()
 }
 
+// BackgroundDevice is an optional Device capability. Building a shader can take
+// seconds, and a renderer that may do it beside its frames never has to stop.
+type BackgroundDevice interface {
+	Device
+	// Background runs work on another goroutine. work may call CreateShaderModule
+	// and CreateRenderPipeline, while the goroutine of the device goes on drawing.
+	// It must end before the device is destroyed.
+	Background(work func())
+	// FrameMustBeComplete reports whether the next frame has to wait for its shaders,
+	// because a program saves its picture.
+	FrameMustBeComplete() bool
+}
+
 // TextureFormatSupporter is an optional Device capability interface for
 // renderers that need to pick storage formats before allocating resources.
 // SupportsTextureFormat should mean the backend can create, sample, and, when
