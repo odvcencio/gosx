@@ -144,6 +144,6 @@ func (t *temporalResolve) pixel(x, y int) [4]float32 {
 	if covered {
 		weight = float32(weight * 0.15)
 	}
-	kept := fromYCoCg(old)
+	kept := limitLight(fromYCoCg(old))
 	return [4]float32{mix(color[0], kept[0], weight), mix(color[1], kept[1], weight), mix(color[2], kept[2], weight), nearest}
 }

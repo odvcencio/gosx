@@ -80,7 +80,7 @@ func (r *RenderPassEncoder) drawSky() {
 				}
 			}
 			for i := range 3 {
-				color[i] = max(0, float32(color[i]*top[3]))
+				color[i] = min(max(0, float32(color[i]*top[3])), maxLight)
 				if sky[6][0] > 0.5 {
 					color[i] = encodeSRGBChannel(color[i])
 				}

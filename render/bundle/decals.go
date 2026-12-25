@@ -169,7 +169,7 @@ fn fs_main(in : DecalInput) -> @location(0) vec4<f32> {
   if (look.emissive.w > 0.5) {
     glow = glow * textureSampleGrad(emissiveMap, decalSampler, uv, ddx, ddy).rgb;
   }
-  return vec4<f32>((light + glow) * alpha, alpha);
+  return vec4<f32>(min(light + glow, vec3<f32>(65000.0)) * alpha, alpha);
 }
 `
 

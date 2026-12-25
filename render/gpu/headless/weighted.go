@@ -33,7 +33,7 @@ func (p *weightedProgram) weigh(l *sceneLighting, x, y int, color [4]float32, wo
 	solid := min(1, float32(a*10)) + 0.01
 	near := float32(det.Pow(float64(max(0.05, 1-float32(far*0.9))), float64(l.staticParams[2])))
 	weight := float32(float32(solid*solid) * float32(solid*a))
-	weight = min(max(float32(float32(weight*10000)*near), 0.01), 3000)
+	weight = min(max(float32(float32(weight*10000)*near), 0.01), min(3000, 16000/max(color[0], color[1], color[2], 1)))
 	return [4]float32{float32(color[0] * weight), float32(color[1] * weight), float32(color[2] * weight), float32(a * weight)}
 }
 

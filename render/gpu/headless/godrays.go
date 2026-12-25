@@ -27,7 +27,7 @@ func newRayTrace(bg *BindGroup, dst postTarget) postFragment {
 			weight = float32(weight * sun[3])
 			x, y = x-dx, y-dy
 		}
-		return scaleVec3([3]float32{color[0], color[1], color[2]}, sum/max(total, 1e-3))
+		return limitLight(scaleVec3([3]float32{color[0], color[1], color[2]}, sum/max(total, 1e-3)))
 	}
 }
 
@@ -40,6 +40,6 @@ func newRayAdd(bg *BindGroup, dst postTarget) postFragment {
 	colors, light := newPostSampler(source, dst), newPostSampler(shafts, dst).filtered()
 	return func(uv [2]float32) [3]float32 {
 		color, more := colors.at(uv), light.at(uv)
-		return [3]float32{color[0] + more[0], color[1] + more[1], color[2] + more[2]}
+		return limitLight([3]float32{color[0] + more[0], color[1] + more[1], color[2] + more[2]})
 	}
 }

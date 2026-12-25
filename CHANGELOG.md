@@ -79,6 +79,9 @@
 
 ### Fixed
 
+- **Very bright light in the native renderer (`render/bundle`):**
+  - Light of about 100,000 or more no longer turns surfaces, glowing decals, the sky or god rays black under post effects. Colors stop at 65,000, just below the end of the half floats that a scene is drawn into. Pictures below that stay the same.
+  - See-through meshes under `WBOIT` keep their colors in bright light. Before, they went wrong from a light of about 300 on.
 - **Texture maps of clear coat, sheen, iridescence, anisotropy and glass in the native renderer (`render/bundle`, `scene/preview`):**
   - `ClearcoatRoughnessMap`, `ClearcoatNormalMap` with `ClearcoatNormalScale`, `SheenColorMap`, `SheenRoughnessMap`, `IridescenceThicknessMap` with `IridescenceThicknessMin`, `AnisotropyMap`, `TransmissionMap` and `ThicknessMap` work in native windows, previews and posters, also in glTF files, with the channels of the browser. Before, native scenes reported them and left them out. `engine.RenderMaterial` has the same fields.
   - A material with several of these maps draws each at 512 by 512 pixels, as in the browser. A material with one map keeps its size.

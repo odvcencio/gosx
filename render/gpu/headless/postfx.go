@@ -479,8 +479,8 @@ func newVignetteFragment(bg *BindGroup, dst postTarget) postFragment {
 
 // newColorGradeFragment mirrors colorGradeWGSL in
 // render/bundle/native_postfx.go: exposure, then contrast about mid grey, then
-// saturation about Rec.709 luma. Only negative values are cut, because the grade
-// runs before tone mapping.
+// saturation about Rec.709 luma. Only negative values and more than half floats hold
+// are cut, because the grade runs before tone mapping.
 func newColorGradeFragment(bg *BindGroup, dst postTarget) postFragment {
 	source := postBindTexture(bg, 0)
 	if source == nil {
@@ -500,7 +500,7 @@ func newColorGradeFragment(bg *BindGroup, dst postTarget) postFragment {
 		for i := range c {
 			c[i] = maxF(mix(gray, c[i], saturation), 0)
 		}
-		return c
+		return limitLight(c)
 	}
 }
 

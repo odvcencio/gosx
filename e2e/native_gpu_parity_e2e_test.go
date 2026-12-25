@@ -446,7 +446,19 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		ball("crystal", 0.8, -0.7, scene.StandardMaterial{Transmission: 1, TransmissionMap: texels, Thickness: 0.8, ThicknessMap: texels, AttenuationColor: &[3]float64{0.9, 0.6, 0.3}, AttenuationDistance: 0.5}),
 	)
 
-	return []nativeGPUFixture{{"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// Light beyond the half floats that a scene is drawn into, with an exposure that
+	// brings it back.
+	blinding := base
+	strong := light
+	strong.Intensity = 3e5
+	blinding.PostFX = scene.PostFX{Effects: []scene.PostEffect{scene.GodRays{}, scene.WBOIT{}, scene.Decals{
+		Materials: []scene.DecalMaterial{{Name: "glow", Color: "#000000", EmissiveColor: "#20ff40", EmissiveIntensity: 1e6}},
+		Items:     []scene.ProjectedDecal{{Material: "glow", Position: scene.Vector3{X: 1.4, Z: 0.5}, Normal: scene.Vector3{Z: 1}, Size: scene.Vector3{X: 0.6, Y: 0.6, Z: 0.8}}},
+	}, scene.TAA{}, scene.Bloom{Threshold: 1e4, Strength: 0.5}, scene.Tonemap{Exposure: 1e-5}}}
+	blinding.Graph = scene.NewGraph(strong, mover("box", -1.4, 0, 0, material), mover("target", 1.4, 0, 0, material),
+		mover("glass", -0.6, 0.3, 1, glass), mover("rear-glass", 0.3, -0.3, 0.5, scene.StandardMaterial{Color: "#ff8040", Opacity: &half}))
+
+	return []nativeGPUFixture{{"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 func nativeGPUReference(t *testing.T, frame engine.RenderBundle, disableShadows bool) *image.RGBA {

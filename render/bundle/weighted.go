@@ -42,7 +42,10 @@ fn fs_weighted(in : VSOut, @builtin(front_facing) frontFacing : bool) -> Weighte
   let a = shaded.color.a;
   let far = clamp(length(in.worldPos - scene.cameraPos.xyz) * scene.staticParams.w * 0.01, 0.0, 1.0);
   let solid = min(1.0, a * 10.0) + 0.01;
-  let weight = clamp(a * solid * solid * solid * 10000.0 * pow(max(0.05, 1.0 - far * 0.9), scene.staticParams.z), 0.01, 3000.0);
+  // A bright surface gets a smaller weight, so that the sum of four fits a half float.
+  let brightest = max(shaded.color.r, max(shaded.color.g, shaded.color.b));
+  let most = min(3000.0, 16000.0 / max(brightest, 1.0));
+  let weight = clamp(a * solid * solid * solid * 10000.0 * pow(max(0.05, 1.0 - far * 0.9), scene.staticParams.z), 0.01, most);
   var out : WeightedOut;
   out.sum = vec4<f32>(shaded.color.rgb * weight, a * weight);
   out.pickId = shaded.pickId;

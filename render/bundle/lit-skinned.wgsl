@@ -920,9 +920,14 @@ fn toDisplay(light : vec3<f32>) -> vec3<f32> {
   return encodeDisplay(clamp(y, vec3<f32>(0.0), vec3<f32>(1.0)));
 }
 
+// The scene is drawn into half floats, which end at 65504. More would become
+// infinite, and effects turn that into black.
+const MAX_LIGHT = 65000.0;
+
 // finish turns a shaded color into the fragment output. A blended pipeline adds
 // premultiplied color, so an additive material hides nothing behind it.
-fn finish(color : vec3<f32>, opacity : f32, look : u32, pickId : u32) -> FSOut {
+fn finish(shaded : vec3<f32>, opacity : f32, look : u32, pickId : u32) -> FSOut {
+  let color = min(shaded, vec3<f32>(MAX_LIGHT));
   var out : FSOut;
   out.color = vec4<f32>(color, 1.0);
   if ((look & LOOK_BLENDED) != 0u) {

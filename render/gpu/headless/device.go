@@ -3138,9 +3138,18 @@ func (p *litProgram) tint(solid [4]float32) [4]float32 {
 	return solid
 }
 
+// maxLight is the brightest color that a shader writes. The scene is drawn into half
+// floats, which end at 65504, and more would become infinite.
+const maxLight = 65000
+
+func limitLight(color [3]float32) [3]float32 {
+	return [3]float32{min(color[0], maxLight), min(color[1], maxLight), min(color[2], maxLight)}
+}
+
 // finish mirrors finish in litWGSL: an opaque material ignores its opacity, and
 // a blended one gives premultiplied color.
 func (p *litProgram) finish(color [3]float32, opacity float32) [4]float32 {
+	color = limitLight(color)
 	if p.material.look&lookBlended == 0 {
 		return [4]float32{color[0], color[1], color[2], 1}
 	}

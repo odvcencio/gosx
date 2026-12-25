@@ -56,7 +56,7 @@ fn fs_main(@builtin(position) position : vec4<f32>) -> @location(0) vec4<f32> {
     weight = weight * rays.sun.w;
     at = at - stride;
   }
-  return vec4<f32>(rays.color.rgb * (sum / max(total, 1e-3)), 1.0);
+  return vec4<f32>(min(rays.color.rgb * (sum / max(total, 1e-3)), vec3<f32>(65000.0)), 1.0);
 }
 `
 
@@ -75,7 +75,8 @@ fn vs_main(@builtin(vertex_index) vid : u32) -> @builtin(position) vec4<f32> {
 fn fs_main(@builtin(position) position : vec4<f32>) -> @location(0) vec4<f32> {
   let color = textureLoad(sceneColor, vec2<i32>(position.xy), 0);
   let uv = position.xy / vec2<f32>(textureDimensions(sceneColor));
-  return vec4<f32>(color.rgb + textureSampleLevel(shafts, shaftSampler, uv, 0.0).rgb, color.a);
+  let lit = color.rgb + textureSampleLevel(shafts, shaftSampler, uv, 0.0).rgb;
+  return vec4<f32>(min(lit, vec3<f32>(65000.0)), color.a);
 }
 `
 
