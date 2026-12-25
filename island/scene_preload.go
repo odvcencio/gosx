@@ -181,7 +181,7 @@ func (r *Renderer) writeScene3DPreloads(b *strings.Builder, nonce string) {
 			}
 		}
 		if r.usesSelectiveRuntimeBootstrap() {
-			for _, list := range [][]sceneprobe.Record{s.Objects, s.Models, s.InstancedGLBMeshes, s.InstancedMeshes, s.Points, s.Sprites} {
+			for _, list := range [][]sceneprobe.Record{s.Objects, s.Models, s.InstancedGLBMeshes, s.InstancedMeshes, s.Points, s.Sprites, s.Environment.VisBufferMaterials()} {
 				for _, m := range list {
 					for _, src := range m.Textures() {
 						parsed, err := url.Parse(src)

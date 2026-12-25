@@ -276,7 +276,6 @@
     sceneCrowdBatchParentObject,
     sceneMat4Multiply,
     sceneMeshObjectEffectivelyInvisible,
-    sceneObjectMaterialProfile,
     sceneObjectModelMatrix,
     sceneStampRetainedMeshCSSInput,
     sceneTransformMeshBounds,

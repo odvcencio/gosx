@@ -20,6 +20,7 @@ var scene3DFrontierWGSLFiles = []string{
 	"sw-raster-wgpu.mts",
 	"visbuffer-tile-classify.mts",
 	"cluster-hierarchy-wgpu.mts",
+	"cluster-material-tiles-wgpu.mts",
 	"cluster-shadow-pages-wgpu.mts",
 	"radiance-cascades-wgpu.mts",
 	"optics-tonemap-wgpu.mts",
@@ -275,18 +276,19 @@ for (const file of files) {
     continue;
   }
   const context = browserContext(file);
+  const evaluate = (name) => {
+    const helperFile = path.join(path.dirname(file), name);
+    const helper = ts.transpileModule(fs.readFileSync(helperFile, "utf8"), {
+      fileName: name.endsWith(".mts") ? helperFile + ".ts" : helperFile,
+      compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true }
+    });
+    vm.runInContext(helper.outputText, context, { filename: helperFile, timeout: 15000 });
+  };
   try {
     // These files take part of their shaders from another file's API.
-    const helperName = { "splat-relight-wgsl.ts": "ml-shader-wgpu.ts", "gi-wgpu.ts": "gpu-bvh-wgpu.ts", "pathtracer-wgpu.ts": "gpu-bvh-wgpu.ts", "cluster-hierarchy-wgpu.mts": "gpu-scene-wgpu.ts" }[basename];
-    if (helperName) {
-      const helperFile = path.join(path.dirname(file), helperName);
-      const helperSource = fs.readFileSync(helperFile, "utf8");
-      const helper = ts.transpileModule(helperSource, {
-        fileName: helperFile,
-        compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true }
-      });
-      vm.runInContext(helper.outputText, context, { filename: helperFile, timeout: 15000 });
-    }
+    const helperName = { "splat-relight-wgsl.ts": "ml-shader-wgpu.ts", "gi-wgpu.ts": "gpu-bvh-wgpu.ts", "pathtracer-wgpu.ts": "gpu-bvh-wgpu.ts", "cluster-hierarchy-wgpu.mts": "gpu-scene-wgpu.ts",
+      "cluster-material-tiles-wgpu.mts": "gpu-scene-wgpu.ts" }[basename];
+    if (helperName) evaluate(helperName);
     vm.runInContext(transpiled.outputText, context, { filename: file, timeout: 15000 });
   } catch (error) {
     errors.push(basename + ": evaluating shader declarations failed: " + String(error.stack || error));
@@ -307,6 +309,21 @@ for (const file of files) {
     const scene = context.__gosx_scene3d_gpu_scene_wgpu_api;
     add(basename, "hierarchyWalkWGSL", exported.hierarchyWalkWGSL(scene.WGSL_GPU_SCENE_STRUCTS, scene.emitWGSL()));
     add(basename, "hierarchyStepWGSL", exported.hierarchyStepWGSL());
+  } else if (basename === "cluster-material-tiles-wgpu.mts" && exported) {
+    // The shader of an asset with maps has parts from three files.
+    const scene = context.__gosx_scene3d_gpu_scene_wgpu_api, tileList = exported.tileListWGSL;
+    context.require = () => exported;
+    context.exports = {};
+    evaluate("cluster-material-wgpu.mts");
+    scene.mapSnippets = context.exports.mapSnippets;
+    evaluate("visbuffer-wgpu.ts");
+    for (const samples of [1, 4]) {
+      add(basename, "tileListWGSL(" + samples + ")", tileList(scene.WGSL_GPU_SCENE_STRUCTS, samples));
+      for (const tiles of [false, true]) {
+        add(basename, "wgpuVisBufferShadeCS(maps, samples=" + samples + ", tiles=" + tiles + ")",
+          context.__gosx_scene3d_visbuffer_wgpu_api.wgpuVisBufferShadeCS({ samples, maps: true, tiles }));
+      }
+    }
   } else if (basename === "optics-tonemap-wgpu.mts" && exported) {
     for (const mapper of ["agx", "pbr-neutral"]) {
       for (const gamut of ["display-p3", "srgb"]) {

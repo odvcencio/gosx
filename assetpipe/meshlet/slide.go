@@ -57,15 +57,22 @@ func (q *slideQuadric) distance(p [3]float64, uv [2]float64) float64 {
 	return math.Sqrt(math.Max(0, sum) / q.weight)
 }
 
-// uvUnit is the length of a unit of UV on the mesh, or 0 if the mesh has no
-// texture coordinates. Half of the surface has a longer one, so a few triangles
-// with odd UVs don't matter. If every triangle has one color of a palette, it is
-// the size of the mesh over that of the palette.
-func uvUnit(mesh Mesh) float64 {
+// uvUnits gives for each material the length of a unit of UV on it, or 0 if it
+// has no texture coordinates. of is the material of each vertex. Half of the
+// surface has a longer one, so a few triangles with odd UVs don't matter. If
+// every triangle has one color of a palette, it is the size of the surface over
+// that of the palette.
+func uvUnits(mesh Mesh, of []int32, count int) []float64 {
 	type share struct{ unit, surface float64 }
-	var textured []share
-	var surface, half float64
+	type sum struct {
+		textured      []share
+		surface, half float64
+		used          bool
+		lo, hi        [2]float32
+	}
+	sums := make([]sum, count)
 	for t := 0; t+2 < len(mesh.Indices); t += 3 {
+		m := &sums[of[mesh.Indices[t]]]
 		var p [3][3]float64
 		var uv [3][2]float64
 		for k := range 3 {
@@ -75,29 +82,36 @@ func uvUnit(mesh Mesh) float64 {
 		}
 		n := triCross(p[0], p[1], p[2])
 		area, texture := math.Sqrt(dot3(n, n)), math.Abs(uvCross(uv))
-		surface += area
+		m.surface += area
 		if area > 0 && texture > 0 {
-			textured = append(textured, share{math.Sqrt(area / texture), area})
-			half += area / 2
+			m.textured = append(m.textured, share{math.Sqrt(area / texture), area})
+			m.half += area / 2
 		}
 	}
-	slices.SortFunc(textured, func(a, b share) int { return cmp.Compare(a.unit, b.unit) })
-	for _, t := range textured {
-		if half -= t.surface; half <= 0 {
-			return t.unit
+	for _, v := range mesh.Indices { // the others are not on the surface
+		m, uv := &sums[of[v]], [2]float32(mesh.UVs[v*2:])
+		if !m.used {
+			m.used, m.lo, m.hi = true, uv, uv
+		}
+		for k, x := range uv {
+			m.lo[k], m.hi[k] = min(m.lo[k], x), max(m.hi[k], x)
 		}
 	}
-	lo, hi := [2]float32{}, [2]float32{}
-	for i, uv := range mesh.UVs {
-		if i < 2 {
-			lo[i], hi[i] = uv, uv
+	units := make([]float64, count)
+	for i := range sums {
+		m := &sums[i]
+		if palette := math.Hypot(float64(m.hi[0]-m.lo[0]), float64(m.hi[1]-m.lo[1])); palette > 0 {
+			units[i] = math.Sqrt(m.surface) / palette
 		}
-		lo[i%2], hi[i%2] = min(lo[i%2], uv), max(hi[i%2], uv)
+		slices.SortFunc(m.textured, func(a, b share) int { return cmp.Compare(a.unit, b.unit) })
+		for _, t := range m.textured {
+			if m.half -= t.surface; m.half <= 0 {
+				units[i] = t.unit
+				break
+			}
+		}
 	}
-	if palette := math.Hypot(float64(hi[0]-lo[0]), float64(hi[1]-lo[1])); palette > 0 {
-		return math.Sqrt(surface) / palette
-	}
-	return 0
+	return units
 }
 
 func uvCross(uv [3][2]float64) float64 {
@@ -107,15 +121,16 @@ func uvCross(uv [3][2]float64) float64 {
 // prepareSlides gives every vertex the mappings of the triangles around it. The
 // two sides of a texture seam have vertices, and so mappings, of their own.
 func (s *simplifier) prepareSlides() {
-	if s.uvUnit <= 0 {
+	if slices.Max(s.uvUnit) <= 0 {
 		return
 	}
 	s.slides = make([]slideQuadric, len(s.vertPoint))
-	widest := maxSlideStretch * maxSlideStretch * s.uvUnit * s.uvUnit
 	for t, tri := range s.tris {
 		if !s.alive[t] {
 			continue
 		}
+		unit := s.uvUnit[s.material[tri[0]]]
+		widest := maxSlideStretch * maxSlideStretch * unit * unit
 		points := s.triPoints(int32(t))
 		p := [3][3]float64{s.pos[points[0]], s.pos[points[1]], s.pos[points[2]]}
 		uv := [3][2]float64{s.uv[tri[0]], s.uv[tri[1]], s.uv[tri[2]]}
@@ -135,7 +150,7 @@ func (s *simplifier) prepareSlides() {
 			offset[i] = uv[0][i] - dot3(gradient[i], p[0])
 		}
 		area := math.Sqrt(square)
-		unit := widest
+		unit = widest
 		if texture := math.Abs(uvCross(uv)); texture*widest > area {
 			unit = area / texture
 		}

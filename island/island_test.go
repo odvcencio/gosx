@@ -1867,6 +1867,10 @@ func TestSceneDrivenPreloads(t *testing.T) {
 		{"instanced GLB texture", `{"scene":{"instancedGLBMeshes":[{"src":"/crowd.glb","texture":"/crowd.ktx2"},{"src":"/later.glb","texture":"/later.jpg"}]}}`, true, []string{"scene3d-gltf.js", `href="/crowd.ktx2" as="fetch" crossorigin="anonymous"`}, []string{"href=\"/later.jpg\""}},
 		{"IBL", `{"scene":{"environment":{"ibl":{"radiance":{"uri":"/radiance.ktx2"},"irradiance":{"uri":"/irradiance.ktx2"},"brdfLUT":{"uri":"/brdf.ktx2"}}}}}`, true, []string{"scene3d-gltf.js", `href="/radiance.ktx2" as="fetch"`}, nil},
 		{"texture containers", `{"forceWebGL":true,"scene":{"objects":[{"texture":"/unused.jpg","textureDescriptors":{"baseColor":{"uri":"/albedo.ktx2?v=1"}}}],"environment":{"envMap":"/lighting.hdr"}}}`, true, []string{"scene3d-gltf.js", `href="/albedo.ktx2?v=1" as="fetch"`, `href="/lighting.hdr" as="fetch"`}, []string{"/unused.jpg"}},
+		{"materials of a mesh asset", `{"scene":{"environment":{"visBuffer":{"enabled":true,"materials":[{"color":"#fff"},{"normalMap":"/wall.ktx2"}]}}}}`, true, []string{"scene3d-gltf.js"}, nil},
+		{"packed map of a mesh asset", `{"scene":{"environment":{"visBuffer":{"enabled":true,"materials":[{"ormMap":"/wall.ktx2"}]}}}}`, true, []string{"scene3d-gltf.js"}, nil},
+		{"packed map of an object", `{"scene":{"objects":[{"textureDescriptors":{"orm":{"uri":"/wall.ktx2"}}}]}}`, true, []string{"scene3d-gltf.js"}, nil},
+		{"mesh asset without maps", `{"scene":{"environment":{"visBuffer":true}}}`, true, nil, []string{"scene3d-gltf.js"}},
 		{"animated crowd", `{"scene":{"instancedGLBMeshes":[{"src":"/crowd.glb","instances":[{"animation":"walk"}]}]}}`, true, []string{"scene3d-animation.js"}, nil},
 		{"water", `{"scene":{"waterSystems":[{"tileTexture":"/tile.jpg","cubeMap":"/sky/{face}.jpg"}]}}`, true, []string{`href="/tile.jpg" as="image"`, `href="/sky/ypos.jpg" as="image"`}, []string{"yneg.jpg"}},
 	}

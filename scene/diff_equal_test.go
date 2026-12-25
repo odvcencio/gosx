@@ -588,6 +588,9 @@ func (g *recordGenerator) float() float64 {
 // types, with random fields, so the comparison meets the dynamic-type case the
 // wire carries. Any other interface gets a plain JSON scalar or a nil.
 func (g *recordGenerator) iface(target reflect.Type, depth int) reflect.Value {
+	if target == reflect.TypeFor[Material]() {
+		return reflect.ValueOf([]Material{StandardMaterial{Color: "a"}, FlatMaterial{Color: "a"}, GlowMaterial{}}[g.rng.IntN(3)])
+	}
 	if target == reflect.TypeFor[PostEffectIR]() {
 		concrete := []reflect.Type{
 			reflect.TypeFor[TonemapIR](), reflect.TypeFor[BloomIR](), reflect.TypeFor[VignetteIR](),

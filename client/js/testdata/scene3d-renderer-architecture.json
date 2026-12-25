@@ -216,7 +216,7 @@
     {"file": "client/js/scene3d-fitted-model-updates.test.mts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "webgl-textures.ts", "count": 1},
     {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "mount-capability.ts", "count": 1},
-    {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "mount-chunks.ts", "count": 2},
+    {"file": "client/js/scene3d-frame-quickwins.test.ts", "source": "mount-chunks.ts", "count": 3},
     {"file": "client/js/scene3d-group-scale-affine.test.mts", "source": "mount-webgl.ts", "count": 3},
     {"file": "client/js/scene3d-material-override-fixture.ts", "source": "mount-webgl.ts", "count": 1},
     {"file": "client/js/scene3d-model-hydration-reuse.test.mts", "source": "mount-webgl.ts", "count": 2},
@@ -2040,7 +2040,7 @@
     "postfx-webgl": {"chunk": "bootstrap-feature-scene3d-postfx-webgl.js", "sources": ["bootstrap-src/26o-feature-scene3d-postfx-webgl-prefix.ts", "../runtime/scene3d/temporal-camera.ts", "../runtime/scene3d/taa-motion-gl.ts", "../runtime/scene3d/taa-gl.ts", "../runtime/scene3d/dof-gl.ts", "../runtime/scene3d/exposure-gl.ts", "bootstrap-src/26o-feature-scene3d-postfx-webgl-api.ts"]},
     "environment-probes": {"chunk": "bootstrap-feature-scene3d-environment-probes.js", "sources": ["../runtime/scene3d/environment-probes.ts"]},
     "clustered-lights": {"chunk": "bootstrap-feature-scene3d-clustered-lights.js", "sources": ["../runtime/scene3d/clustered-lights.ts", "../runtime/scene3d/clustered-lights-kernel.ts", "../runtime/scene3d/clustered-lights-elio.ts"]},
-    "visbuffer": {"chunk": "bootstrap-feature-scene3d-visbuffer.js", "sources": ["../runtime/scene3d/residency.ts", "../runtime/scene3d/virtual-texture.ts", "../runtime/scene3d/gpu-scene-wgpu.ts", "../runtime/scene3d/cluster-pages-wgpu.mts", "../runtime/scene3d/cluster-hierarchy-wgpu.mts", "../runtime/scene3d/cluster-material-wgpu.mts", "../runtime/scene3d/cluster-residency-wgpu.mts", "../runtime/scene3d/cluster-shadows-wgpu.mts", "../runtime/scene3d/cluster-shadow-pages-wgpu.mts", "../runtime/scene3d/visbuffer-wgpu.ts", "../runtime/scene3d/visbuffer-bridge.ts"]},
+    "visbuffer": {"chunk": "bootstrap-feature-scene3d-visbuffer.js", "sources": ["../runtime/scene3d/residency.ts", "../runtime/scene3d/virtual-texture.ts", "../runtime/scene3d/gpu-scene-wgpu.ts", "../runtime/scene3d/cluster-pages-wgpu.mts", "../runtime/scene3d/cluster-hierarchy-wgpu.mts", "../runtime/scene3d/cluster-material-tiles-wgpu.mts", "../runtime/scene3d/cluster-material-wgpu.mts", "../runtime/scene3d/cluster-residency-wgpu.mts", "../runtime/scene3d/cluster-shadows-wgpu.mts", "../runtime/scene3d/cluster-shadow-pages-wgpu.mts", "../runtime/scene3d/visbuffer-wgpu.ts", "../runtime/scene3d/visbuffer-bridge.ts"]},
     "gpu-bvh": {"chunk": "bootstrap-feature-scene3d-gpu-bvh.js", "sources": ["../runtime/scene3d/bvh-refit.ts", "../runtime/scene3d/gpu-bvh-wgpu.ts"]},
     "gpu-driven": {"chunk": "bootstrap-feature-scene3d-gpu-driven.js", "sources": ["../runtime/scene3d/gpu-driven-subgroups.mts", "../runtime/scene3d/sab-transform-ring.mts", "../runtime/scene3d/gpu-driven-bridge.ts", "../runtime/scene3d/gpu-driven-entry.ts"]}
   },

@@ -8,7 +8,7 @@ import { add, hierarchyAsset, layoutOf, treeLevels } from "./scene3d-hierarchy-a
 import type { HierarchyPage } from "../runtime/scene3d/cluster-pages-wgpu.mts";
 import type { Bounds } from "../runtime/scene3d/cluster-shadows-wgpu.mts";
 
-const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
+const FILES = ["residency.ts", "gpu-scene-wgpu.ts", "cluster-pages-wgpu.mts", "cluster-hierarchy-wgpu.mts", "cluster-material-tiles-wgpu.mts", "cluster-material-wgpu.mts", "cluster-residency-wgpu.mts", "cluster-shadows-wgpu.mts", "sw-raster-wgpu.mts", "visbuffer-wgpu.ts"];
 
 const LEAF = 0x80000000, CLOSED = 0x80000000;
 
@@ -426,27 +426,34 @@ test("thousands of copies are uploaded once and drawn with two draw calls", () =
 // The URL of each map that a material has, by its property.
 type MaterialMapURLs = Record<string, string>;
 
-test("an asset is shaded with the maps of its own material while it has some", () => {
+test("an asset is shaded with the maps of its own materials while they have some", () => {
   const { gpuScene, render, calls, device } = loadVisBuffer(FILES);
   const pipelines: string[] = [], create = device.createComputePipeline;
   device.createComputePipeline = (d: { label: string }) => { pipelines.push(d.label); return create(d); };
-  const asset = hierarchyAsset([2]);
-  new DataView(asset.buffer).setUint32(layoutOf(2, 2, 1).clusters + 40, 1, true); // material 1
-  const uploadInput = gpuScene.decodeDAG(asset, [{}, {}]);
+  const asset = hierarchyAsset([3]), clusters = layoutOf(3, 2, 1).clusters;
+  [1, 3, 1].forEach((material, i) => new DataView(asset.buffer).setUint32(clusters + i * 48 + 40, material, true));
+  const uploadInput = gpuScene.decodeDAG(asset, [{}, {}, {}, {}]);
   // The engine leaves two slots null for a material with an ORM map; none here has one.
   const maps = { slots: ["texture", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap", "occlusionMap"].map((prop, index) => ({ prop, index })),
     fill: (material: MaterialMapURLs, loaded: Uint32Array, slots: ({ prop: string; index: number } | null)[], _: number, views: object[], samplers: object[]) => slots.forEach((slot, i) => {
       loaded[slot!.index] = Number(Boolean(material[slot!.prop])); views[i] = samplers[i] = maps;
     }) };
   const frame = (...materials: MaterialMapURLs[]) => {
-    assert.equal(render({ materials }, {}, { uploadInput, maps }).rendered, true);
-    return calls.buffers.filter((b) => b.label.endsWith("maps") && !b.destroyed).length;
+    const result = render({ materials }, {}, { uploadInput, maps });
+    assert.equal(result.rendered, true);
+    return [calls.buffers.filter((b) => b.label.endsWith("maps") && !b.destroyed).length, result.controller.stats().indirectMaterialPasses];
   };
-  assert.equal(frame({ texture: "/a.png" }, {}), 0, "the map of another material");
-  assert.equal(frame({}, { texture: "/a.png" }), 1);
-  assert.equal(frame({}, { normalMap: "/b.png" }), 1);
-  assert.equal(pipelines.filter((label) => /shade-maps/.test(label)).length, 1);
-  assert.equal(frame({}, {}), 0);
+  const built = () => pipelines.filter((label) => /shade-maps|material-tiles/.test(label)).length;
+  const a = { texture: "/a.png" }, b = { normalMap: "/b.png" };
+  assert.deepEqual(frame(a, {}, a, {}), [0, 0], "the maps of other materials");
+  assert.deepEqual(frame({}, a, a, {}), [1, 0], "one pass over the whole picture");
+  assert.deepEqual(frame({}, {}, a, b), [1, 0]);
+  assert.equal(built(), 1);
+  assert.deepEqual(frame({}, a, {}, b), [3, 3], "a pass for each, and one for all that has no maps");
+  assert.deepEqual(frame({}, b, {}, a), [3, 3]);
+  assert.equal(built(), 3);
+  assert.deepEqual(frame({}, {}, {}, {}), [0, 0]);
+  assert.deepEqual(calls.buffers.filter((made) => /material-(tile|slots)/.test(made.label) && !made.destroyed), []);
 });
 
 test("the walk's buffers go when the scene has no hierarchy any more", () => {
@@ -642,6 +649,106 @@ test("a material that changes later changes on the copies", async () => {
   frame("#0000ff", single);
   assert.deepEqual(frame("#00ff00", single), [64]);
   assert.deepEqual(frame("#00ff00", single), []);
+});
+
+test("an asset shows the materials that the scene names for it", async () => {
+  const { render, context, calls } = loadVisBuffer(FILES);
+  type Named = { color?: string };
+  const ROUGHNESS = 0.375; // tells a material from the instances that are sent with it
+  const read: Named[] = [];
+  context.__gosx_scene3d_api = { sceneObjectMaterialProfile: (named: Named) => { read.push(named); return { roughness: ROUGHNESS, ...named }; } };
+  const asset = hierarchyAsset([3]), clusters = layoutOf(3, 2, 1).clusters;
+  [1, 0, 1].forEach((material, i) => new DataView(asset.buffer).setUint32(clusters + i * 48 + 40, material, true));
+  serve(context, asset);
+  const owner = {};
+  let placements: number[] | undefined = [0, 0, 0, 0, 0, 0, 1], objects = Array(3).fill("#ffffff");
+  let loaded = 0;
+  // The red of each material that a frame sends.
+  const frame = (materials?: Named[]) => {
+    calls.bufferWrites.length = 0;
+    const { rendered } = render({ materials: objects.map((color) => ({ color, roughness: ROUGHNESS })) }, { dagURL: "/rock.gsd", placements, materials }, { owner, onDAGReady: () => { loaded++; } });
+    const sent = calls.bufferWrites.filter((w) => w.label === "gosx-gpusecene-instances-materials").at(-1)?.data;
+    const floats = sent ? [...new Float32Array(sent.buffer)] : [];
+    return { rendered, reds: floats.flatMap((v, i) => v === ROUGHNESS ? [floats[i - 7]] : []) };
+  };
+  const red = { color: "#ff0000" }, black = { color: "#000000" };
+  frame([red, black]);
+  for (let i = 0; i < 100 && !loaded; i++) await rest();
+  assert.equal(frame([red, black]).rendered, true);
+  assert.ok(read.includes(red) && read.includes(black));
+  assert.deepEqual(frame([red, black]).reds, [], "a still scene sends nothing");
+  assert.deepEqual(frame([black, red]).reds, [0, 1]);
+  assert.deepEqual(frame([red]).reds, [1, 1], "a shorter list leaves the rest as it was");
+  placements = [...placements]; // as each change to the scene brings them
+  assert.deepEqual(frame([black]).reds, [0, 1], "also when the copies are placed again");
+  placements = undefined;
+  assert.deepEqual(frame([red]).reds, [1, 1]);
+  assert.deepEqual(frame([black, black, red]).reds, [0, 0, 1]);
+  assert.deepEqual(frame().reds, [1, 1, 1], "without a list, the scene's own materials");
+  objects = ["#000000", "#000000"];
+  assert.deepEqual(frame().reds, [], "when an object goes, the numbers of the others may mean something else");
+});
+
+// The list of a scene may come in parts, or be mended while it is open.
+test("an asset that lacked a material is opened again when the list grows", async () => {
+  for (const early of [false, true]) {
+    const { render, context } = loadVisBuffer(FILES);
+    context.__gosx_scene3d_api = { sceneObjectMaterialProfile: (named: object) => named };
+    context.console = { ...console, warn: () => {} };
+    const asset = hierarchyAsset([3]);
+    new DataView(asset.buffer).setUint32(layoutOf(3, 2, 1).clusters + 40, 1, true);
+    serve(context, asset);
+    let fetched = 0, told = 0;
+    const fetchAsset = context.fetch;
+    context.fetch = (...args: unknown[]) => { fetched++; return fetchAsset(...args); };
+    const owner = {}, one = [{}], two = [{}, {}];
+    const frame = (materials: object[]) => render({}, { dagURL: "/rock.gsd", materials }, { owner, onDAGReady: () => { told++; } });
+    const answer = async (count: number) => { for (let i = 0; i < 100 && told < count; i++) await rest(); };
+    frame(one);
+    if (early) frame(two);
+    await answer(1);
+    if (!early) {
+      for (let i = 0; i < 3; i++) assert.match(String(frame(one).reason), /A meshlet's material 1 is missing/);
+      assert.equal(fetched, 1, "the same list is not tried again");
+    }
+    frame(two);
+    await answer(2);
+    assert.equal(frame(two).rendered, true, early ? "it grew while the file was loading" : "it grew after the failure");
+    assert.equal(fetched, 2);
+  }
+});
+
+test("an empty list of materials lacks all of them", async () => {
+  const { render, context } = loadVisBuffer(FILES);
+  context.__gosx_scene3d_api = { sceneObjectMaterialProfile: (named: object) => named };
+  context.console = { ...console, warn: () => {} };
+  serve(context, hierarchyAsset([3]));
+  for (const [materials, reason] of [[[], /A meshlet's material 0 is missing: the scene has 0/], [undefined, null]] as const) {
+    const owner = {};
+    let told = false;
+    const frame = () => render({ materials: [] }, { dagURL: "/rock.gsd", materials }, { owner, onDAGReady: () => { told = true; } });
+    frame();
+    for (let i = 0; i < 100 && !told; i++) await rest();
+    if (reason) assert.match(String(frame().reason), reason);
+    else assert.equal(frame().rendered, true, "a scene without materials draws the mesh in the default one");
+  }
+});
+
+test("an asset with a material that the scene lacks says which", async () => {
+  const { render, context } = loadVisBuffer(FILES);
+  context.__gosx_scene3d_api = { sceneObjectMaterialProfile: (named: object) => named };
+  const warnings: string[] = [];
+  context.console = { ...console, warn: (...parts: string[]) => { warnings.push(parts.join(" ")); } };
+  const asset = hierarchyAsset([3]);
+  new DataView(asset.buffer).setUint32(layoutOf(3, 2, 1).clusters + 40, 2, true);
+  serve(context, asset);
+  const owner = {}, options = { dagURL: "/rock.gsd", materials: [{}, {}] };
+  let told = false;
+  const frame = () => render({}, options, { owner, onDAGReady: () => { told = true; } });
+  frame();
+  for (let i = 0; i < 100 && !told; i++) await rest();
+  assert.match(String(frame().reason), /A meshlet's material 2 is missing: the scene has 2/);
+  assert.match(warnings.join("\n"), /A meshlet's material 2 is missing/);
 });
 
 test("an empty list of placements draws nothing, and no list draws the mesh once", async () => {

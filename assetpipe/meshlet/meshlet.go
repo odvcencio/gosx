@@ -29,6 +29,7 @@ type Mesh struct {
 	Tangents   []float32 // optional, 4 floats per vertex
 	Indices    []uint32  // 3 indices per triangle
 	MaterialID uint32
+	Materials  []uint32 // optional, the material of each triangle; MaterialID counts without it
 }
 
 // VertexCount returns the number of vertices in m.
@@ -118,7 +119,8 @@ type PackedGPUBuffers struct {
 }
 
 // Build partitions mesh into deterministic 64-vertex / 124-triangle meshlets
-// with bounding spheres and backface-cull normal cones.
+// with bounding spheres and backface-cull normal cones. A meshlet has one
+// material.
 func Build(mesh Mesh, opts Options) (Result, error) {
 	if len(mesh.Positions)%3 != 0 {
 		return Result{}, fmt.Errorf("meshlet: positions length %d is not a multiple of 3", len(mesh.Positions))
@@ -135,6 +137,10 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 		if uint64(idx) >= uint64(vCount) {
 			return Result{}, fmt.Errorf("meshlet: index[%d]=%d out of range [0,%d)", i, idx, vCount)
 		}
+	}
+
+	if len(mesh.Materials) > 0 && len(mesh.Materials) != tCount {
+		return Result{}, fmt.Errorf("meshlet: %d materials for %d triangles", len(mesh.Materials), tCount)
 	}
 
 	o := opts.normalized()
@@ -209,6 +215,9 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 	}
 	sort.Slice(seedOrder, func(i, j int) bool {
 		ti, tj := seedOrder[i], seedOrder[j]
+		if a, b := mesh.material(ti), mesh.material(tj); a != b {
+			return a < b
+		}
 		if tris[ti].morton != tris[tj].morton {
 			return tris[ti].morton < tris[tj].morton
 		}
@@ -303,7 +312,7 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 			for _, v := range localVerts {
 				for _, nt := range adjTris[offsets[v]:offsets[v+1]] {
 					t := int(nt)
-					if emitted[t] || candStamp[t] == candRound {
+					if emitted[t] || candStamp[t] == candRound || mesh.material(t) != mesh.material(seed) {
 						continue
 					}
 					candStamp[t] = candRound
@@ -380,6 +389,9 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 				scanned := 0
 				for idx := seedCursor; idx < tCount && scanned < 128; idx++ {
 					t := seedOrder[idx]
+					if mesh.material(t) != mesh.material(seed) {
+						break
+					}
 					if emitted[t] {
 						continue
 					}
@@ -437,7 +449,7 @@ func Build(mesh Mesh, opts Options) (Result, error) {
 			TriangleCount: uint32(len(clusterTris)),
 			Bounds:        bounds,
 			Cone:          cone,
-			MaterialID:    mesh.MaterialID,
+			MaterialID:    mesh.material(seed),
 			LODError:      0,
 			ParentError:   math.MaxFloat32,
 			Level:         0,

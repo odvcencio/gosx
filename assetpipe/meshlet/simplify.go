@@ -119,7 +119,8 @@ type simplifier struct {
 	markID    int32
 	live      int
 	uv        [][2]float64
-	uvUnit    float64        // of the mesh; 0 without a texture
+	material  []int32        // per local vertex; every corner of a triangle has the same
+	uvUnit    []float64      // of each material; 0 without a texture
 	slides    []slideQuadric // per local vertex; nil without a texture
 	pairs     [][2]int32
 }
@@ -371,10 +372,10 @@ func (s *simplifier) prepare() {
 		for k := 0; k < 3; k++ {
 			a, b := p[k], p[(k+1)%3]
 			// An open edge gets a wall, so that its outline holds, and so does the
-			// outline of each piece of the texture.
+			// outline of each material and of each piece of its texture.
 			if _, back := s.edgeUse(a, b); back == 0 {
 				s.border[a], s.border[b] = true, true
-			} else if !s.textureEnds(int32(t), a, b) {
+			} else if !s.lookEnds(int32(t), a, b) {
 				continue
 			}
 			edge := [3]float64{s.pos[b][0] - s.pos[a][0], s.pos[b][1] - s.pos[a][1], s.pos[b][2] - s.pos[a][2]}
@@ -391,10 +392,11 @@ func (s *simplifier) prepare() {
 	}
 }
 
-// textureEnds reports whether another piece of the texture, or its mirror image,
-// is across the edge between two points of triangle t.
-func (s *simplifier) textureEnds(t, a, b int32) bool {
-	if s.uvUnit <= 0 {
+// lookEnds reports whether another material, another piece of the texture, or its
+// mirror image is across the edge between two points of triangle t.
+func (s *simplifier) lookEnds(t, a, b int32) bool {
+	material := s.material[s.tris[t][0]]
+	if len(s.uvUnit) == 1 && s.uvUnit[0] <= 0 {
 		return false
 	}
 	across := func(t int32) (at [2][2]float64, turned, ok bool) {
@@ -415,7 +417,7 @@ func (s *simplifier) textureEnds(t, a, b int32) bool {
 	}
 	own, turned, _ := across(t)
 	for _, other := range s.adj[a] {
-		if at, back, ok := across(other); ok && (at != own || back != turned) {
+		if at, back, ok := across(other); ok && (at != own || back != turned || s.material[s.tris[other][0]] != material) {
 			return true
 		}
 	}

@@ -118,11 +118,12 @@ func (r *Renderer) legacyPerfSceneStartupGates() (map[string]bool, bool, error) 
 			return perfKTX2Source.MatchString(strings.TrimSpace(src))
 		}
 		gates["gltf"] = gates["gltf"] || complete || ktx2(environment["envMap"])
-		for _, field := range []string{"objects", "models", "instancedMeshes", "points", "sprites"} {
-			values, _ := scene[field].([]any)
+		visBuffer, _ := environment["visBuffer"].(map[string]any)
+		for _, list := range []any{scene["objects"], scene["models"], scene["instancedMeshes"], scene["points"], scene["sprites"], visBuffer["materials"]} {
+			values, _ := list.([]any)
 			for _, value := range values {
 				node, _ := value.(map[string]any)
-				for _, key := range []string{"texture", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap"} {
+				for _, key := range []string{"texture", "normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "ormMap"} {
 					gates["gltf"] = gates["gltf"] || ktx2(node[key])
 				}
 				descriptors, _ := node["textureDescriptors"].(map[string]any)
@@ -248,9 +249,9 @@ func (r *Renderer) perfSceneStartupGates() (map[string]bool, bool, error) {
 		gates["gltf"] = gates["gltf"] || len(scene.Environment.Probes) > 0 && p.WebGPU
 		gates["environment-probes"] = gates["environment-probes"] || len(scene.Environment.Probes) > 0 && p.WebGPU
 		gates["clustered-lights"] = gates["clustered-lights"] || scene.Environment.ClusteredLighting && p.WebGPU
-		for _, records := range [][]sceneprobe.Record{scene.Objects, scene.Models, scene.InstancedMeshes, scene.Points, scene.Sprites} {
+		for _, records := range [][]sceneprobe.Record{scene.Objects, scene.Models, scene.InstancedMeshes, scene.Points, scene.Sprites, scene.Environment.VisBufferMaterials()} {
 			for _, record := range records {
-				for _, src := range []string{record.Texture, record.NormalMap, record.RoughnessMap, record.MetalnessMap, record.OcclusionMap, record.EmissiveMap, record.SpecularIntensityMap, record.SpecularColorMap} {
+				for _, src := range []string{record.Texture, record.NormalMap, record.RoughnessMap, record.MetalnessMap, record.OcclusionMap, record.EmissiveMap, record.SpecularIntensityMap, record.SpecularColorMap, record.ORMMap} {
 					gates["gltf"] = gates["gltf"] || ktx(src)
 				}
 				for _, descriptor := range record.TextureDescriptors {

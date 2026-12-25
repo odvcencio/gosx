@@ -16,16 +16,24 @@ func writeMesh(w io.Writer, mesh meshlet.Mesh) error {
 }
 ```
 
-Set `mesh.Positions` to three floats per vertex and `mesh.Indices` to three indices per triangle. `BuildDAG` computes smooth normals when you omit them. Each meshlet holds up to 64 vertices and 124 triangles. Set `mesh.MaterialID` to the material's index in the Scene3D palette.
+Set `mesh.Positions` to three floats per vertex and `mesh.Indices` to three indices per triangle. `BuildDAG` computes smooth normals when you omit them. Each meshlet holds up to 64 vertices and 124 triangles.
 
-Serve the file from your origin and enable the visibility buffer on the scene.
+`mesh.Materials` holds the number of a material for each triangle. `mesh.MaterialID` is the number for a mesh with one. `meshlet.Join` makes one mesh of several, such as the parts of a model that have a material each. Join them before `BuildDAG`: then the parts stay together at every level of detail, without cracks.
+
+Serve the file from your origin, enable the visibility buffer on the scene and name the materials.
 
 ```go
 props.VisBuffer = &scene.VisBufferConfig{
     Enabled: true,
     DAGURL: "/meshes/hall.gsd",
+    Materials: &scene.VisBufferMaterials{
+        scene.StandardMaterial{Texture: "/textures/stone.png", NormalMap: "/textures/stone-normal.png"},
+        scene.StandardMaterial{Color: "#806040", Roughness: 0.7},
+    },
 }
 ```
+
+The first material shows on the triangles with number 0, the second on those with 1, and so on. If the mesh has a number that the list lacks, it isn't drawn, and the browser's console says which. It is drawn as soon as the list has it. A change to the list shows at once in a scene that is open. Without `Materials`, the numbers count the materials that the scene's objects use, in the order in which the browser finds them.
 
 The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while more of it loads. The GPU walks the hierarchy every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface, and a texture on it, may be from the original, one pixel by default. A shadow may be off by twice as many pixels of its shadow map. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
 
@@ -37,7 +45,9 @@ If there is more than 5 MB of geometry, the browser reads only the start of the 
 
 `meshlet.WriteDAG` writes the older GSD1 asset, which draws each copy with one level of detail and is limited to smaller scenes, because the GPU looks at every meshlet of every copy. There a `LODErrorPixels` of zero draws the finest level.
 
-The mesh shows the texture maps of its material: color, normal, roughness, metalness, occlusion, the packed map of the last three, and glow. That needs `mesh.UVs`, two floats per vertex. `mesh.Tangents`, four floats per vertex, are optional: without them a normal map follows the UVs of each triangle. Leave the UVs out if the material has no maps. A mesh with UVs may keep more triangles, so that a texture doesn't slide over it as the detail changes. The whole mesh has one material. Height maps, transparency and the maps of effects such as clearcoat and sheen are not drawn on it, and neither are the maps on a `meshlet.WriteDAG` asset.
+The mesh shows the texture maps of its materials: color, normal, roughness, metalness, occlusion, the packed map of the last three, and glow. That needs `mesh.UVs`, two floats per vertex. `mesh.Tangents`, four floats per vertex, are optional: without them a normal map follows the UVs of each triangle. Leave the UVs out if no material has maps. A mesh with UVs may keep more triangles, so that a texture doesn't slide over it as the detail changes. So may one whose materials change every few triangles, because a point where three or more of them meet stays where it is. With tens of thousands of such points, `WriteHierarchy` refuses the mesh. Paint such a pattern with a texture instead.
+
+Up to 63 materials of a mesh can have maps, or 59 in a picture of 8,192 by 4,320 pixels on a device that allows no more than 128 MB in one buffer. The ones after that show their color. All of them are drawn opaque and from the front only. Shaders, CSS variables, height maps and the maps of effects such as clearcoat and sheen have no effect on the mesh, and a `meshlet.WriteDAG` asset shows no maps at all.
 
 Keep ordinary geometry in the scene for devices that use forward rendering, and to have something to show until the first part of the file arrives.
 

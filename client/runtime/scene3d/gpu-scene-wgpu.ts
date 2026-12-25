@@ -2328,8 +2328,9 @@ function gpuSceneDAGBounds(view: DataView, start: number, count: number, indices
     const triangles = view.getUint16(at + 28, true), vertices = view.getUint16(at + 30, true);
     const error = view.getFloat32(at + 32, true), parent = view.getFloat32(at + 36, true);
     if (!Number.isFinite(x + y + z + r) || r < 0 || first !== next || !triangles || triangles > 124 ||
-        !vertices || vertices > 64 || !(error >= 0 && error < parent && Number.isFinite(parent)) ||
-        view.getUint32(at + 40, true) >= materials) throw new Error("Invalid meshlet descriptor " + i);
+        !vertices || vertices > 64 || !(error >= 0 && error < parent && Number.isFinite(parent))) throw new Error("Invalid meshlet descriptor " + i);
+    const material = view.getUint32(at + 40, true);
+    if (material >= materials) throw new Error("A meshlet's material " + material + " is missing: the scene has " + materials);
     next += 3 * triangles;
     minX = Math.min(minX, x - r); minY = Math.min(minY, y - r); minZ = Math.min(minZ, z - r);
     maxX = Math.max(maxX, x + r); maxY = Math.max(maxY, y + r); maxZ = Math.max(maxZ, z + r);
@@ -2423,23 +2424,27 @@ function gpuScenePlaceInstances(input: GPUSceneUploadInput, placements?: ArrayLi
 
 // The asset with the values that the materials of the palette have now. It stays
 // the same object while they do, and keeps its geometry and instances anyway.
-function gpuSceneRepaintDAG(input: GPUSceneUploadInput, palette?: any[]): GPUSceneUploadInput {
-  if (!palette || palette.length < input.materials.length) return input;
-  const materials = palette.map(gpuSceneToMaterial);
+// last are the materials that it had until now. What a shorter list lacks stays
+// as it was there, because clusters may name it. Unless the scene has named the
+// materials for the asset, a shorter palette has lost some of the scene's
+// objects, so its numbers may mean others and nothing changes.
+function gpuSceneRepaintDAG(input: GPUSceneUploadInput, palette?: any[], named = false, last = input.materials): GPUSceneUploadInput {
+  const keep = !palette || !named && palette.length < last.length;
+  const materials = keep ? last : [...palette.map(gpuSceneToMaterial), ...last.slice(palette.length)];
   return gpuSceneHashMaterials(materials) === gpuSceneHashMaterials(input.materials) ? input : { ...input, materials };
 }
 
 // Allocate the exact uncompressed payload once, as soon as the header has
 // arrived. The transfer may be compressed or have no Content-Length header.
 // onPage gets a hierarchy asset each time that more of it can be drawn.
-async function gpuSceneFetchDAG(path: string, materialInputs: any[], limits: any, signal: AbortSignal, onPage?: (input: GPUSceneUploadInput) => void, cacheBytes?: number): Promise<GPUSceneUploadInput> {
+async function gpuSceneFetchDAG(path: string, materialInputs: any[] | undefined, limits: any, signal: AbortSignal, onPage?: (input: GPUSceneUploadInput) => void, cacheBytes?: number): Promise<GPUSceneUploadInput> {
   const url = new URL(path, window.location.href);
   if (url.origin !== window.location.origin || !/^https?:$/.test(url.protocol) || url.username || url.password)
     throw new Error("Meshlet assets require a same-origin HTTP URL");
   const response = await fetch(url, { signal, mode: "same-origin", redirect: "error" });
   if (!response.ok || !response.body) throw new Error("Meshlet request failed " + response.status);
   const reader = response.body.getReader();
-  const materials: GPUSceneMaterialInput[] = materialInputs?.length ? materialInputs.map(gpuSceneToMaterial) : [{}];
+  const materials: GPUSceneMaterialInput[] = materialInputs ? materialInputs.map(gpuSceneToMaterial) : [{}];
   // The longest header. No valid asset is shorter.
   let bytes = new Uint8Array(48), pos = 0, complete = false, paged: any = null;
   try {

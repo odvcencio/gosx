@@ -1,6 +1,7 @@
 package meshlet
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -11,7 +12,8 @@ import (
 // cut crosses the fewest points. The pieces come out compact, so their bounds
 // are small and hidden ones are easy to cull, and none is a scrap left behind
 // by its neighbours. point maps a vertex to the first one at its position:
-// halves that only meet at a texture seam are still neighbours.
+// halves that only meet at a texture seam are still neighbours. A meshlet has
+// one material, so each material is cut on its own.
 func splitMesh(mesh Mesh, point []uint32, opts Options) []Meshlet {
 	s := &splitter{mesh: mesh, point: point, opts: opts}
 	count := mesh.TriangleCount()
@@ -25,7 +27,16 @@ func splitMesh(mesh Mesh, point []uint32, opts Options) []Meshlet {
 			}
 		}
 	}
-	out := s.split(tris)
+	out := make([]Meshlet, 0, count/opts.MaxTriangles+1)
+	if len(mesh.Materials) > 0 {
+		slices.SortStableFunc(tris, func(a, b int32) int { return cmp.Compare(mesh.Materials[a], mesh.Materials[b]) })
+	}
+	for from, to := 0, 0; from < count; from = to {
+		for to < count && mesh.material(int(tris[to])) == mesh.material(int(tris[from])) {
+			to++
+		}
+		out = append(out, s.split(tris[from:to])...)
+	}
 	var vertices, triangles uint32
 	for i := range out {
 		out[i].ID, out[i].VertexOffset, out[i].IndexOffset = uint32(i), vertices, triangles*3
@@ -46,6 +57,9 @@ func checkMesh(mesh Mesh) error {
 		if int(v) >= mesh.VertexCount() {
 			return fmt.Errorf("meshlet: index[%d]=%d out of range [0,%d)", i, v, mesh.VertexCount())
 		}
+	}
+	if len(mesh.Materials) > 0 && len(mesh.Materials) != mesh.TriangleCount() {
+		return fmt.Errorf("meshlet: %d materials for %d triangles", len(mesh.Materials), mesh.TriangleCount())
 	}
 	return nil
 }
@@ -302,6 +316,6 @@ func (s *splitter) meshlet(tris []int32) (Meshlet, bool) {
 		Vertices: vertices, VertexCount: uint32(len(vertices)),
 		Indices: indices, TriangleCount: uint32(len(tris)),
 		Bounds: bounds, Cone: computeMeshletCone(s.mesh.Positions, vertices, indices, bounds.Center),
-		MaterialID: s.mesh.MaterialID, ParentError: math.MaxFloat32,
+		MaterialID: s.mesh.material(int(tris[0])), ParentError: math.MaxFloat32,
 	}, true
 }

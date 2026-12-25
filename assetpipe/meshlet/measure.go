@@ -11,7 +11,6 @@ type original struct {
 	pos     [][3]float64
 	normal  [][3]float64
 	uv      [][2]float64 // nil if the texture doesn't count
-	unit    float64      // average length of a unit of UV
 	area    []float64    // of the triangle around the sample; 0 at a vertex
 	part    []int32      // the part of the mesh that the sample is on
 	surface *surface
@@ -19,21 +18,21 @@ type original struct {
 	held    [][]int32 // the samples that each cluster stands for
 }
 
-func newOriginal(mesh Mesh, point []uint32, finest []Meshlet, uvUnit float64) *original {
+func newOriginal(mesh Mesh, point []uint32, finest []Meshlet, look *materials) *original {
 	points := mesh.VertexCount()
 	size := points + mesh.TriangleCount()
-	o := &original{pos: make([][3]float64, points, size), normal: make([][3]float64, points, size), unit: uvUnit, area: make([]float64, points, size), part: make([]int32, points, size), around: make([]int32, points), held: make([][]int32, len(finest))}
+	o := &original{pos: make([][3]float64, points, size), normal: make([][3]float64, points, size), area: make([]float64, points, size), part: make([]int32, points, size), around: make([]int32, points), held: make([][]int32, len(finest))}
 	for v := range points {
 		o.pos[v] = [3]float64{float64(mesh.Positions[v*3]), float64(mesh.Positions[v*3+1]), float64(mesh.Positions[v*3+2])}
 		o.normal[v] = unitVector([3]float64{float64(mesh.Normals[v*3]), float64(mesh.Normals[v*3+1]), float64(mesh.Normals[v*3+2])})
 	}
-	if uvUnit > 0 {
+	if look.textured() {
 		o.uv = make([][2]float64, points, size)
 		for v := range points {
 			o.uv[v] = [2]float64{float64(mesh.UVs[v*2]), float64(mesh.UVs[v*2+1])}
 		}
 	}
-	o.surface = newSurface(o.pos, o.normal, o.uv, finest, uvUnit)
+	o.surface = newSurface(o.pos, o.normal, o.uv, finest, look)
 	o.surface.part = findParts(o.surface, point)
 	taken := make([]bool, points)
 	for t, tri := range o.surface.tris {
@@ -60,13 +59,15 @@ func newOriginal(mesh Mesh, point []uint32, finest []Meshlet, uvUnit float64) *o
 }
 
 // findParts numbers the parts of a surface, and returns the part of each
-// triangle. Two triangles are on one part if they share an edge and their
-// texture goes on across it, without a seam and without a turn back.
+// triangle. Two triangles are on one part if they share an edge and look the
+// same across it: they have one material, and its texture goes on without a seam
+// and without a turn back.
 func findParts(s *surface, point []uint32) []int32 {
-	// Vertices with the same place and texture are one corner, named by one of them.
+	// Vertices with the same place and look are one corner, named by one of them.
 	type corner struct {
-		point uint32
-		uv    [2]float64
+		point    uint32
+		material int32
+		uv       [2]float64
 	}
 	shared := make([]bool, len(point))
 	for v, p := range point {
@@ -80,7 +81,7 @@ func findParts(s *surface, point []uint32) []int32 {
 		if !shared[p] {
 			continue
 		}
-		c := corner{point: p}
+		c := corner{point: p, material: s.look.at(uint32(v))}
 		if s.uv != nil {
 			c.uv = s.uv[v]
 		}
@@ -156,7 +157,7 @@ func (o *original) measure(clusters []uint32, meshlets []Meshlet, least float64)
 	for _, id := range clusters {
 		on = append(on, o.held[id]...)
 	}
-	near := newSurface(o.pos, o.normal, o.uv, meshlets, o.unit)
+	near := newSurface(o.pos, o.normal, o.uv, meshlets, o.surface.look)
 	first := o.nameParts(near)
 	// From the mesh to the meshlets, this finds what is missing. A sample looks
 	// for its own part, because a poster is gone also if the wall behind it is
@@ -166,7 +167,7 @@ func (o *original) measure(clusters []uint32, meshlets []Meshlet, least float64)
 	for _, d := range inChunks(len(on), 4096, func(from, to int) (far float64) {
 		var last int32
 		for k, i := range on[from:to] {
-			q := query{p: o.pos[i], part: -1}
+			q := query{p: o.pos[i], part: -1, material: -1}
 			if at, ok := first[o.part[i]]; ok {
 				// At a hard edge, two triangles are as near as each other, and one
 				// of them is lit in the right way.
@@ -210,14 +211,12 @@ func (o *original) measure(clusters []uint32, meshlets []Meshlet, least float64)
 			samples := row[start[t]:start[t+1]]
 			steps := 2 * max(2, int(math.Sqrt(float64(len(samples)))/3))
 			eachPlace(steps, func(w [3]float64) {
-				q := query{part: -1, texture: o.uv != nil, enough: far}
+				q := query{part: -1, material: near.look.at(near.tris[t][0]), texture: o.uv != nil, enough: far}
 				q.p, q.uv = o.surface.at(near.tris[t], w)
 				if near.size[t] > 0 {
 					q.light, q.size = near.normalAt(&near.tris[t], w), near.size[t]
 				}
-				if i, ok := o.closest(samples, &q.p); ok {
-					last = o.triangle(i)
-				}
+				last = o.begin(samples, &q, last)
 				var d float64
 				d, last = o.surface.nearest(&q, last)
 				far = max(far, d)
@@ -230,17 +229,25 @@ func (o *original) measure(clusters []uint32, meshlets []Meshlet, least float64)
 	return far, o.share(on, nearest, dist, near, meshlets)
 }
 
-// closest is the sample that is closest to a point.
-func (o *original) closest(samples []int32, p *[3]float64) (best int32, ok bool) {
-	least := math.Inf(1)
+// begin is the triangle at the sample that is closest to the query's point, or
+// last if that one has another material. A search that begins on the wrong
+// material has nothing to compare with and looks at far too many triangles.
+func (o *original) begin(samples []int32, q *query, last int32) int32 {
+	least, best := math.Inf(1), int32(-1)
 	for _, i := range samples {
 		at := &o.pos[i]
-		d := [3]float64{at[0] - p[0], at[1] - p[1], at[2] - p[2]}
+		d := [3]float64{at[0] - q.p[0], at[1] - q.p[1], at[2] - q.p[2]}
 		if away := dot3(d, d); away < least {
-			least, best, ok = away, i, true
+			least, best = away, i
 		}
 	}
-	return best, ok
+	if best < 0 {
+		return last
+	}
+	if t := o.triangle(best); q.material < 0 || o.surface.material(t) == q.material {
+		return t
+	}
+	return last
 }
 
 // triangle is one of the mesh's triangles that has the sample.
@@ -259,7 +266,7 @@ func (o *original) nameParts(near *surface) map[int32]int32 {
 	for t, tri := range near.tris {
 		part := o.part[tri[0]]
 		if o.part[tri[1]] != part || o.part[tri[2]] != part {
-			q := query{part: -1, texture: o.uv != nil}
+			q := query{part: -1, material: near.look.at(tri[0]), texture: o.uv != nil}
 			q.p, q.uv = o.surface.at(tri, [3]float64{1. / 3, 1. / 3, 1. / 3})
 			_, at := o.surface.nearest(&q, o.around[tri[0]])
 			part = o.surface.part[at]
@@ -306,7 +313,8 @@ func (o *original) lost(on []int32, near *surface, nearest []int32, first map[in
 		if away >= size {
 			break
 		}
-		q := query{p: o.pos[on[k]], part: -1, enough: away}
+		// A part has the number of one of its triangles.
+		q := query{p: o.pos[on[k]], part: -1, material: o.surface.material(o.part[on[k]]), enough: away}
 		if o.uv != nil {
 			q.uv, q.texture = o.uv[on[k]], true
 		}
@@ -382,6 +390,7 @@ type surface struct {
 	lo, hi [][3]float64 // the box of each triangle
 	owner  []int32      // the meshlet of each triangle
 	part   []int32      // the part of the mesh that each triangle is on
+	look   *materials
 	boxes  []surfaceBox
 }
 
@@ -394,8 +403,8 @@ type surfaceBox struct {
 	first, count int32
 }
 
-func newSurface(pos, normal [][3]float64, uv [][2]float64, meshlets []Meshlet, uvUnit float64) *surface {
-	s := &surface{pos: pos, normal: normal, uv: uv}
+func newSurface(pos, normal [][3]float64, uv [][2]float64, meshlets []Meshlet, look *materials) *surface {
+	s := &surface{pos: pos, normal: normal, uv: uv, look: look}
 	for i, m := range meshlets {
 		for t := range int(m.TriangleCount) {
 			s.tris = append(s.tris, [3]uint32{m.Vertices[m.Indices[t*3]], m.Vertices[m.Indices[t*3+1]], m.Vertices[m.Indices[t*3+2]]})
@@ -412,11 +421,14 @@ func newSurface(pos, normal [][3]float64, uv [][2]float64, meshlets []Meshlet, u
 		}
 	}
 	if uv != nil {
-		s.addTexture(uvUnit)
+		s.addTexture()
 	}
 	s.split(0, len(s.tris))
 	return s
 }
+
+// material is the number of triangle t's material.
+func (s *surface) material(t int32) int32 { return s.look.at(s.tris[t][0]) }
 
 func (s *surface) corners(t int32) [3][3]float64 {
 	tri := &s.tris[t]
@@ -501,10 +513,10 @@ func (s *surface) split(from, to int) {
 // surface, which pulls the place to the second.
 const texturePull = 3
 
-func (s *surface) addTexture(uvUnit float64) {
+func (s *surface) addTexture() {
 	s.unit = make([]float64, len(s.tris))
-	widest := maxSlideStretch * uvUnit
 	for t, tri := range s.tris {
+		widest := maxSlideStretch * s.look.unit[s.look.at(tri[0])]
 		// The longest that a unit of UV gets on the triangle, in any direction.
 		c, a, b := s.corners(int32(t)), s.uv[tri[1]], s.uv[tri[2]]
 		for k := range 2 {
@@ -527,21 +539,27 @@ func (s *surface) addTexture(uvUnit float64) {
 
 // query asks for the place on a surface that is nearest to a point.
 type query struct {
-	p       [3]float64
-	uv      [2]float64
-	texture bool       // whether the place should have this uv
-	part    int32      // look only at this part of the mesh, unless it is -1
-	light   [3]float64 // the normal that the place should have; zero for any
-	size    float64    // the square of the size that is lit with it; 0 for the triangle's own
-	enough  float64    // a place that is no farther away ends the search
+	p        [3]float64
+	uv       [2]float64
+	texture  bool       // whether the place should have this uv
+	part     int32      // look only at this part of the mesh, unless it is -1
+	material int32      // look only at triangles of this material, unless it is -1
+	light    [3]float64 // the normal that the place should have; zero for any
+	size     float64    // the square of the size that is lit with it; 0 for the triangle's own
+	enough   float64    // a place that is no farther away ends the search
 }
 
 // nearest is how far the point is from its place on the surface, and the triangle
 // of that place. The distance also covers how far off the texture and the light
-// are there, if the query has them. The search begins at triangle last, which must be on the part,
-// so points that follow each other should be neighbours.
+// are there, if the query has them. It is infinite if no triangle has the
+// material. The search begins at triangle last, which must be on the part, so
+// points that follow each other should be neighbours.
 func (s *surface) nearest(q *query, last int32) (float64, int32) {
-	best, dist := s.from2(q, last, math.Inf(1))
+	filter := q.material >= 0 && s.look.several()
+	best, dist := math.Inf(1), math.Inf(1)
+	if !filter || s.material(last) == q.material {
+		best, dist = s.from2(q, last, best)
+	}
 	type visit struct {
 		box int32
 		at  float64
@@ -565,7 +583,7 @@ func (s *surface) nearest(q *query, last int32) (float64, int32) {
 			continue
 		}
 		for t := box.first; t < box.first+box.count; t++ {
-			if q.part >= 0 && s.part[t] != q.part {
+			if q.part >= 0 && s.part[t] != q.part || filter && s.material(t) != q.material {
 				continue
 			}
 			// Rounding must not cost a triangle that is as near as the best.
