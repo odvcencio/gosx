@@ -6,8 +6,8 @@
 // asked for longest when the memory is full.
 //
 // A page is open while the walk may use it: once it is on the GPU, and so are
-// the pages with the coarser clusters that it replaces. The first page is
-// always there, so the whole mesh can be drawn whatever else is missing.
+// the pages with the coarser clusters that it replaces. The pages with the
+// coarsest are always there, so the whole mesh can be drawn whatever else is missing.
 import { ResidentPages } from "./residency.ts";
 import { NOTE_AGAIN, NOTE_LOST, NOTE_REDRAW } from "./cluster-hierarchy-wgpu.mts";
 import { PAGED_VERTEX_BYTES, pageIndices } from "./cluster-pages-wgpu.mts";
@@ -82,8 +82,8 @@ export class ClusterPages {
     const bytes = this.#pageBytes = data.roomVertices * PAGED_VERTEX_BYTES + data.roomIndices * 4;
     const loads = data.ranged ? PAGE_LOADS : PAGE_READS;
     this.#pages = new ResidentPages<number>({
-      // Slot 0 is the first page's.
-      maxResidentBytes: Math.max(1, data.slots - 1) * bytes, maxUploadBytesPerFrame: Math.max(PAGE_FRAME_BYTES, bytes),
+      // The first slots are for the pages that are always there.
+      maxResidentBytes: Math.max(1, data.slots - data.base) * bytes, maxUploadBytesPerFrame: Math.max(PAGE_FRAME_BYTES, bytes),
       maxConcurrentLoads: loads, maxRequestsPerFrame: loads,
       load: async (page, signal) => (data.loaded[page] || await data.fetchPage!(page, signal)).buffer as ArrayBuffer,
       upload: (page, geometry) => this.#put(page, geometry),
@@ -91,17 +91,19 @@ export class ClusterPages {
       onChange: () => { if (!this.#dead) data.changed?.(); },
       onError: (page, err) => this.#retry(page, err),
     });
-    for (let slot = data.slots - 1; slot > 0; slot--) this.#free.push(slot);
-    this.#send(0, 0, data.loaded[0]!.buffer as ArrayBuffer);
-    this.#setOpen(0);
+    for (let slot = data.slots - 1; slot >= data.base; slot--) this.#free.push(slot);
+    for (let page = 0; page < data.base; page++) {
+      this.#send(page, page, data.loaded[page]!.buffer as ArrayBuffer);
+      this.#setOpen(page);
+    }
   }
 
   // frame goes before the walk of each frame. watch says to read the notes back
   // even if all pages are there.
   frame(watch = false): void {
-    const { feedback, loaded, slots } = this.data;
+    const { feedback, loaded, slots, base } = this.data;
     // Until something has asked for pages, take them in the order of the file.
-    if (!this.#asked) this.#wanted = Array.from({ length: Math.min(loaded.length, slots) - 1 }, (_, i) => i + 1);
+    if (!this.#asked) this.#wanted = Array.from({ length: Math.min(loaded.length, slots) - base }, (_, i) => i + base);
     this.#load();
     // The frame's commands have gone to the GPU when this task ends.
     if (feedback || watch) void Promise.resolve().then(() => this.#read()).catch((err) => { if (!this.#dead) console.warn("Scene3D page feedback failed", err); });
@@ -184,25 +186,25 @@ export class ClusterPages {
   // ones that are there stay, or two would take turns in the last place. What
   // only shadows need goes last: some of them may be out of sight by now.
   #want(notes: Uint32Array): void {
-    const { pages, loaded, fetchPage, slots } = this.data;
+    const { pages, loaded, fetchPage, slots, base } = this.data;
     const asked: number[] = [], shadows = notes.subarray(pages.length);
-    for (let i = 1; i < shadows.length; i++) if ((notes[i] || shadows[i]) && (fetchPage || loaded[i])) asked.push(i);
+    for (let i = base; i < shadows.length; i++) if ((notes[i] || shadows[i]) && (fetchPage || loaded[i])) asked.push(i);
     if (!asked.length && !this.#asked) return;
     const missed = (i: number) => notes[i] || shadows[i]!;
     const rank = (i: number) => (notes[i] ? 64 : 0) + 2 * Math.floor(Math.log2(missed(i))) + (this.#slot[i]! >= 0 ? 1 : 0);
     asked.sort((a, b) => rank(b) - rank(a) || missed(b) - missed(a) || a - b);
     const list = new Set<number>();
     const add = (i: number) => {
-      if (!i || list.has(i)) return;
+      if (i < base || list.has(i)) return;
       pages[i]!.needs.forEach(add);
       list.add(i);
     };
     for (const i of asked) {
-      if (list.size >= slots - 1) break;
+      if (list.size >= slots - base) break;
       add(i);
     }
     this.#asked = true;
-    this.#wanted = [...list].slice(0, slots - 1);
+    this.#wanted = [...list].slice(0, slots - base);
   }
 
   #retry(page: number, err: unknown): void {

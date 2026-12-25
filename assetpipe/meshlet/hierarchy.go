@@ -21,7 +21,13 @@ const (
 	HierarchyPageVertices = 2048
 	HierarchyPageIndices  = 11264
 
-	hierarchyVersion   uint32 = 3
+	hierarchyVersion uint32 = 3
+	// What a file needs from its reader beyond the version. A page refuses a file
+	// that needs something it doesn't know. Whatever would show the wrong picture
+	// on an older page must have a number here.
+	hierarchyNeedsFlatNormals uint32 = 1 << 0 // flatNormal
+	hierarchyNeedsFirstPages  uint32 = 1 << 1 // the coarsest clusters are in several pages
+
 	hierarchyLeaf      uint32 = 1 << 31
 	hierarchyNotLoaded uint32 = 1 << 31
 	hierarchyPageBytes        = 16
@@ -70,6 +76,8 @@ type PackedHierarchy struct {
 	Sources []uint32
 	Pages   []HierarchyPage
 	Bounds  Bounds
+
+	needs uint32
 }
 
 // PackHierarchy orders a DAG's clusters and builds the tree over them.
@@ -87,11 +95,13 @@ func PackHierarchy(dag DAGResult) (PackedHierarchy, error) {
 		out.Order = append(out.Order, clusters...)
 	}
 	// The coarsest clusters have no parent to replace them.
-	roots := make([]Bounds, len(dag.RootIDs))
-	for i, id := range dag.RootIDs {
-		roots[i] = dag.Nodes[id].LODBounds
+	for _, roots := range rootLeaves(dag) {
+		bounds := make([]Bounds, len(roots))
+		for i, id := range roots {
+			bounds[i] = dag.Nodes[id].LODBounds
+		}
+		addLeaf(dag.LevelCount, roots, enclose(bounds), math.MaxFloat32)
 	}
-	addLeaf(dag.LevelCount, dag.RootIDs, enclose(roots), math.MaxFloat32)
 	for _, g := range loadOrder(dag.Groups) {
 		addLeaf(int(g.Level), g.ChildClusterIDs, g.Bounds, g.Error)
 	}
@@ -123,7 +133,7 @@ func PackHierarchy(dag DAGResult) (PackedHierarchy, error) {
 	if out.PackedGPUBuffers, err = PackDAG(ordered); err != nil {
 		return PackedHierarchy{}, err
 	}
-	packMapVertices(out.VertexPool, dag)
+	packVertices(out.VertexPool, dag)
 	out.LODBounds = make([]byte, len(ordered.Nodes)*16)
 	for i, n := range ordered.Nodes {
 		putSphere(out.LODBounds[i*16:], n.LODBounds)
@@ -132,6 +142,9 @@ func PackHierarchy(dag DAGResult) (PackedHierarchy, error) {
 	pageOf, err := out.cutPages(byLevel)
 	if err != nil {
 		return PackedHierarchy{}, err
+	}
+	if out.hasFlatNormals() {
+		out.needs |= hierarchyNeedsFlatNormals
 	}
 
 	// A tree for each level, then one over their tops, so that a view which
@@ -170,6 +183,9 @@ func PackHierarchy(dag DAGResult) (PackedHierarchy, error) {
 	for i := range out.Nodes {
 		if n := &out.Nodes[i]; n.Leaf {
 			n.Page = pageOf[n.First]
+			if n.Page > 0 && n.MaxParentError >= math.MaxFloat32 {
+				out.needs |= hierarchyNeedsFirstPages
+			}
 			for c := n.First; c < n.First+n.Count; c++ {
 				leafOf[c] = uint32(i)
 			}
@@ -184,15 +200,29 @@ func PackHierarchy(dag DAGResult) (PackedHierarchy, error) {
 	return out, nil
 }
 
-// packMapVertices writes what a material's maps need over two words that no
-// shader reads, the color and the material: the UVs as full floats, because half
-// floats miss texels of a map with more than 2048 across. A mesh without
-// tangents gets zeros for them, and the shader takes them from its triangles.
-func packMapVertices(vertices []byte, dag DAGResult) {
+// flatNormal stands for a normal of zero: the shader takes the triangle's own.
+// No direction packs to it.
+const flatNormal uint32 = 0x80008000
+
+func packNormal(x, y, z float32) uint32 {
+	if x == 0 && y == 0 && z == 0 {
+		return flatNormal
+	}
+	return packOctNormalU32(x, y, z)
+}
+
+// packVertices writes what a material's maps need over two words that no shader
+// reads, the color and the material: the UVs as full floats, because half floats
+// miss texels of a map with more than 2048 across. A mesh without tangents gets
+// zeros for them, and the shader takes them from its triangles.
+func packVertices(vertices []byte, dag DAGResult) {
 	n := len(vertices) / GPUVertexStrideBytes
 	put := binary.LittleEndian.PutUint32
 	for v := range n {
 		words := vertices[v*GPUVertexStrideBytes:][:GPUVertexStrideBytes]
+		if len(dag.Normals) >= n*3 {
+			put(words[12:], packNormal(dag.Normals[v*3], dag.Normals[v*3+1], dag.Normals[v*3+2]))
+		}
 		if len(dag.Tangents) < n*4 {
 			put(words[20:], 0)
 		}
@@ -203,6 +233,44 @@ func packMapVertices(vertices []byte, dag DAGResult) {
 		put(words[24:], math.Float32bits(uv[0]))
 		put(words[28:], math.Float32bits(uv[1]))
 	}
+}
+
+// hasFlatNormals reports whether a vertex that a page uses has a normal of zero.
+func (p *PackedHierarchy) hasFlatNormals() bool {
+	return slices.ContainsFunc(p.Pages, func(page HierarchyPage) bool {
+		return slices.ContainsFunc(page.Vertices, func(v uint32) bool {
+			return binary.LittleEndian.Uint32(p.VertexPool[v*GPUVertexStrideBytes+12:]) == flatNormal
+		})
+	})
+}
+
+// rootLeaves groups the coarsest clusters. They are one leaf if a page has room
+// for them all. A mesh of many separate pieces has more, and then neighbours
+// share a leaf.
+func rootLeaves(dag DAGResult) [][]uint32 {
+	vertices, indices := map[uint32]bool{}, 0
+	trees := make([]hierarchyTree, len(dag.RootIDs))
+	for i, id := range dag.RootIDs {
+		m := &dag.Nodes[id].Meshlet
+		for _, v := range m.Vertices {
+			vertices[v] = true
+		}
+		indices += 3 * int(m.TriangleCount)
+		trees[i].node = HierarchyNode{Bounds: dag.Nodes[id].LODBounds, First: id}
+	}
+	if len(vertices) <= HierarchyPageVertices && indices <= HierarchyPageIndices {
+		return [][]uint32{dag.RootIDs}
+	}
+	spatialOrder(trees)
+	var out [][]uint32
+	for group := range slices.Chunk(trees, 16) {
+		ids := make([]uint32, len(group))
+		for i, t := range group {
+			ids[i] = t.node.First
+		}
+		out = append(out, ids)
+	}
+	return out
 }
 
 // loadOrder puts coarse groups first, and neighbours next to each other.
@@ -353,8 +421,12 @@ func putSphere(dst []byte, b Bounds) {
 // WriteHierarchy writes a GSD3 asset for Scene3D: a 48-byte header, then the
 // clusters, the bounds of each cluster's own error, the tree, the leaf that each
 // cluster was simplified from, a list of pages, and the geometry of each page.
-// The coarsest page comes first, so a reader can draw the whole mesh from the
-// start of the file and sharpen it as the rest arrives.
+// The coarsest clusters come first, in one page or a few, so a reader can draw the
+// whole mesh from the start of the file and sharpen it as the rest arrives.
+//
+// The header's tenth word says what the file needs from its reader. Its last two
+// words are zero. A later version may put there, or after the last page, what an
+// older page can do without: every page ignores both.
 //
 // The file says that nothing has loaded: the leaves are marked, and each cluster
 // has no error of its own, so that it is drawn until its finer version is there.
@@ -374,7 +446,7 @@ func WriteHierarchy(w io.Writer, dag DAGResult) error {
 	}
 	header := make([]byte, HierarchyHeaderBytes)
 	copy(header, "GSD3")
-	for i, v := range []uint32{hierarchyVersion, p.MeshletCount, p.IndexCount, uint32(len(p.Nodes)), uint32(p.Depth), uint32(len(p.Pages)), uint32(roomVertices), uint32(roomIndices)} {
+	for i, v := range []uint32{hierarchyVersion, p.MeshletCount, p.IndexCount, uint32(len(p.Nodes)), uint32(p.Depth), uint32(len(p.Pages)), uint32(roomVertices), uint32(roomIndices), p.needs} {
 		put(header[4+i*4:], v)
 	}
 	clusters := slices.Clone(p.MeshletDescs)

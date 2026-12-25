@@ -446,6 +446,8 @@ interface VisBufferController {
       "    n.y += select(t, -t, n.y >= 0.0);",
       "    return normalize(n);",
       "}",
+      // Go writes this value for a normal of zero: each triangle is lit on its own.
+      "fn vertexNormal(packed: u32, face: vec3f) -> vec3f { return select(decodeOctNormal(packed), face, packed == 0x80008000u); }",
       "fn decodeTangent(packed: u32) -> vec4f {",
       "    return vec4f(",
       "        f32(i32(packed << 24u) >> 24u) / 127.0,",
@@ -563,9 +565,10 @@ interface VisBufferController {
       "    let bary = computeBarycentrics(c0, c1, c2, pixelNdc, invDim);",
       "    let worldPos = wp0 * bary.lambda.x + wp1 * bary.lambda.y + wp2 * bary.lambda.z;",
       "    let normalMatrix = mat3x3f(cross(model[1].xyz, model[2].xyz), cross(model[2].xyz, model[0].xyz), cross(model[0].xyz, model[1].xyz));",
-      "    let n0 = normalize(normalMatrix * decodeOctNormal(v0.octNormal));",
-      "    let n1 = normalize(normalMatrix * decodeOctNormal(v1.octNormal));",
-      "    let n2 = normalize(normalMatrix * decodeOctNormal(v2.octNormal));",
+      "    let face = cross(vec3f(v1.posX - v0.posX, v1.posY - v0.posY, v1.posZ - v0.posZ), vec3f(v2.posX - v0.posX, v2.posY - v0.posY, v2.posZ - v0.posZ));",
+      "    let n0 = normalize(normalMatrix * vertexNormal(v0.octNormal, face));",
+      "    let n1 = normalize(normalMatrix * vertexNormal(v1.octNormal, face));",
+      "    let n2 = normalize(normalMatrix * vertexNormal(v2.octNormal, face));",
       tex.normalLine,
       "    let t0 = decodeTangent(v0.tangentSnorm); let t1 = decodeTangent(v1.tangentSnorm); let t2 = decodeTangent(v2.tangentSnorm);",
       "    let tRaw = (model * vec4f(t0.xyz * bary.lambda.x + t1.xyz * bary.lambda.y + t2.xyz * bary.lambda.z, 0.0)).xyz;",
@@ -2270,7 +2273,7 @@ function visBufferOpenDAG(ctx: any, device: any, owner: object, url: string, api
     (input: any) => { if (asset.input !== input) show(input); },
     (err: any) => {
       if (asset.abort.signal.aborted) return;
-      asset.failure = String(err?.message || err);
+      visBufferReported.add(asset.failure = String(err?.message || err));
       console.warn("Scene3D meshlet load failed", asset.failure);
       show();
     },

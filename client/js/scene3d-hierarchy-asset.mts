@@ -1,5 +1,7 @@
 // Makes small GSD3 files for the tests of the cluster hierarchy.
 const LEAF = 0x80000000, CLOSED = 0x80000000;
+// The error of what has no coarser version, as Go writes it.
+const NEVER = 3.4028234663852886e38;
 
 // How many nodes each level of a tree has, down to the leaves. No node has more
 // than eight children.
@@ -15,8 +17,9 @@ export const add = (list: number[]) => list.reduce((sum, n) => sum + n, 0);
 // each entry of leaves, which says how many clusters it holds. Each leaf has a
 // page of its own. The clusters of a leaf were simplified from the next leaf,
 // or from the leaf that finer gives for the cluster, or none if that is 0. The
-// error is 1 / the number of the leaf.
-export function hierarchyAsset(leaves: number[], { finer, vertices = 3 }: { finer?: number[]; vertices?: number } = {}): Uint8Array {
+// error is 1 / the number of the leaf. The first base leaves have no coarser
+// version.
+export function hierarchyAsset(leaves: number[], { finer, vertices = 3, base = 1 }: { finer?: number[]; vertices?: number; base?: number } = {}): Uint8Array {
   const levels = treeLevels(leaves.length), inner = add(levels.slice(0, -1));
   const clusters = add(leaves), nodes = inner + leaves.length;
   const parts = layoutOf(clusters, nodes, leaves.length);
@@ -31,12 +34,12 @@ export function hierarchyAsset(leaves: number[], { finer, vertices = 3 }: { fine
     [first, count, page].forEach((word, k) => d.setUint32(at + 20 + k * 4, word >>> 0, true));
   };
   for (let i = 0, child = 1, level = 0; level < levels.length - 1; level++) {
-    for (let left = levels[level + 1]!; left > 0; left -= 8, child += 8) node(i++, child, Math.min(8, left), 3e38, 0);
+    for (let left = levels[level + 1]!; left > 0; left -= 8, child += 8) node(i++, child, Math.min(8, left), NEVER, 0);
     child = i + levels[level + 1]!;
   }
   let first = 0, page = parts.geometry;
   leaves.forEach((count, i) => {
-    const error = i ? 1 / i : 3e38;
+    const error = i < base ? NEVER : 1 / i;
     node(inner + i, first, LEAF | count, error, CLOSED | i);
     [first, count, vertices, count * 3].forEach((word, k) => d.setUint32(parts.pages + i * 16 + k * 4, word, true));
     for (let c = first; c < first + count; c++) {

@@ -46,6 +46,11 @@ test("damaged hierarchies are refused", () => {
   const word = (offset: number, value: number) => damaged((d) => d.setUint32(offset, value >>> 0, true));
   assert.doesNotThrow(damaged(() => {}));
   assert.throws(word(4, 1), /version 3/);
+  // A later format may need what this page doesn't know, and would show holes.
+  assert.throws(word(4, 4), /needs a newer GoSX than the page has \(version 4\)/);
+  assert.throws(word(36, 4), /needs a newer GoSX than the page has \(feature 0x4\)/);
+  assert.throws(word(36, 0x80000003), /needs a newer GoSX than the page has \(feature 0x80000000\)/);
+  assert.doesNotThrow(word(36, 3));
   assert.throws(word(20, 25), /dimensions/);
   assert.throws(word(20, 3), /tree mismatch/);
   // Each page alone would fit into a buffer, but not the two together.
@@ -55,6 +60,12 @@ test("damaged hierarchies are refused", () => {
   assert.throws(word(at.nodes + 64 + 24, LEAF + 4), /node 2/);
   assert.throws(word(at.nodes + 64 + 24, LEAF + 2), /tree mismatch/);
   assert.throws(damaged((d) => d.setFloat32(at.nodes + 12, NaN, true)), /node 0/);
+  assert.throws(damaged((d) => d.setFloat32(at.bounds + 3 * 16 + 4, NaN, true)), /bounds of cluster 3/);
+  // A leaf that has no coarser version, or a node above it, must never be left
+  // out for a small error. One that has must not be drawn together with it.
+  assert.throws(damaged((d) => d.setFloat32(at.nodes + 32 + 16, 0.5, true)), /node 1 has the wrong error/);
+  assert.throws(damaged((d) => d.setFloat32(at.nodes + 64 + 16, 3.4028234663852886e38, true)), /node 2 has the wrong error/);
+  assert.throws(damaged((d) => d.setFloat32(at.nodes + 16, 0.5, true)), /node 0 has a smaller error than node 1/);
   // Pages: one that is too big, one that skips a cluster, and wrong counts.
   assert.throws(word(28, 2), /page 0/);
   assert.throws(word(at.pages + 16, 3), /page 1/);
@@ -68,9 +79,32 @@ test("damaged hierarchies are refused", () => {
   assert.throws(damaged((d) => d.setFloat32(at.geometry, Infinity, true)), /position/);
   assert.throws(() => gpuScene.decodeDAG(hierarchyAsset([2, 3]).subarray(0, 40)), /Truncated/);
   assert.throws(() => gpuScene.decodeDAG(hierarchyAsset([2, 3]).slice(0, -4)), /Truncated/);
-  const long = new Uint8Array(hierarchyAsset([2, 3]).length + 4);
-  long.set(hierarchyAsset([2, 3]));
-  assert.throws(() => gpuScene.decodeDAG(long), /Excess/);
+});
+
+// The file with what a later GoSX may add for pages that know it: two words of
+// the header, and more after the last page.
+function extended(bytes: Uint8Array): Uint8Array {
+  const out = new Uint8Array(bytes.length + 5000).fill(0xff);
+  out.set(bytes);
+  return out.fill(0xff, 40, 48);
+}
+
+test("a page ignores what a file has for a later GoSX", async () => {
+  const { gpuScene, render, context } = loadVisBuffer(FILES);
+  const plain = gpuScene.decodeDAG(hierarchyAsset([2, 3])), long = gpuScene.decodeDAG(extended(hierarchyAsset([2, 3])));
+  const data = ({ hierarchy }: typeof plain) => JSON.stringify([hierarchy.pages, hierarchy.loaded.map((page: Uint8Array) => [...page]), [...hierarchy.tree], [...hierarchy.meshlets]]);
+  assert.equal(data(long), data(plain));
+
+  const warnings: string[] = [], owner = {};
+  serve(context, extended(hierarchyAsset([2, 3])));
+  context.console = { warn: (...words: unknown[]) => warnings.push(words.join(" ")) };
+  let rendered = false;
+  for (let i = 0; i < 100 && !rendered; i++) {
+    rendered = render({}, { dagURL: "/rock.gsd" }, { owner }).rendered as boolean;
+    await rest();
+  }
+  assert.equal(rendered, true);
+  assert.deepEqual(warnings, []);
 });
 
 // Lets everything that has been started finish.
@@ -176,10 +210,10 @@ test("a big asset reaches the GPU over several frames", async () => {
 });
 
 // family makes a mesh whose pages are the finer versions of one or two pages
-// that come before them, and tells which.
-function family(count: number, random: () => number) {
+// that come before them, and tells which. The first base pages have the coarsest.
+function family(count: number, random: () => number, base: number) {
   const children: number[][] = Array.from({ length: count }, () => []);
-  for (let page = 1; page < count; page++) {
+  for (let page = base; page < count; page++) {
     for (let i = 0; i < 1 + (page % 3 ? 0 : 1); i++) children[Math.floor(random() * page)]!.push(page);
   }
   const finer = children.map((c) => c.length ? c : [0]);
@@ -190,18 +224,19 @@ function randomNumbers(seed: number): () => number {
   return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 }
 
-test("whatever pages come and go, what is open can be drawn without holes", async () => {
-  const random = randomNumbers(7), count = 40, { leaves, finer } = family(count, random);
+for (const base of [1, 4]) test(`whatever pages come and go after the first ${base}, what is open can be drawn without holes`, async () => {
+  const random = randomNumbers(7), count = 40, { leaves, finer } = family(count, random, base);
   const { gpuScene, render, calls } = loadVisBuffer(FILES);
-  const bytes = hierarchyAsset(leaves, { finer }), clusters = finer.length, inner = add(treeLevels(count).slice(0, -1));
+  const bytes = hierarchyAsset(leaves, { finer, base }), clusters = finer.length, inner = add(treeLevels(count).slice(0, -1));
   const at = layoutOf(clusters, inner + count, count);
-  // Room for eight pages, which arrive in any order.
-  const uploadInput = gpuScene.decodeDAG(bytes), { hierarchy } = uploadInput, pages = hierarchy.loaded.splice(1);
-  Object.assign(hierarchy, { slots: 8, feedback: true, changed: () => { asked++; }, fetchPage: async (page: number) => {
+  // Room for eight pages, or seven and the first ones, which arrive in any order.
+  const uploadInput = gpuScene.decodeDAG(bytes), { hierarchy } = uploadInput, pages = hierarchy.loaded.splice(base), room = base + 7;
+  assert.equal(hierarchy.base, base);
+  Object.assign(hierarchy, { slots: room, feedback: true, changed: () => { asked++; }, fetchPage: async (page: number) => {
     flying++;
     for (let wait = random() * 4; wait > 1; wait--) await rest();
     flying--;
-    return pages[page - 1];
+    return pages[page - base];
   } });
   const gpu: Record<string, Uint8Array> = {};
   let asked = 0, flying = 0;
@@ -221,7 +256,7 @@ test("whatever pages come and go, what is open can be drawn without holes", asyn
   const seen = new Set<string>();
   function check() {
     const isOpen = open(), meshlets = view("gosx-gpusecene-meshlets"), indices = view("gosx-gpusecene-index-pool"), slots = new Set<number>();
-    assert.ok(isOpen[0], "the first page is always there");
+    assert.ok(isOpen.slice(0, base).every(Boolean), "the first pages are always there");
     leaves.forEach((n, page) => {
       for (let c = firstOf(page); c < firstOf(page) + n; c++) {
         const child = finer[c]!;
@@ -238,12 +273,12 @@ test("whatever pages come and go, what is open can be drawn without holes", asyn
         }
       }
     });
-    assert.ok(slots.size <= 8);
+    assert.ok(slots.size <= room);
     seen.add(isOpen.map(Number).join(""));
   }
   await frames();
   for (let round = 0; round < 60; round++) {
-    calls.notes = Array.from({ length: count }, (_, page) => page && random() < 0.15 ? 1 + Math.floor(random() * 1000) : 0);
+    calls.notes = Array.from({ length: count }, (_, page) => page >= base && random() < 0.15 ? 1 + Math.floor(random() * 1000) : 0);
     await frames();
   }
   assert.ok(seen.size > 30, "only " + seen.size + " different states");
@@ -259,6 +294,45 @@ test("whatever pages come and go, what is open can be drawn without holes", asyn
     await frames();
     if (chain(page).size <= 8) assert.ok(open()[page], "page " + page + " did not open");
   }
+});
+
+test("a mesh of many pieces is drawn once all of its coarsest pages are there", async () => {
+  // Pages 0 to 2 have the coarsest clusters, and pages 3 to 11 finer versions.
+  const finer = [3, 4, 5, 6, 7, 8, 9, 10, 11, ...Array(9).fill(0)], leaves = [3, 3, 3, ...Array(9).fill(1)];
+  const bytes = hierarchyAsset(leaves, { finer, base: 3 }), at = layoutOf(18, add(treeLevels(12)), 12);
+  const { render, context, calls, gpuScene } = loadVisBuffer(FILES);
+  let more!: (value: Uint8Array) => void;
+  Object.assign(context, { URL, AbortController, location: { href: "https://example.test/", origin: "https://example.test" },
+    fetch: async () => new Response(new ReadableStream({ start(c) { more = (value) => c.enqueue(value); } })) });
+  const owner = {}, sizeOf = (clusters: number) => 96 + Math.ceil(clusters * 3 / 2) * 4;
+  let asked = 0, from = 0;
+  // read sends the file up to a page and returns the leaves that have opened.
+  const read = async (page: number) => {
+    const to = at.geometry + add(leaves.slice(0, page).map(sizeOf));
+    calls.bufferWrites.length = asked = 0;
+    more(bytes.slice(from, from = to));
+    await rest();
+    const news = asked > 0;
+    let rendered = false;
+    do {
+      asked = 0;
+      rendered = render({}, { dagURL: "/many.gsd", cacheBytes: 1 }, { owner, onDAGReady: () => { asked++; } }).rendered as boolean;
+      await rest();
+    } while (asked);
+    const opened = calls.bufferWrites.filter((w) => w.label === "gosx-hierarchy-tree" && w.data.length === 4).map((w) => new Uint32Array(w.data.buffer)[0]!);
+    return { news, rendered, opened: opened.filter((w) => w < CLOSED).sort((a, b) => a - b) };
+  };
+  render({}, { dagURL: "/many.gsd", cacheBytes: 1 }, { owner, onDAGReady: () => { asked++; } });
+  await rest();
+  assert.deepEqual(await read(1), { news: false, rendered: false, opened: [] });
+  assert.deepEqual(await read(2), { news: false, rendered: false, opened: [] }, "a third of the mesh is still missing");
+  assert.deepEqual(await read(3), { news: true, rendered: true, opened: [0, 1, 2] });
+  assert.deepEqual(await read(12), { news: true, rendered: true, opened: [3, 4, 5, 6, 7, 8, 9] }, "there is room for seven more");
+
+  // Seven more pages must fit into the GPU's largest buffer, 256 bytes each.
+  const decode = (pages: number) => () => gpuScene.decodeDAG(bytes.slice(), [{}], { maxStorageBufferBindingSize: pages * 256 });
+  assert.throws(decode(9), /dimensions/);
+  assert.doesNotThrow(decode(10));
 });
 
 test("the pages that the picture misses most are loaded, and stay while they are asked for", async () => {
@@ -297,7 +371,7 @@ test("the pages that the picture misses most are loaded, and stay while they are
 test("only the start of a big file is loaded, and then what the picture needs", async () => {
   const count = 120, leaves = [count - 1, ...Array(count - 1).fill(1)];
   const finer = [...Array.from({ length: count - 1 }, (_, i) => i + 1), ...Array(count - 1).fill(0)];
-  const bytes = hierarchyAsset(leaves, { finer, vertices: 2048 }), at = layoutOf(finer.length, add(treeLevels(count)), count);
+  const bytes = extended(hierarchyAsset(leaves, { finer, vertices: 2048 })), at = layoutOf(finer.length, add(treeLevels(count)), count);
   // Where page i is in the file: they all have as many vertices.
   const firstPage = 2048 * 32 + Math.ceil((count - 1) * 3 / 2) * 4, laterPage = 2048 * 32 + 8;
   const where = (i: number) => i ? at.geometry + firstPage + (i - 1) * laterPage : at.geometry;
@@ -749,6 +823,22 @@ test("an asset with a material that the scene lacks says which", async () => {
   for (let i = 0; i < 100 && !told; i++) await rest();
   assert.match(String(frame().reason), /A meshlet's material 2 is missing: the scene has 2/);
   assert.match(warnings.join("\n"), /A meshlet's material 2 is missing/);
+});
+
+test("a page says why it doesn't draw an asset from a newer GoSX", async () => {
+  const { render, context } = loadVisBuffer(FILES);
+  const bytes = hierarchyAsset([2, 3]), warnings: string[] = [];
+  new DataView(bytes.buffer).setUint32(36, 8, true);
+  serve(context, bytes);
+  context.console = { warn: (...words: unknown[]) => warnings.push(words.join(" ")) };
+  const owner = {};
+  let told = false;
+  const frame = () => render({}, { dagURL: "/rock.gsd" }, { owner, onDAGReady: () => { told = true; } });
+  frame();
+  for (let i = 0; i < 100 && !told; i++) await rest();
+  assert.equal(frame().rendered, false);
+  assert.equal(warnings.length, 1, warnings.join("\n"));
+  assert.match(warnings[0]!, /needs a newer GoSX than the page has \(feature 0x8\)/);
 });
 
 test("an empty list of placements draws nothing, and no list draws the mesh once", async () => {
