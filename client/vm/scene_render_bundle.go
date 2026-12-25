@@ -297,7 +297,14 @@ func buildRenderBundleCached(props map[string]any, nodes []resolvedNode, width, 
 	if len(lights) > 0 {
 		bundle.Lights = renderSceneLights(lights)
 	}
-	appendSceneGrid(&bundle, width, height)
+	// A debugging aid that a scene has to ask for, as on the page.
+	grid, asked := props["showGrid"]
+	if !asked {
+		grid = props["debugGrid"]
+	}
+	if boolFromAny(grid, false) {
+		appendSceneGrid(&bundle, width, height)
+	}
 	// Projection and inverse rotation are constant across all geometry this frame.
 	cameraFrame := prepareSceneCameraFrame(camera, width, height)
 	// Pre-resolve all light and environment colors once per frame so

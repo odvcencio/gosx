@@ -1956,3 +1956,22 @@ func TestSceneAndBoardPropsPreserveIntegerPrecision(t *testing.T) {
 		t.Fatalf("board prop id = %d, want %d", got.Int64(), want)
 	}
 }
+
+// The page draws a grid over a scene only for showGrid, or for debugGrid
+// without it. WebGPU used to draw one over every engine program.
+func TestSceneGridIsOnlyDrawnWhenAsked(t *testing.T) {
+	for _, c := range []struct {
+		props map[string]any
+		want  bool
+	}{
+		{nil, false},
+		{map[string]any{"showGrid": true}, true},
+		{map[string]any{"debugGrid": true}, true},
+		{map[string]any{"showGrid": false, "debugGrid": true}, false},
+	} {
+		bundle := buildRenderBundle(c.props, nil, 96, 96, 0, nil)
+		if got := len(bundle.Lines) > 0; got != c.want {
+			t.Errorf("props %v draw a grid: %v, want %v", c.props, got, c.want)
+		}
+	}
+}
