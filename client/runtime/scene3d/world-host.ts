@@ -34,7 +34,7 @@
   const derived = [["positions", "_cachedPos"], ["sizes", "_cachedSizes"], ["colors", "_cachedColors"],
     ["colors", "_cachedInstanceColors"], ["transforms", "_cachedTransforms"]];
   // The fields that shift() rewrites.
-  const shifted = new Set(["x", "y", "z", "parentMatrix", "transforms", "_lodAt", "lodCenter"]);
+  const shifted = new Set(["x", "y", "z", "parentMatrix", "transforms", "_quantizedTRS", "_lodAt", "lodCenter"]);
 
   // Brings a view up to date with its record. The view lives as long as the
   // record does, because the renderers keep GPU buffers on it. What they add
@@ -118,6 +118,14 @@
     }
     // Both renderers read _cachedTransforms before transforms.
     entry.view.transforms = entry.view._cachedTransforms = held;
+    // A packed stream holds places in a cell, and the cell moves.
+    const packed = record._quantizedTRS;
+    if (packed) {
+      const at = packed.bounds;
+      entry.view._quantizedTRS = Object.assign({}, packed, { origin: Float32Array.from(packed.origin, (v: number, i: number) => v + d[i]),
+        bounds: at && { minX: at.minX + d[0], minY: at.minY + d[1], minZ: at.minZ + d[2], maxX: at.maxX + d[0], maxY: at.maxY + d[1], maxZ: at.maxZ + d[2] },
+        expanded: { revision: packed.revision, matrices: held, colors: record.colors } });
+    }
   }
 
   // A place moved by d: {x, y, z} or an array.

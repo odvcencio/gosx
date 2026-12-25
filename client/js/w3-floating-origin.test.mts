@@ -688,6 +688,23 @@ test("the world host draws every kind of record relative to the floating origin"
   assert.equal(cases[0].record.x, far + 0.25, "the scene's own record keeps world coordinates");
 });
 
+test("the cell of a packed stream moves with the floating origin", () => {
+  const api = loadWorldHost(), far = originFar, place = [...identity, far + 1, 0, 0, 1];
+  const packed = { words: new Uint32Array(5), count: 1, revision: 3, origin: Float32Array.of(far + 1, 1, 2), step: Float32Array.of(1, 1, 1), bounds: { minX: far + 1, minY: 1, minZ: 2, maxX: far + 2, maxY: 1, maxZ: 2 } };
+  const record = { transforms: place, _quantizedTRS: packed }, state = {};
+  const frame = (x: number) => {
+    const placed = api.frame(state, rebasing, { x, y: 0, z: 0 }, { objects: [record] }, null), local = far - placed.origin!.x, cell = placed.lists.objects[0]._quantizedTRS as typeof packed & { expanded: { revision: number; matrices: Float32Array } };
+    assert.deepEqual([cell.origin[0], cell.origin[1], cell.bounds.minX, cell.bounds.maxX, cell.bounds.maxZ], [local + 1, 1, local + 1, local + 2, 2]);
+    assert.equal(cell.words, packed.words);
+    // What reads the matrices finds the moved ones, and unpacks nothing.
+    assert.equal(cell.expanded.revision, 3);
+    assert.equal(cell.expanded.matrices[12], local + 1);
+    return placed.origin!.x;
+  };
+  assert.notEqual(frame(far), frame(far - 4096), "the origin has moved between the two frames");
+  assert.equal(packed.origin[0], far + 1, "the stream's own cell stays in world coordinates");
+});
+
 interface Box { min: Vector3; max: Vector3 }
 // The features of an environment that have a place, and a field that has none.
 interface PlacedFeatures {

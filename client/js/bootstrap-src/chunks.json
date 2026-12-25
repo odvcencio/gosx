@@ -916,7 +916,9 @@
       "name": "bootstrap-feature-scene3d-vsm.js",
       "sourceMap": "debug-only",
       "sources": [
-        "../runtime/scene3d/vsm-wgpu.ts"
+        "../runtime/scene3d/vsm-casters-wgpu.mts",
+        "../runtime/scene3d/vsm-wgpu.ts",
+        "../runtime/scene3d/vsm-bridge.ts"
       ]
     },
     {

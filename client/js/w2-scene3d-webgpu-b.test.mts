@@ -149,6 +149,7 @@ function loadVSM(deviceOpts: { maxStorageBufferBindingSize?: number; limits?: Re
   const { device, calls } = mockDevice(deviceOpts);
   const ctx = makeCtx();
   vm.runInContext(transpile("client/runtime/scene3d/vsm-wgpu.ts"), ctx);
+  vm.runInContext("(function (exports) {" + transpile("client/runtime/scene3d/vsm-casters-wgpu.mts") + "\n})(__gosx_scene3d_vsm_wgpu_api)", ctx);
   return { ctx, device, calls, api: ctx.__gosx_scene3d_vsm_wgpu_api };
 }
 function vsmFrameInputs(api: VsmApi, device: MockDevice, { lights = [{ kind: "directional" }], config = {}, host = {} }: { lights?: Array<{ kind: string }>; config?: Record<string, unknown>; host?: Partial<VsmHost> } = {}): VsmFrameInputs {

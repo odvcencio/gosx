@@ -286,6 +286,8 @@ func sceneModuleEntry(name string) string {
 		return "xr-session.ts"
 	case "bootstrap-feature-scene3d-visbuffer.js":
 		return "visbuffer-bridge.ts"
+	case "bootstrap-feature-scene3d-vsm.js":
+		return "vsm-bridge.ts"
 	case "bootstrap-feature-scene3d-selena-effect.js":
 		return "selena-effect-entry.ts"
 	case "bootstrap-feature-scene3d-gpu-driven.js":

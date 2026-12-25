@@ -119,6 +119,8 @@
   - In a picture of more than 65,535 tiles of 8 by 8 pixels, about 2720 by 1540, a material that covered most of it was not drawn, because WebGPU allows no more workgroups in a row. That takes a raised `Props.MaxPixels` and a raised `PostFX.MaxPixels`.
 - **Virtual shadow maps that follow the camera (`client/runtime/scene3d`):**
   - With `VSMConfig.ClipmapLevels`, the finest shadows are around the camera. Before, they were always around the middle of the world, so shadows elsewhere stayed coarse.
+  - With `StaticPageCache`, a caster that moves draws only the pages under its old and its new place again. Before, every page was drawn again, and in every frame if one animated body was in the scene. A page now draws only the casters that reach into it. The copies of a meshlet asset count one by one too.
+  - With `StaticPageCache`, a shadow changes with its caster: when the texture, the UVs or the `AlphaCutoff` of a cut-out change, or its texture arrives late, when an instanced mesh gets another shape, and when cloth or procedural geometry moves.
   - With `StaticPageCache`, a moving camera draws only the pages that come into view. Before, a pool with too few pages drew some of them again in every frame, even for a still camera.
   - A light that is turned off and on again no longer brings back pages from before a caster moved.
   - With `StaticPageCache`, a sun that turns slowly over a wide scene no longer leaves old shadows behind. They could be hundreds of texels off.
@@ -127,6 +129,8 @@
   - What is out of the camera's sight casts its whole shadow into view. Before, the upper part of a tall object could be missing from it.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
   - Shadow maps fit instanced meshes. In a scene without ordinary meshes in view, a group far from the origin had no shadows on WebGL2 and coarse ones on WebGPU.
+  - On WebGPU, an `InstanceStreamQuantizedTRS` batch whose instances are all at one height no longer stretches the shadow maps to 65,535 units, which made their shadows far too coarse. An empty one no longer stretches them to the middle of the world. With `Environment.FloatingOrigin`, its shadows and its GPU-driven instances are where the batch is.
+  - Shadow maps hold the top and the bottom of instanced torus knots.
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**
   - The native renderer tone mapped the background, so `#202830` came out as a light gray-blue. The background now shows as authored, and see-through and additive materials mix with the colors on screen, as in the browser. See-through surfaces look weaker for it: unlit white with `Opacity: 0.5` over black is 128 of 255, where v0.70.0 showed 157. A scene with a post effect, `Environment.ToneMapping` included, keeps its look.
   - Native previews (`gosx scene`, `scene/preview`, the CPU device in `render/gpu/headless`) drew color textures too bright, because they read the sRGB texels as linear light. A real GPU was right already.
