@@ -214,7 +214,20 @@ var outputs = append([]output{
 			// The atlas planner, authored casters and fog ship only in the shadows
 			// chunk, which the monolith loads like any other page.
 			sourceFile("../runtime/scene3d/webgl-shadow-atlas.ts"),
+			sourceFile("../runtime/scene3d/webgl-frame-timer.ts"),
+			sourceFile("../runtime/scene3d/webgl-lit-shaders.ts"),
+			sourceFile("../runtime/scene3d/webgl-shadow-pass.ts"),
+			sourceFile("../runtime/scene3d/webgl-post-programs.ts"),
+			sourceFile("../runtime/scene3d/webgl-water-sim.ts"),
+			sourceFile("../runtime/scene3d/webgl-water.ts"),
+			sourceFile("../runtime/scene3d/webgl-post-chain.ts"),
+			sourceFile("../runtime/scene3d/webgl-lit-uniforms.ts"),
+			sourceFile("../runtime/scene3d/webgl-selena-program.ts"),
+			sourceFile("../runtime/scene3d/webgl-programs.ts"),
+			sourceFile("../runtime/scene3d/webgl-lights.ts"),
+			sourceFile("../runtime/scene3d/webgl-environment.ts"),
 			sourceFile("../runtime/scene3d/webgl.ts"),
+			sourceFile("../runtime/scene3d/webgl-context.ts"),
 			sourceFile("../runtime/scene3d/webgl-instanced-custom.ts"),
 			// The Environment.Ocean passes ship only in the per-backend ocean
 			// chunks; the monolith keeps the stand-ins that load them.

@@ -33,7 +33,7 @@ test('SCENE_CROWD_MOTION_RECORD_FLOATS matches between animation.ts and webgl.ts
 });
 
 test('GLSL clip table array size (SCENE_CROWD_MOTION_MAX_CLIPS) is a small, well-under-guaranteed-minimum bound', () => {
-  const maxClips = constant('webgl.ts', 'SCENE_CROWD_MOTION_MAX_CLIPS');
+  const maxClips = constant('webgl-lit-shaders.ts', 'SCENE_CROWD_MOTION_MAX_CLIPS');
   // GLSL ES 3.00 guarantees at least 256 vertex uniform vec4s total, shared
   // with every other uniform the vertex shader declares; this leaves ample
   // headroom for the base PBR/lighting/shadow uniform set.

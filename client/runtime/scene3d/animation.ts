@@ -1699,7 +1699,7 @@
   // of the CPU recomputing a transform matrix and atlas pose rows for every
   // instance on every rendered frame. See scene/motion_frame.go (MotionFrame /
   // GSP3) for the wire format and command-runtime.ts for the decode/apply
-  // path. webgl.ts's SCENE_CROWD_SKIN_MOTION_GLSL mirrors every function below
+  // path. webgl-lit-shaders.ts's SCENE_CROWD_SKIN_MOTION_GLSL mirrors every function below
   // line for line; a change to one requires the other, and
   // scene3d-crowd-motion.test.mjs pins the two together.
   // ---------------------------------------------------------------------------
@@ -1766,7 +1766,7 @@
   }
 
   // sceneCrowdMotionPoseRows is the JS mirror of
-  // SCENE_CROWD_SKIN_MOTION_GLSL's gosxCrowdMotionPoseRows in webgl.ts: given
+  // SCENE_CROWD_SKIN_MOTION_GLSL's gosxCrowdMotionPoseRows in webgl-lit-shaders.ts: given
   // a clip table, a resolved clip-table row, and the animation state, it
   // derives the same two atlas rows and blend fraction sceneCrowdPoseRows
   // computes from an explicit animationTime -- except elapsed clip time comes
@@ -1817,7 +1817,7 @@
   // sceneObjectModelMatrix's no-parent branch (10-runtime-scene-core.ts) and
   // 11-scene-math.ts's sceneEulerMatrixInto both build (Rz*Ry*Rx, each
   // column scaled by the matching scale component, translation in column 3)
-  // -- the identical formula webgl.ts's gosxMotionModel GLSL also uses. It
+  // -- the identical formula webgl-lit-shaders.ts's gosxMotionModel GLSL also uses. It
   // is inlined here, not called from 11-scene-math.ts, because the
   // animation feature chunk (bootstrap-feature-scene3d-animation.js) does
   // not bundle that file: `go run . -closure` (make test-js) fails the

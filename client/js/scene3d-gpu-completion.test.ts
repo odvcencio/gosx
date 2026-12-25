@@ -2,8 +2,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
-const { readSceneRendererBackendSrc } = require("./scene3d-renderer-source-set.ts");
-const source = readSceneRendererBackendSrc("webgl").split("  // @ts-check")[0];
+const { transpileScene3DSource } = require("./scene3d-test-source.ts");
+const source = transpileScene3DSource("../runtime/scene3d/webgl-frame-timer.ts");
 
 interface FrameQuery { ready: boolean; ns: number; deleted: boolean }
 

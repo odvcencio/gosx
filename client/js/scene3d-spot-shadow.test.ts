@@ -228,7 +228,7 @@ test("huge transverse bounds fail closed before shader-f32 cancellation", () => 
 });
 
 test("WebGL and WebGPU receivers reject invalid perspective coordinates before sampling", () => {
-  const webgl = read(path.join(runtimeRoot, "webgl.ts"));
+  const webgl = read(path.join(runtimeRoot, "webgl-lit-shaders.ts"));
   const webgpu = read(path.join(runtimeRoot, "webgpu.ts"));
   const glGuard = webgl.indexOf('"    if (lightSpacePos.w <= 0.0) return 1.0;"');
   const glSample = webgl.indexOf("lit += shadowTap(shadowMap,");
@@ -257,7 +257,7 @@ test("WebGPU shadow depth conversion maps GL near/far to 0/1 without mutating in
 });
 
 test("ordinary shadow casters keep texture-free depth shaders", () => {
-  const webgl = read(path.join(runtimeRoot, "webgl.ts"));
+  const webgl = read(path.join(runtimeRoot, "webgl-lit-shaders.ts")) + read(path.join(runtimeRoot, "webgl-shadow-pass.ts"));
   const webgpu = read(path.join(runtimeRoot, "webgpu.ts"));
   const glShadow = between(webgl, "const SCENE_SHADOW_VERTEX_SOURCE", "// Each light owns one depth array.");
   const gpuShadow = between(webgpu, "var WGSL_SHADOW_VERTEX", "var WGSL_SCENE_COLOR_FRAGMENT");

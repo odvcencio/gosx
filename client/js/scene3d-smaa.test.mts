@@ -51,7 +51,7 @@ test('settings take the Go defaults and clamp to the documented ranges', () => {
 });
 
 test('both renderers send smaa to the SMAA chunk through the depth-effect hook and present without it', () => {
-  for (const [file, fn] of [['webgpu.ts', 'wgpuDepthFxPass'], ['webgl.ts', 'sceneWebGLDepthFxPass']]) {
+  for (const [file, fn] of [['webgpu.ts', 'wgpuDepthFxPass'], ['webgl-post-chain.ts', 'sceneWebGLDepthFxPass']]) {
     const source = read('../runtime/scene3d/' + file);
     const line = source.split('\n').find(l => l.includes('function ' + fn + '('))!;
     assert.match(line, /effect\.kind === "smaa" \? window\.__gosx_scene3d_smaa_api : window\.__gosx_scene3d_depthfx_api/, file);

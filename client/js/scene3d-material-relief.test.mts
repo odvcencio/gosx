@@ -28,7 +28,7 @@ run("webgpu-helpers", root, s => s.slice(s.indexOf("function wgpuTextureReadines
 run("webgpu-textures", root, s => s.slice(s.indexOf("function wgpuNotifyTextureSettled"), s.indexOf("// wgpuUploadKTX2Texture")) +
   s.slice(s.indexOf("function wgpuLoadCubeTexture")));
 run("webgl-material");
-run("webgl", root, s => s.slice(s.indexOf("function sceneWebGLBindElioUrl"), s.indexOf("function sceneWebGLBindElioTexture")));
+run("webgl-context", root, s => s.slice(s.indexOf("function sceneWebGLBindElioUrl"), s.indexOf("function sceneWebGLBindElioTexture")));
 const slots = vm.runInContext("WGPU_SURFACE_SLOTS", ctx);
 function plan(mat: any, ao = true) { return ctx.sceneReliefBindings(mat, slots, ao); }
 

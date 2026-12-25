@@ -49,7 +49,7 @@ function harness() {
   const buffers = new Map();
   const context = vm.createContext({
     gl: {}, // prepareCrowdAtlas is stubbed below and never touches gl directly here.
-    SCENE_CROWD_MOTION_MAX_CLIPS: 32, // declared earlier in webgl.ts, outside this extracted range.
+    SCENE_CROWD_MOTION_MAX_CLIPS: 32, // declared in webgl-lit-shaders.ts.
     crowdAtlasTextures: new Map(),
     crowdProgram: null, crowdShadowProgram: null, crowdFrame: 0,
     crowdPaletteUploads: 0, crowdPaletteBytes: 0,
@@ -173,7 +173,7 @@ test('crowdMotionStreamBuffer uploads on the first bind and on every generation 
 
 test('motion stream uploads one dirty instance range and keeps its GPU storage', () => {
   const { context } = harness();
-  const source = webGLInstancedStreamSource(rendererSourceText('webgl.ts'));
+  const source = webGLInstancedStreamSource(rendererSourceText('webgl.ts') + rendererSourceText('webgl-context.ts'));
   const calls: { kind: string; offset?: number; bytes: number }[] = [];
   let sequence = 0;
   context.gl = {

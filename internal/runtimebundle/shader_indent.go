@@ -52,8 +52,18 @@ func compactShaderIndentation(code string) string {
 	return strings.Join(lines, "\n")
 }
 
+// compactedShaderSources lists the WebGL sources whose shader arrays lose their indentation.
+var compactedShaderSources = map[string]bool{
+	"../runtime/scene3d/webgl-lit-shaders.ts":   true,
+	"../runtime/scene3d/webgl-post-programs.ts": true,
+	"../runtime/scene3d/webgl-post-chain.ts":    true,
+	"../runtime/scene3d/webgl-environment.ts":   true,
+	"../runtime/scene3d/webgl-points.ts":        true,
+	"../runtime/scene3d/webgl-ocean.ts":         true,
+}
+
 func compactBrowserSource(src source, code string) string {
-	if src.rel == "../runtime/scene3d/webgl.ts" || src.rel == "../runtime/scene3d/webgl-points.ts" || src.rel == "../runtime/scene3d/webgl-ocean.ts" {
+	if compactedShaderSources[src.rel] {
 		return compactShaderIndentation(code)
 	}
 	return code
