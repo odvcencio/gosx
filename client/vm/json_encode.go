@@ -56,7 +56,7 @@ func appendJSONValue(out []byte, v Value, depth int) ([]byte, error) {
 	case program.TypeInt:
 		return strconv.AppendInt(out, v.integer(), 10), nil
 	case program.TypeFloat:
-		return appendJSONFloat(out, v.num)
+		return AppendJSONFloat(out, v.num)
 	}
 	return append(out, "null"...), nil
 }
@@ -88,10 +88,10 @@ func appendJSONObject(out []byte, fields map[string]Value, depth int) ([]byte, e
 
 var errNotFinite = errors.New("json: unsupported value: not a finite number")
 
-// appendJSONFloat writes f as encoding/json does for a float64: the shortest
+// AppendJSONFloat writes f as encoding/json does for a float64: the shortest
 // digits that read back the same, in exponent form below 1e-6 and from 1e21, and
 // with the exponent's leading zero removed (1e-09 becomes 1e-9).
-func appendJSONFloat(out []byte, f float64) ([]byte, error) {
+func AppendJSONFloat(out []byte, f float64) ([]byte, error) {
 	if math.IsInf(f, 0) || math.IsNaN(f) {
 		return out, errNotFinite
 	}

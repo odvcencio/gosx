@@ -2,6 +2,7 @@ package bridge
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -59,6 +60,18 @@ func TestFrameJSONKeepsEveryField(t *testing.T) {
 	}
 }
 
+func TestFrameJSONRefusesWhatIsNotANumber(t *testing.T) {
+	for _, bundle := range []rootengine.RenderBundle{
+		{WorldMeshPositions: []float64{1, math.NaN()}},
+		{MeshObjects: []rootengine.RenderObject{{DepthFar: math.Inf(1)}}},
+		{Camera: rootengine.RenderCamera{Z: math.NaN()}},
+	} {
+		if text, err := MarshalEngineRenderBundle(bundle); err == nil {
+			t.Errorf("no error for %s", text)
+		}
+	}
+}
+
 // fillValue gives every field a value of its own.
 func fillValue(v reflect.Value, next *int, depth int) {
 	*next++
@@ -80,6 +93,10 @@ func fillValue(v reflect.Value, next *int, depth int) {
 			}
 		}
 	case reflect.Slice:
+		if numbers, ok := v.Addr().Interface().(*[]float64); ok {
+			*numbers = []float64{0, math.Copysign(0, -1), 1, 0.1, -0, 0, 1, 0.1, -7, 1e-9, 1e21, 0.1, float64(*next) + 0.3, 123456789012345678, 1e14, -1e15, 1.0 / 3}
+			return
+		}
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
 		fillValue(v.Index(0), next, depth+1)
 	case reflect.Pointer:
