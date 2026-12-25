@@ -267,6 +267,9 @@
 - **Glass, ghost and glow on models (`client/runtime/scene3d`):** `GlassMaterial`, `GhostMaterial` and `GlowMaterial` show on glTF models as they do on meshes.
 - **Models that fade (`client/runtime/scene3d`):** a glTF model that fades in or out keeps the transparency of its own material and of its file, and a skinned model no longer stays invisible after it has faded in. An animated opacity works on models whose file is opaque. **A live `Opacity` on a model now scales the see-through parts of its file** instead of replacing their opacity.
 - **Very bright light (`client/runtime/scene3d`):** very bright lights no longer turn parts of a Scene3D picture black or a wrong color. Order-independent transparency stays right under bright light too.
+- **Scenes that run as an engine program (`engine`):**
+  - The first mesh of a scene with `ProgramRef` was missing on WebGL2 and WebGPU. The frame left out a first vertex of 0, and the page skips a mesh without one.
+  - A camera at a `z` of 0 stays there. The page used to move it to 6. **This changes how such a program looks.**
 
 ### Changed
 

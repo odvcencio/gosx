@@ -683,9 +683,9 @@ func TestCanvasBoardAdapterWebGPUBackendCarriesGPUGeometry(t *testing.T) {
 // the marshaled JSON of an unset-backend bundle must equal the JSON of a bundle
 // built straight through buildCanvasBoardRenderBundleWithCamera (the exact
 // pre-slice-4 path), proving the routing flag added zero bytes on the default
-// path. (bridge.MarshalEngineRenderBundle is json.Marshal of the same struct;
-// the bridge↔vm import cycle keeps that helper out of reach here, so we marshal
-// the engine.RenderBundle directly with the same encoder.)
+// path. (bridge.MarshalEngineRenderBundle writes a few zeros more; the
+// bridge↔vm import cycle keeps that helper out of reach here, so we marshal
+// the engine.RenderBundle directly.)
 func TestCanvasBoardAdapterUnsetBackendByteIdenticalToBaseline(t *testing.T) {
 	prog := backendFixtureProgram()
 
