@@ -209,18 +209,23 @@ func (s *Server) ListenAndServe(addr string) error {
 	if strings.TrimSpace(addr) == "" {
 		addr = defaultListenAddr
 	}
-	s.SetProxyTarget(s.ProxyTarget)
-
 	// Bind before starting the watcher: a failed bind must not leave a
 	// watcher (and its OnChange callbacks) running behind.
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
+	return s.Serve(ln)
+}
+
+// Serve starts the dev server and its background watcher on a listener that is
+// already open. It closes the listener when it returns.
+func (s *Server) Serve(ln net.Listener) error {
+	s.SetProxyTarget(s.ProxyTarget)
 
 	stopWatch := make(chan struct{})
 	srv := &http.Server{
-		Addr:              addr,
+		Addr:              ln.Addr().String(),
 		Handler:           s.StudioHandler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -242,8 +247,8 @@ func (s *Server) ListenAndServe(addr string) error {
 	s.mu.Unlock()
 
 	go s.watchLoop(stopWatch)
-	s.logf("listening at http://localhost%s", addr)
-	err = srv.Serve(ln)
+	s.logf("listening at http://%s", strings.Replace(ln.Addr().String(), "[::]", "localhost", 1))
+	err := srv.Serve(ln)
 	select {
 	case <-stopWatch:
 	default:

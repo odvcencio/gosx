@@ -82,6 +82,15 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 	}
 	stage.done("staged assets (Selena artifacts, runtime wasm, runtime scripts)")
 
+	// Open the public port first and keep it, so that the system can't pick the
+	// same port for the app. Requests wait there until the app is ready.
+	publicAddr := publicListenAddr()
+	publicListener, err := net.Listen("tcp", publicAddr)
+	if err != nil {
+		return fmt.Errorf("open the dev server's port: %w", err)
+	}
+	defer publicListener.Close()
+
 	internalPort, err := pickFreePort()
 	if err != nil {
 		return fmt.Errorf("pick internal port: %w", err)
@@ -104,7 +113,6 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 	}
 	defer runner.stop()
 
-	publicAddr := publicListenAddr()
 	publicURL := displayListenURL(publicAddr)
 	buildDir := filepath.Join(absDir, "build")
 	var devServer *dev.Server
@@ -145,7 +153,7 @@ func RunDevWithOptions(dir string, options DevOptions) error {
 
 	serverErr := make(chan error, 1)
 	go func() {
-		serverErr <- devServer.ListenAndServe(publicAddr)
+		serverErr <- devServer.Serve(publicListener)
 	}()
 
 	fmt.Fprintf(os.Stderr, "gosx dev: staged assets in %s\n", buildDir)

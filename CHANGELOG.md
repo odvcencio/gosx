@@ -229,6 +229,10 @@
   - The same line is gone from `ContactShadows` on both backends and from `SSR` on WebGL2.
 - **Faster page measurements (`gosx perf budget`, `internal/pagecaps`):**
   - Measuring the HTML of a page takes less than half the time, with the same numbers.
+- **`gosx dev` no longer gives the app its own port (`cmd/gosx`, `dev`):**
+  - Rarely, the free port that `gosx dev` picked for the app was the one it was about to listen on itself. The app answered there for a moment, then `gosx dev` stopped with "address already in use". It now opens its own port before it starts the app. A page opened while the app starts waits for it. `gosx desktop` does the same.
+  - A port that another program uses is reported before the app is built.
+  - `dev.Server` has the new method `Serve`, for a listener that is already open.
 - **Faster `gosx dev` and `gosx build` (`cmd/gosx`):**
   - Finding the islands of an app asks the Go tool once instead of once for each package.
   - Compressed copies of large assets are kept in the runtime cache and used again while the asset is the same. Text files are compressed in parallel.

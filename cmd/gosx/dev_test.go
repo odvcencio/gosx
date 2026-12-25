@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -67,6 +68,104 @@ func main() {
 	}
 	if os.Getenv("PORT") != "8080" || os.Getenv("GOSX_LISTEN_ADDR") != "127.0.0.1:8080" {
 		t.Fatal("parent listener configuration changed")
+	}
+}
+
+// The app gets a free port, picked by the system. gosx dev must hold its public
+// port by then: otherwise the system can pick that same port for the app, gosx
+// dev cannot listen, and it exits just after the app answered there. This app
+// takes the public port whenever it is free.
+func TestRunDevHoldsThePublicPortWhileTheAppStarts(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test stops gosx dev with an interrupt")
+	}
+	dir := t.TempDir()
+	writeTempFile(t, dir, "go.mod", "module example.com/dev-port\ngo 1.25\nrequire m31labs.dev/gosx v0.53.10\n")
+	addLocalGoSXReplace(t, dir)
+	writeTempFile(t, dir, "main.go", `package main
+import (
+    "fmt"
+    "log"
+    "net"
+    "net/http"
+    "os"
+    "m31labs.dev/gosx/server"
+)
+func main() {
+    app := server.New()
+    app.Mount("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+        fmt.Fprint(w, "the app")
+    }))
+    if ln, err := net.Listen("tcp", os.Getenv("DEV_TEST_PUBLIC_ADDR")); err == nil {
+        go http.Serve(ln, app.Build())
+    }
+    log.Fatal(app.ListenAndServe(":" + os.Getenv("PORT")))
+}
+`)
+	tidyModule(t, dir)
+	previous := buildRuntimeWASMFunc
+	t.Cleanup(func() { buildRuntimeWASMFunc = previous })
+	buildRuntimeWASMFunc = func(_, wasmPath string) error { return os.WriteFile(wasmPath, []byte("wasm"), 0o644) }
+	port, err := pickFreePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := "127.0.0.1:" + port
+	t.Setenv("PORT", port)
+	t.Setenv("GOSX_LISTEN_ADDR", addr)
+	t.Setenv("DEV_TEST_PUBLIC_ADDR", addr)
+
+	// Caught here too, so that an early interrupt does not end the test binary.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	t.Cleanup(func() { signal.Stop(interrupts) })
+	stopped := make(chan error, 1)
+	go func() { stopped <- RunDev(dir) }()
+
+	client := &http.Client{Timeout: 2 * time.Second}
+	page := ""
+	for deadline := time.Now().Add(60 * time.Second); page == "" && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		select {
+		case err := <-stopped:
+			t.Fatalf("gosx dev stopped while the app started: %v", err)
+		default:
+		}
+		resp, err := client.Get("http://" + addr)
+		if err != nil {
+			continue
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			page = string(body)
+		}
+	}
+	// The app may have answered on the public port itself: give gosx dev time to
+	// fail to listen there.
+	select {
+	case err := <-stopped:
+		t.Fatalf("gosx dev stopped after the app answered on %s: %v", addr, err)
+	case <-time.After(time.Second):
+	}
+	if !strings.Contains(page, "the app") {
+		t.Errorf("the page on the public port = %q, want the app's page", page)
+	}
+	self, err := os.FindProcess(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if err := self.Signal(os.Interrupt); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-stopped:
+			if err != nil {
+				t.Errorf("gosx dev after an interrupt: %v", err)
+			}
+			return
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
 }
 

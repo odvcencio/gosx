@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -153,6 +154,17 @@ func RunDesktop(dir string, options DesktopRunOptions) error {
 		return err
 	}
 
+	// Open the public port first and keep it, as gosx dev does.
+	publicAddr, err := desktopListenAddr(options.Addr)
+	if err != nil {
+		return err
+	}
+	publicListener, err := net.Listen("tcp", publicAddr)
+	if err != nil {
+		return fmt.Errorf("open the dev server's port: %w", err)
+	}
+	defer publicListener.Close()
+
 	internalPort, err := pickFreePort()
 	if err != nil {
 		return fmt.Errorf("pick internal port: %w", err)
@@ -183,10 +195,6 @@ func RunDesktop(dir string, options DesktopRunOptions) error {
 		return desktopApp
 	}
 
-	publicAddr, err := desktopListenAddr(options.Addr)
-	if err != nil {
-		return err
-	}
 	publicURL := displayListenURL(publicAddr)
 	buildDir := filepath.Join(absDir, "build")
 	devServer := &dev.Server{
@@ -219,7 +227,7 @@ func RunDesktop(dir string, options DesktopRunOptions) error {
 
 	serverErr := make(chan error, 1)
 	go func() {
-		serverErr <- devServer.ListenAndServe(publicAddr)
+		serverErr <- devServer.Serve(publicListener)
 	}()
 	if err := waitForDesktopProxyReady(publicURL, serverErr, 5*time.Second); err != nil {
 		shutdownDesktopDevServer(devServer)
