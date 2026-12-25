@@ -172,6 +172,12 @@
   - A model whose exit transition ended while other models were loading came back and stayed. So did one that a live command moved or changed during its exit. Both are gone now.
   - A `SetModels` command no longer starts the download of a full file again if the model still needs it, and it ends the download if no model does.
   - A batch of live commands that fails while it waits for the motion code no longer blocks the batches after it.
+- **Animated materials on pages with their own `bootstrap.js` tag (`client/js`):**
+  - They stood still if nothing else on the page needed the WASM runtime, because `bootstrap.js` didn't load it for them. It now does, after the page is up, and the materials start to move when it arrives. Such a page without `wasm_exec.js` still shows the scene with still materials, and logs an error. Pages with the scripts of `PageHead()` were right already.
+  - They still stand still if the page already runs a smaller runtime, because that one stays: after a soft navigation from a page with islands, or if the scene comes as a streamed part of such a page. With `bootstrap.js` this is also so after a page with hubs.
+  - A streamed part that still waits when the reader opens the next page ends with its page. Before, it could start on the next page.
+- **Features that `bootstrap.js` can't load (`client/js`):**
+  - A page with its own `bootstrap.js` tag logs one error if it asks for a feature that this file doesn't have, such as the workbench, netplay or `gosx.CanvasBoard`. Before, that part of the page just stayed empty. `docs/immutable-asset-caching.md` says what to use instead.
 - **Labels that wrapped too early (Scene3D):**
   - The border of a `Label` took two pixels from the width that its text was laid out for, so a label such as "Gate 4" broke onto a second line, also with `MaxLines: 1`. The text now has its full width, and the box is as large as `Collision` takes it to be, two pixels less high than before.
 - **Lines in the native renderer (`render/bundle`, `scene/preview`):**

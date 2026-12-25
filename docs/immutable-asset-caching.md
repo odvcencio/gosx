@@ -60,6 +60,36 @@ from the same GoSX build and load it before bootstrap. `PageHead()` already
 emits the provider. Custom muxes can use `host.LookupRuntimeAsset` from
 `m31labs.dev/gosx/client/runtime/host` to serve the embedded runtime URLs.
 
+Load `/gosx/wasm_exec.js` before `bootstrap.js` as well if the page manifest
+names a runtime in `runtime.path`, as it does for islands, engines that share the
+runtime and scenes with animated materials. Islands also need `/gosx/patch.js`.
+If the manifest names a runtime and `wasm_exec.js` is missing, a page that also
+has islands, hubs, video, or engines that share the runtime or take keyboard,
+pointer or gamepad input starts none of these parts, and no scene either. A page
+that needs the runtime only for animated materials still shows its scenes, with
+materials that stand still.
+
+`bootstrap.js` contains the common features, the WebGL renderer and glTF. It
+loads the video chunk itself, and some scene chunks, such as the WebGPU renderer.
+It doesn't load other feature chunks, such as the workbench with its commands,
+netplay, the OpenGame adapter or the hub document. A `gosx.CanvasBoard` stays
+empty too, and so do engine surfaces. The page logs one error that names what is
+missing. For these features, use the scripts that `PageHead()` emits. The chunks
+for netplay, motion, the audio worklet and OpenGame also work from a script tag
+of their own after `bootstrap.js`.
+
+Use the scripts of `PageHead()` as well for scenes with zoom, walking, crowds,
+splats, terrain, wave spectra, XR and other features that only some scenes use.
+The browser finds the chunks for these through attributes that `PageHead()`
+writes on its script tags. The error above doesn't name them.
+
+Boards and engine surfaces need one more thing on the page: an engine that shares
+the runtime, or a scene with animated materials. `RequireFeature("engines")` alone
+isn't enough. Neither is an island, because its smaller runtime can't draw them.
+Engine surfaces can use the scripts of `surface.HeadAssets()` instead, also next to
+`bootstrap.js`. Those mount the surfaces of a page load, but not the ones that a
+soft navigation brings.
+
 ## Private response boundaries
 
 The session writer checks the classification and final headers before committing
