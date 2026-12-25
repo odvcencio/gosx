@@ -1010,6 +1010,11 @@
     out.clearcoatNormalScale = sceneNumber(sceneObjectMaterialValue(item, "clearcoatNormalScale"), sceneNumber(current.clearcoatNormalScale, 1));
     out.iridescenceIOR = Math.max(1, sceneNumber(sceneObjectMaterialValue(item, "iridescenceIOR"), sceneNumber(current.iridescenceIOR, 1.3)));
     out.anisotropyRotation = sceneNumber(sceneObjectMaterialValue(item, "anisotropyRotation"), sceneNumber(current.anisotropyRotation, 0));
+    // The backends fill in white and a power of 2, so an absent field stays absent.
+    for (const key of ["rimColor", "rimPower", "rimStrength"]) {
+      const val = sceneObjectMaterialValue(item, key);
+      if (val != null || current[key] != null) out[key] = val != null ? val : current[key];
+    }
     const aa = sceneObjectMaterialValue(item, "specularAA");
     out.specularAA = sceneNormalizeSpecularAA(aa === undefined ? current.specularAA : aa);
     for (const mkey of ["thicknessMap", "clearcoatRoughnessMap", "clearcoatNormalMap", "sheenColorMap", "sheenRoughnessMap", "transmissionMap", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "iridescenceThicknessMap", "anisotropyMap"]) {
@@ -1776,7 +1781,7 @@
     }
     if (sceneObjectMaterialHasValue(current, "detail")) override.detail = sceneNormalizeDetail(sceneObjectMaterialValue(current, "detail"));
     for (const key of ["normalMap", "roughnessMap", "metalnessMap", "occlusionMap", "emissiveMap", "specularIntensityMap", "specularColorMap", "diffuseTransmission", "diffuseTransmissionColor", "diffuseTransmissionMap", "diffuseTransmissionColorMap", "ormMap", "heightMap", "parallaxScale", "neuralBRDF", "textureDescriptors",
-      "clearcoat", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheen", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmission", "transmissionMap", "dispersion", "iridescence", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropy", "anisotropyRotation", "anisotropyMap", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "subsurface"]) {
+      "clearcoat", "clearcoatRoughness", "clearcoatRoughnessMap", "clearcoatNormalMap", "clearcoatNormalScale", "sheen", "sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap", "transmission", "transmissionMap", "dispersion", "iridescence", "iridescenceIOR", "iridescenceThicknessMin", "iridescenceThicknessMax", "iridescenceThicknessMap", "anisotropy", "anisotropyRotation", "anisotropyMap", "thickness", "thicknessMap", "specularAA", "attenuationDistance", "attenuationColor", "subsurface", "rimColor", "rimPower", "rimStrength"]) {
       if (sceneObjectMaterialHasValue(current, key)) {
         override[key] = sceneObjectMaterialValue(current, key);
       }
@@ -4002,7 +4007,7 @@
     return target.customUniforms;
   }
 
-  const SCENE_NAMED_MATERIAL_COPY_KEYS = "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap diffuseTransmission diffuseTransmissionColor diffuseTransmissionMap diffuseTransmissionColorMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap subsurface specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize".split(" ");
+  const SCENE_NAMED_MATERIAL_COPY_KEYS = "normalScale normalUVScale occlusionStrength roughness metalness ior specularIntensity specularColor clearcoat clearcoatRoughness clearcoatRoughnessMap clearcoatNormalMap clearcoatNormalScale sheen sheenColor sheenRoughness sheenColorMap sheenRoughnessMap transmission transmissionMap diffuseTransmission diffuseTransmissionColor diffuseTransmissionMap diffuseTransmissionColorMap dispersion iridescence iridescenceIOR iridescenceThicknessMin iridescenceThicknessMax iridescenceThicknessMap anisotropy anisotropyRotation anisotropyMap thickness thicknessMap subsurface specularAA attenuationDistance attenuationColor opacity emissive wireframe doubleSided depthWrite lineDash dashSize gapSize rimColor rimPower rimStrength".split(" ");
   function sceneApplyNamedMaterialToObject(object, material) {
     const resolved = Object.assign({}, object, {
       resourceOwner: object.resourceOwner || object,

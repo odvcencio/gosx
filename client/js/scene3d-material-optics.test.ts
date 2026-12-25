@@ -80,3 +80,33 @@ void main(){if(u_mode<2){fragColor=vec4(volumeTransmission(vec3(0),vec3(0,0,1),v
  assert.ok(rows[3].some(p=>p[0]>p[1]+20),'geometric variation broadens the lobe');
  assert.ok(rows[3].every(p=>p[0]>=p[1]&&p[0]<=172),'AA never sharpens or exceeds bounded variance');
 });
+
+for (const backend of ["WebGL", "WebGPU"]) test(`${backend} draws the rim light of a mesh and of a named material`, async (t: { after(done: () => void): void }) => {
+  const h = backend === "WebGPU" ? await createBoardWebGPUHarness({ fresh: true }) : createWebGLRendererForPost({ fresh: true });
+  t.after(() => h.renderer.dispose());
+  const api = h.env.context.__gosx_scene3d_api;
+  const rim = { rimColor: [1, 0.5, 0.25], rimPower: 3, rimStrength: 0.75 };
+  const lit = opticsBundle(api, rim), plain = opticsBundle(api, {});
+  assert.notEqual(lit.materials[0].key, plain.materials[0].key, "the rim takes part in the cache key");
+  const object = api.normalizeSceneObject({ id: "solid", kind: "box", ...rim }, 0, null);
+  const kept = api.normalizeSceneObject({ id: "solid", kind: "box", x: 1 }, 0, object);
+  assert.deepEqual([kept.rimColor, kept.rimPower, kept.rimStrength], [[1, 0.5, 0.25], 3, 0.75], "a move keeps the rim");
+  const strengths: number[] = [];
+  if (backend === "WebGL") {
+    const gl = h.canvas.getContext("webgl2"), original = gl.uniform1f;
+    gl.uniform1f = (loc: { name?: string } | null, x: number) => { if (loc?.name === "u_rimStrength") strengths.push(x); original.call(gl, loc, x); };
+    for (const bundle of [lit, plain]) h.renderer.render(bundle, { width: 64, height: 64 });
+  } else {
+    for (const bundle of [lit, plain]) {
+      h.renderer.render(bundle, { width: 64, height: 64 });
+      strengths.push(h.fake.state.writeBufferCalls.filter((w: { data: { length: number } }) => w.data.length === 84).at(-1).data[59]);
+    }
+  }
+  assert.ok(strengths.includes(0.75), `the strength reaches the shader, got ${strengths}`);
+  assert.equal(strengths.at(-1), 0, "a mesh without a rim resets it");
+  const named = api.createSceneState({ scene: {
+    materials: [{ name: "edge", kind: "standard", ...rim }],
+    objects: [{ id: "hero", kind: "box", material: "edge", size: 1 }],
+  } });
+  assert.equal(api.sceneStateObjectsWithMaterials(named)[0].rimStrength, 0.75, "a named material brings its rim");
+});

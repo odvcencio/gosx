@@ -86,6 +86,8 @@
   - `ClearcoatRoughnessMap`, `ClearcoatNormalMap` with `ClearcoatNormalScale`, `SheenColorMap`, `SheenRoughnessMap`, `IridescenceThicknessMap` with `IridescenceThicknessMin`, `AnisotropyMap`, `TransmissionMap` and `ThicknessMap` work in native windows, previews and posters, also in glTF files, with the channels of the browser. Before, native scenes reported them and left them out. `engine.RenderMaterial` has the same fields.
   - A material with several of these maps draws each at 512 by 512 pixels, as in the browser. A material with one map keeps its size.
   - Registering new pixels for an occlusion, height or specular map no longer leaves its materials with the old, destroyed texture.
+- **Rim light of materials (`client/js/bootstrap-src`):**
+  - `RimStrength`, `RimColor` and `RimPower` of a mesh now draw in the browser on WebGL2 and WebGPU. The fields reached the page but got lost before the shaders, so only models with a material override showed a rim. A scene that sets `RimStrength` looks different.
 - **Shadows of instanced meshes (`client/runtime/scene3d`):**
   - Shadow maps fit instanced meshes. In a scene without ordinary meshes in view, a group far from the origin had no shadows on WebGL2 and coarse ones on WebGPU.
 - **Colors of native scenes without post effects (`render/bundle`, `scene/preview`):**

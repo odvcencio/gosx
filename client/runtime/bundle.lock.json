@@ -971,8 +971,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "e6037880975b5b1c7a5e187056daee726d2e5a00e0a6b01ad60255be5487b6dc",
-      "size": 642110,
+      "sha256": "2ef4febae6d7bc99ee161476a034af9e089a881e6357b57f465266d61f629a82",
+      "size": 642536,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "aae92ee0f00c4fc0a786589f0d1df60fd7c835f085c9b758a1b9e6c2df2adf86",
-      "size": 2554895,
+      "sha256": "f55be8eed358887533c62be8073bc4b8aefc5b39ff0869fd75a2625ba9bc6da3",
+      "size": 2555321,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1241,14 +1241,14 @@
     "client/js/bootstrap-src/05a-audio-mixer.ts": "13b613e13e041dae17813db02d74cf79e7dde3ca9a8c373b636d00e9704b8212",
     "client/js/bootstrap-src/06-motion-core.ts": "be8e7bbee70a886323bf7294de59b2be2009fe1cca89c46ad3dcf5292ee2090b",
     "client/js/bootstrap-src/10-runtime-primitives.ts": "bbc673fd3da6934ece7e0940a385b6f71c0abe76b197e62e96ee4c64f6effb61",
-    "client/js/bootstrap-src/10-runtime-scene-core.ts": "f4a89c81a79bf78e4954c0aa0abd89faf04d1ffed12648bd557ef754870744c2",
+    "client/js/bootstrap-src/10-runtime-scene-core.ts": "d1a27647891acb6d08210fae327cba25ffc6a2f5ebb8c46f05a1711429fbfdd6",
     "client/js/bootstrap-src/10-runtime-scene-utils.ts": "b7f7f1223eb3a6790997c7282bf44e4ad520e1c97f5a7c65958bb3cc259a9123",
     "client/js/bootstrap-src/11-scene-base64.ts": "49ea262182b7ba288a410cbd0d158b1264c1edd0b369202a767fc56015e5d70d",
     "client/js/bootstrap-src/11-scene-math.ts": "d895e050f10980b404016a9319c4f6f31c6461a7815be833606e6fa21b5c42c9",
     "client/js/bootstrap-src/11a-scene-decompress.ts": "ecefe736287d5aeab46b0a4bf4f2d8d619c395b3c9a9cf6c67287b49e7333aa3",
     "client/js/bootstrap-src/11b-scene-points-generate.ts": "80b13bbb1ca31acfc873051f7874de7f44b6270129bd300642844c20b53e522b",
     "client/js/bootstrap-src/12-scene-geometry.ts": "6ba929bf3b027e8cdd100430e81e10cffc26e88e2d30efb4b235f768287c20c4",
-    "client/js/bootstrap-src/13-scene-material.ts": "7ece9895bf0a1bcd978f71a36455c0601850bc27de9afe98e11bc615e21afa63",
+    "client/js/bootstrap-src/13-scene-material.ts": "35610259e109bf6e009d7b444c47923d712fdcef9c4ba245a7152a64cf9302d4",
     "client/js/bootstrap-src/14-scene-lighting.ts": "b540708106aee03ad07050d44fd8f416c041de98c1fc0d1167d2d5fe336382c5",
     "client/js/bootstrap-src/15-scene-draw-plan.ts": "ad60ef4311193f7d241ccb60f256550d4679d145a8d852f1921626af9bbdcb1f",
     "client/js/bootstrap-src/15-scene-ir-schema.ts": "c552c740b65df27887c1c865ee7b2deed33b15bd7a7b9b20ecdcb5f63d7d3142",
