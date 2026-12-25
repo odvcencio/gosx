@@ -3,6 +3,7 @@ package scene
 import (
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 
@@ -72,6 +73,44 @@ type Terrain struct {
 	// default to true.
 	CastShadow    *bool
 	ReceiveShadow *bool
+	// Tiles optionally defines a multi-cell streamed terrain. When non-empty,
+	// Heightmap may be nil and queries and lowering operate over Tiles.
+	Tiles []TerrainTile
+	// TileLoadRadius is the optional distance, in meters, around the camera
+	// within which tiles are streamed in by the browser. Zero lets the browser
+	// pick a default.
+	TileLoadRadius float64
+	// TileUnloadRadius is the optional distance, in meters, beyond which tiles
+	// are unloaded by the browser. When positive, it must be at least
+	// TileLoadRadius. Zero lets the browser pick a default.
+	TileUnloadRadius float64
+}
+
+// TerrainTile is one streamed heightmap cell in a multi-tile Terrain.
+type TerrainTile struct {
+	// ID names the tile. Empty defaults to "tile-<i>" when lowered.
+	ID string
+	// Heightmap is the height source for this tile. Required.
+	Heightmap *Heightmap
+	// Src optionally names a URL of the same samples as a headerless
+	// little-endian 16-bit file (HeightmapFromRaw's input).
+	Src string
+	// MinX and MinZ are the world coordinates of the tile's minimum X and Z
+	// corner.
+	MinX float64
+	MinZ float64
+	// Width and Depth are the world extent along X and Z in meters. Zero
+	// Width falls back to Terrain.Width (or 256); zero Depth falls back to
+	// Width (or Terrain.Depth when Width is also zero).
+	Width float64
+	Depth float64
+	// BaseY is the world Y of sample value zero for this tile.
+	BaseY float64
+	// HeightScale is the world height, in meters, of sample value 65535.
+	// Zero falls back to Terrain.HeightScale (or 32).
+	HeightScale float64
+	// Splat optionally paints the masks of layers 1, 2 and 3 across this tile.
+	Splat *SplatMap
 }
 
 // TerrainLayer is one splat material. Masks multiply: a layer shows where the
@@ -132,6 +171,7 @@ const (
 	defaultTerrainTriplanarSlope = 35.0
 	defaultTerrainLayerColor     = "#6f7d4c"
 	terrainOpenHeight            = 1e6
+	terrainSeamEpsilon           = 1e-6
 )
 
 // TerrainSample is the result of one height query.
@@ -165,11 +205,8 @@ var errTerrainHeightmap = errors.New("scene: terrain needs a Heightmap")
 
 // Validate reports why the terrain cannot be drawn or queried.
 func (t *Terrain) Validate() error {
-	if t == nil || t.Heightmap == nil {
+	if t == nil {
 		return errTerrainHeightmap
-	}
-	if err := t.Heightmap.Validate(); err != nil {
-		return err
 	}
 	for _, value := range []float64{t.Position.X, t.Position.Y, t.Position.Z, t.Width, t.Depth, t.HeightScale} {
 		if math.IsNaN(value) || math.IsInf(value, 0) {
@@ -179,16 +216,73 @@ func (t *Terrain) Validate() error {
 	if t.Width < 0 || t.Depth < 0 || t.HeightScale < 0 {
 		return errors.New("scene: terrain Width, Depth and HeightScale must not be negative")
 	}
+	if math.IsNaN(t.TileLoadRadius) || math.IsInf(t.TileLoadRadius, 0) || t.TileLoadRadius < 0 {
+		return errors.New("scene: terrain TileLoadRadius must be finite and not negative")
+	}
+	if math.IsNaN(t.TileUnloadRadius) || math.IsInf(t.TileUnloadRadius, 0) || t.TileUnloadRadius < 0 {
+		return errors.New("scene: terrain TileUnloadRadius must be finite and not negative")
+	}
+	if t.TileUnloadRadius > 0 && t.TileUnloadRadius < t.TileLoadRadius {
+		return errors.New("scene: terrain TileUnloadRadius must not be less than TileLoadRadius")
+	}
 	if t.Splat != nil {
-		if t.Splat.Columns < 1 || t.Splat.Rows < 1 || len(t.Splat.Data) != t.Splat.Columns*t.Splat.Rows*4 {
-			return errors.New("scene: terrain splat data must hold Columns*Rows RGBA texels")
+		if err := validateSplatMap(t.Splat); err != nil {
+			return err
 		}
+	}
+	if len(t.Tiles) > 0 {
+		if t.Heightmap != nil {
+			if err := t.Heightmap.Validate(); err != nil {
+				return err
+			}
+		}
+		seen := make(map[string]struct{}, len(t.Tiles))
+		for i, tile := range t.Tiles {
+			if tile.Heightmap == nil {
+				return fmt.Errorf("scene: terrain tile %d needs a Heightmap", i)
+			}
+			if err := tile.Heightmap.Validate(); err != nil {
+				return fmt.Errorf("scene: terrain tile %d: %w", i, err)
+			}
+			for _, value := range []float64{tile.MinX, tile.MinZ, tile.Width, tile.Depth, tile.BaseY, tile.HeightScale} {
+				if math.IsNaN(value) || math.IsInf(value, 0) {
+					return fmt.Errorf("scene: terrain tile %d position and size must be finite", i)
+				}
+			}
+			if tile.Width < 0 || tile.Depth < 0 || tile.HeightScale < 0 {
+				return fmt.Errorf("scene: terrain tile %d Width, Depth and HeightScale must not be negative", i)
+			}
+			if tile.Splat != nil {
+				if err := validateSplatMap(tile.Splat); err != nil {
+					return fmt.Errorf("scene: terrain tile %d: %w", i, err)
+				}
+			}
+			id := strings.TrimSpace(tile.ID)
+			if id == "" {
+				id = fmt.Sprintf("tile-%d", i)
+			}
+			if _, dup := seen[id]; dup {
+				return fmt.Errorf("scene: duplicate terrain tile id %q", id)
+			}
+			seen[id] = struct{}{}
+		}
+		return nil
+	}
+	if t.Heightmap == nil {
+		return errTerrainHeightmap
+	}
+	return t.Heightmap.Validate()
+}
+
+func validateSplatMap(s *SplatMap) error {
+	if s.Columns < 1 || s.Rows < 1 || len(s.Data) != s.Columns*s.Rows*4 {
+		return errors.New("scene: terrain splat data must hold Columns*Rows RGBA texels")
 	}
 	return nil
 }
 
 func (t *Terrain) frame() (terrainFrame, bool) {
-	if t.Validate() != nil {
+	if t == nil || len(t.Tiles) > 0 || t.Validate() != nil {
 		return terrainFrame{}, false
 	}
 	sizeX := t.Width
@@ -217,13 +311,53 @@ func (t *Terrain) frame() (terrainFrame, bool) {
 	}, true
 }
 
-// Bounds returns the terrain's world XZ rectangle and its world height range
-// (the lowest and highest sample actually present).
-func (t *Terrain) Bounds() (minimum, maximum Vector3) {
-	f, ok := t.frame()
-	if !ok {
-		return Vector3{}, Vector3{}
+func (t *Terrain) tileFrames() ([]terrainFrame, bool) {
+	if t == nil || len(t.Tiles) == 0 || t.Validate() != nil {
+		return nil, false
 	}
+	frames := make([]terrainFrame, len(t.Tiles))
+	for i, tile := range t.Tiles {
+		sizeX := tile.Width
+		if sizeX <= 0 {
+			sizeX = t.Width
+		}
+		if sizeX <= 0 {
+			sizeX = defaultTerrainSize
+		}
+		sizeZ := tile.Depth
+		if sizeZ <= 0 {
+			if tile.Width > 0 {
+				sizeZ = tile.Width
+			} else if t.Depth > 0 {
+				sizeZ = t.Depth
+			} else {
+				sizeZ = sizeX
+			}
+		}
+		scale := tile.HeightScale
+		if scale <= 0 {
+			scale = t.HeightScale
+		}
+		if scale <= 0 {
+			scale = defaultTerrainHeightScale
+		}
+		h := tile.Heightmap
+		frames[i] = terrainFrame{
+			heightmap: h,
+			minX:      tile.MinX,
+			minZ:      tile.MinZ,
+			sizeX:     sizeX,
+			sizeZ:     sizeZ,
+			texelX:    sizeX / float64(h.Columns-1),
+			texelZ:    sizeZ / float64(h.Rows-1),
+			baseY:     tile.BaseY,
+			scale:     scale,
+		}
+	}
+	return frames, true
+}
+
+func (f terrainFrame) bounds() (minimum, maximum Vector3) {
 	low, high := uint16(65535), uint16(0)
 	for _, value := range f.heightmap.Data {
 		low = min(low, value)
@@ -234,15 +368,102 @@ func (t *Terrain) Bounds() (minimum, maximum Vector3) {
 	return minimum, maximum
 }
 
+func (f terrainFrame) contains(x, z float64) bool {
+	return x >= f.minX && x <= f.minX+f.sizeX && z >= f.minZ && z <= f.minZ+f.sizeZ
+}
+
+func (f terrainFrame) containsWithMargin(x, z, margin float64) bool {
+	return x >= f.minX-margin && x <= f.minX+f.sizeX+margin &&
+		z >= f.minZ-margin && z <= f.minZ+f.sizeZ+margin
+}
+
+func nearestTileFrame(frames []terrainFrame, x, z float64) terrainFrame {
+	best := frames[0]
+	bestDist := math.Inf(1)
+	for _, f := range frames {
+		cx := clampFloat(x, f.minX, f.minX+f.sizeX)
+		cz := clampFloat(z, f.minZ, f.minZ+f.sizeZ)
+		dx := x - cx
+		dz := z - cz
+		distSq := float64(dx*dx) + float64(dz*dz)
+		if distSq < bestDist {
+			bestDist = distSq
+			best = f
+		}
+	}
+	return best
+}
+
+func tileNormal(frames []terrainFrame, x, z float64) Vector3 {
+	var sum Vector3
+	count := 0
+	for _, f := range frames {
+		if f.containsWithMargin(x, z, terrainSeamEpsilon) {
+			n := f.normal(x, z)
+			sum.X += n.X
+			sum.Y += n.Y
+			sum.Z += n.Z
+			count++
+		}
+	}
+	if count == 0 {
+		return nearestTileFrame(frames, x, z).normal(x, z)
+	}
+	if count == 1 {
+		return sum
+	}
+	return terrainNormalize(sum)
+}
+
+// Bounds returns the terrain's world XZ rectangle and its world height range
+// (the lowest and highest sample actually present).
+func (t *Terrain) Bounds() (minimum, maximum Vector3) {
+	if frames, ok := t.tileFrames(); ok {
+		minX, minY, minZ := math.Inf(1), math.Inf(1), math.Inf(1)
+		maxX, maxY, maxZ := math.Inf(-1), math.Inf(-1), math.Inf(-1)
+		for _, f := range frames {
+			fMin, fMax := f.bounds()
+			minX = math.Min(minX, fMin.X)
+			minY = math.Min(minY, fMin.Y)
+			minZ = math.Min(minZ, fMin.Z)
+			maxX = math.Max(maxX, fMax.X)
+			maxY = math.Max(maxY, fMax.Y)
+			maxZ = math.Max(maxZ, fMax.Z)
+		}
+		return Vector3{X: minX, Y: minY, Z: minZ}, Vector3{X: maxX, Y: maxY, Z: maxZ}
+	}
+	f, ok := t.frame()
+	if !ok {
+		return Vector3{}, Vector3{}
+	}
+	return f.bounds()
+}
+
 // Contains reports whether the world point (x, z) lies on the terrain.
 func (t *Terrain) Contains(x, z float64) bool {
+	if frames, ok := t.tileFrames(); ok {
+		for _, f := range frames {
+			if f.contains(x, z) {
+				return true
+			}
+		}
+		return false
+	}
 	f, ok := t.frame()
-	return ok && x >= f.minX && x <= f.minX+f.sizeX && z >= f.minZ && z <= f.minZ+f.sizeZ
+	return ok && f.contains(x, z)
 }
 
 // HeightAt returns the world Y of the surface at (x, z). Outside the terrain
 // it clamps to the nearest edge. An invalid terrain returns 0.
 func (t *Terrain) HeightAt(x, z float64) float64 {
+	if frames, ok := t.tileFrames(); ok {
+		for _, f := range frames {
+			if f.contains(x, z) {
+				return f.height(x, z)
+			}
+		}
+		return nearestTileFrame(frames, x, z).height(x, z)
+	}
 	f, ok := t.frame()
 	if !ok {
 		return 0
@@ -250,8 +471,13 @@ func (t *Terrain) HeightAt(x, z float64) float64 {
 	return f.height(x, z)
 }
 
-// NormalAt returns the smooth unit surface normal at (x, z).
+// NormalAt returns the smooth unit surface normal at (x, z). On a multi-tile
+// terrain, normals across a shared tile boundary (within 1e-6 m) are blended
+// and renormalized.
 func (t *Terrain) NormalAt(x, z float64) Vector3 {
+	if frames, ok := t.tileFrames(); ok {
+		return tileNormal(frames, x, z)
+	}
 	f, ok := t.frame()
 	if !ok {
 		return Vector3{Y: 1}
@@ -259,8 +485,31 @@ func (t *Terrain) NormalAt(x, z float64) Vector3 {
 	return f.normal(x, z)
 }
 
-// Sample returns the height, normal and slope at (x, z) in one query.
+// Sample returns the height, normal and slope at (x, z) in one query. On a
+// multi-tile terrain, normals across a shared tile boundary (within 1e-6 m)
+// are blended and renormalized.
 func (t *Terrain) Sample(x, z float64) TerrainSample {
+	if frames, ok := t.tileFrames(); ok {
+		inside := false
+		var target terrainFrame
+		for _, f := range frames {
+			if f.contains(x, z) {
+				target = f
+				inside = true
+				break
+			}
+		}
+		if !inside {
+			target = nearestTileFrame(frames, x, z)
+		}
+		normal := tileNormal(frames, x, z)
+		return TerrainSample{
+			Height: target.height(x, z),
+			Normal: normal,
+			Slope:  slopeDegrees(normal),
+			Inside: inside,
+		}
+	}
 	f, ok := t.frame()
 	if !ok {
 		return TerrainSample{Normal: Vector3{Y: 1}}
@@ -270,7 +519,7 @@ func (t *Terrain) Sample(x, z float64) TerrainSample {
 		Height: f.height(x, z),
 		Normal: normal,
 		Slope:  slopeDegrees(normal),
-		Inside: x >= f.minX && x <= f.minX+f.sizeX && z >= f.minZ && z <= f.minZ+f.sizeZ,
+		Inside: f.contains(x, z),
 	}
 }
 
@@ -311,28 +560,53 @@ func slopeDegrees(normal Vector3) float64 {
 // TerrainIR is the wire form of Terrain under environment.terrain. Heights
 // carries the samples as base64 little-endian uint16 unless Src names a file.
 type TerrainIR struct {
-	ID             string           `json:"id"`
-	Columns        int              `json:"columns"`
-	Rows           int              `json:"rows"`
-	Heights        string           `json:"heights,omitempty"`
-	Src            string           `json:"src,omitempty"`
-	MinX           float64          `json:"minX"`
-	MinZ           float64          `json:"minZ"`
-	SizeX          float64          `json:"sizeX"`
-	SizeZ          float64          `json:"sizeZ"`
-	BaseY          float64          `json:"baseY"`
-	HeightScale    float64          `json:"heightScale"`
-	MinHeight      float64          `json:"minHeight"`
-	MaxHeight      float64          `json:"maxHeight"`
-	Levels         int              `json:"levels"`
-	Spacing        float64          `json:"spacing"`
-	LODErrors      []float64        `json:"lodErrors"`
-	PixelError     float64          `json:"pixelError"`
-	TriplanarSlope float64          `json:"triplanarSlope"`
-	Layers         []TerrainLayerIR `json:"layers"`
-	Splat          *TerrainSplatIR  `json:"splat,omitempty"`
-	CastShadow     bool             `json:"castShadow"`
-	ReceiveShadow  bool             `json:"receiveShadow"`
+	ID               string           `json:"id"`
+	Columns          int              `json:"columns"`
+	Rows             int              `json:"rows"`
+	Heights          string           `json:"heights,omitempty"`
+	Src              string           `json:"src,omitempty"`
+	MinX             float64          `json:"minX"`
+	MinZ             float64          `json:"minZ"`
+	SizeX            float64          `json:"sizeX"`
+	SizeZ            float64          `json:"sizeZ"`
+	BaseY            float64          `json:"baseY"`
+	HeightScale      float64          `json:"heightScale"`
+	MinHeight        float64          `json:"minHeight"`
+	MaxHeight        float64          `json:"maxHeight"`
+	Levels           int              `json:"levels"`
+	Spacing          float64          `json:"spacing"`
+	LODErrors        []float64        `json:"lodErrors"`
+	PixelError       float64          `json:"pixelError"`
+	TriplanarSlope   float64          `json:"triplanarSlope"`
+	Layers           []TerrainLayerIR `json:"layers"`
+	Splat            *TerrainSplatIR  `json:"splat,omitempty"`
+	CastShadow       bool             `json:"castShadow"`
+	ReceiveShadow    bool             `json:"receiveShadow"`
+	Tiles            []TerrainTileIR  `json:"tiles,omitempty"`
+	TileLoadRadius   float64          `json:"tileLoadRadius,omitempty"`
+	TileUnloadRadius float64          `json:"tileUnloadRadius,omitempty"`
+}
+
+// TerrainTileIR is the wire form of one TerrainTile under
+// environment.terrain.tiles.
+type TerrainTileIR struct {
+	ID          string          `json:"id"`
+	Columns     int             `json:"columns"`
+	Rows        int             `json:"rows"`
+	Heights     string          `json:"heights,omitempty"`
+	Src         string          `json:"src,omitempty"`
+	MinX        float64         `json:"minX"`
+	MinZ        float64         `json:"minZ"`
+	SizeX       float64         `json:"sizeX"`
+	SizeZ       float64         `json:"sizeZ"`
+	BaseY       float64         `json:"baseY"`
+	HeightScale float64         `json:"heightScale"`
+	MinHeight   float64         `json:"minHeight"`
+	MaxHeight   float64         `json:"maxHeight"`
+	Levels      int             `json:"levels"`
+	Spacing     float64         `json:"spacing"`
+	LODErrors   []float64       `json:"lodErrors"`
+	Splat       *TerrainSplatIR `json:"splat,omitempty"`
 }
 
 // TerrainLayerIR is one resolved layer: every default applied, open height
@@ -358,25 +632,24 @@ type TerrainSplatIR struct {
 	Data    string `json:"data"`
 }
 
-// SceneIR lowers the terrain to its wire form. An invalid terrain lowers to
-// nil, so the browser draws nothing instead of a broken surface.
-func (t *Terrain) SceneIR() *TerrainIR {
-	f, ok := t.frame()
-	if !ok {
+func lowerTerrainSplat(s *SplatMap) *TerrainSplatIR {
+	if s == nil {
 		return nil
 	}
-	h := f.heightmap
-	derived := h.derived(f.sizeX, f.sizeZ)
-	id := strings.TrimSpace(t.ID)
+	return &TerrainSplatIR{Columns: s.Columns, Rows: s.Rows, Data: base64.StdEncoding.EncodeToString(s.Data)}
+}
+
+func (t *Terrain) resolveSettings() (id string, pixelError, triplanar float64) {
+	id = strings.TrimSpace(t.ID)
 	if id == "" {
 		id = "terrain"
 	}
-	pixelError := t.PixelError
+	pixelError = t.PixelError
 	if pixelError <= 0 || math.IsNaN(pixelError) {
 		pixelError = defaultTerrainPixelError
 	}
 	pixelError = clampFloat(pixelError, 0.25, 16)
-	triplanar := t.TriplanarSlope
+	triplanar = t.TriplanarSlope
 	switch {
 	case triplanar == 0 || math.IsNaN(triplanar):
 		triplanar = defaultTerrainTriplanarSlope
@@ -385,6 +658,98 @@ func (t *Terrain) SceneIR() *TerrainIR {
 	default:
 		triplanar = clampFloat(triplanar, 1, 90)
 	}
+	return id, pixelError, triplanar
+}
+
+// SceneIR lowers the terrain to its wire form. An invalid terrain lowers to
+// nil, so the browser draws nothing instead of a broken surface.
+func (t *Terrain) SceneIR() *TerrainIR {
+	if frames, ok := t.tileFrames(); ok {
+		id, pixelError, triplanar := t.resolveSettings()
+		tiles := make([]TerrainTileIR, len(frames))
+		minX, minY, minZ := math.Inf(1), math.Inf(1), math.Inf(1)
+		maxX, maxY, maxZ := math.Inf(-1), math.Inf(-1), math.Inf(-1)
+		minBaseY := math.Inf(1)
+		maxScale := 0.0
+		for i, f := range frames {
+			tile := t.Tiles[i]
+			h := f.heightmap
+			derived := h.derived(f.sizeX, f.sizeZ)
+			tileID := strings.TrimSpace(tile.ID)
+			if tileID == "" {
+				tileID = fmt.Sprintf("tile-%d", i)
+			}
+			errorsMeters := make([]float64, len(derived.lod.errors))
+			for j, value := range derived.lod.errors {
+				errorsMeters[j] = float64(value * f.scale)
+			}
+			minH := f.baseY + float64(float64(derived.minimum)/65535*f.scale)
+			maxH := f.baseY + float64(float64(derived.maximum)/65535*f.scale)
+			item := TerrainTileIR{
+				ID:          tileID,
+				Columns:     h.Columns,
+				Rows:        h.Rows,
+				MinX:        f.minX,
+				MinZ:        f.minZ,
+				SizeX:       f.sizeX,
+				SizeZ:       f.sizeZ,
+				BaseY:       f.baseY,
+				HeightScale: f.scale,
+				MinHeight:   minH,
+				MaxHeight:   maxH,
+				Levels:      derived.lod.levels,
+				Spacing:     derived.lod.spacing,
+				LODErrors:   errorsMeters,
+				Splat:       lowerTerrainSplat(tile.Splat),
+			}
+			if src := strings.TrimSpace(tile.Src); src != "" {
+				item.Src = src
+			} else {
+				item.Heights = derived.heights
+			}
+			tiles[i] = item
+			minX = math.Min(minX, f.minX)
+			minZ = math.Min(minZ, f.minZ)
+			maxX = math.Max(maxX, f.minX+f.sizeX)
+			maxZ = math.Max(maxZ, f.minZ+f.sizeZ)
+			minY = math.Min(minY, minH)
+			maxY = math.Max(maxY, maxH)
+			minBaseY = math.Min(minBaseY, f.baseY)
+			maxScale = math.Max(maxScale, f.scale)
+		}
+		out := &TerrainIR{
+			ID:             id,
+			MinX:           minX,
+			MinZ:           minZ,
+			SizeX:          maxX - minX,
+			SizeZ:          maxZ - minZ,
+			BaseY:          minBaseY,
+			HeightScale:    maxScale,
+			MinHeight:      minY,
+			MaxHeight:      maxY,
+			PixelError:     pixelError,
+			TriplanarSlope: triplanar,
+			Layers:         lowerTerrainLayers(t.Layers),
+			Splat:          lowerTerrainSplat(t.Splat),
+			CastShadow:     t.CastShadow == nil || *t.CastShadow,
+			ReceiveShadow:  t.ReceiveShadow == nil || *t.ReceiveShadow,
+			Tiles:          tiles,
+		}
+		if t.TileLoadRadius > 0 {
+			out.TileLoadRadius = t.TileLoadRadius
+		}
+		if t.TileUnloadRadius > 0 {
+			out.TileUnloadRadius = t.TileUnloadRadius
+		}
+		return out
+	}
+	f, ok := t.frame()
+	if !ok {
+		return nil
+	}
+	h := f.heightmap
+	derived := h.derived(f.sizeX, f.sizeZ)
+	id, pixelError, triplanar := t.resolveSettings()
 	errorsMeters := make([]float64, len(derived.lod.errors))
 	for i, value := range derived.lod.errors {
 		errorsMeters[i] = float64(value * f.scale)
@@ -415,9 +780,7 @@ func (t *Terrain) SceneIR() *TerrainIR {
 	} else {
 		out.Heights = derived.heights
 	}
-	if t.Splat != nil {
-		out.Splat = &TerrainSplatIR{Columns: t.Splat.Columns, Rows: t.Splat.Rows, Data: base64.StdEncoding.EncodeToString(t.Splat.Data)}
-	}
+	out.Splat = lowerTerrainSplat(t.Splat)
 	return out
 }
 

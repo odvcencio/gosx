@@ -372,3 +372,282 @@ func TestHeightmapDimensionsOverflowRejected(t *testing.T) {
 		t.Fatalf("generator reduced to %dx%d, want 2500x2500", generated.Columns, generated.Rows)
 	}
 }
+
+func TestTerrainTilesSceneIRAndZeroWireLeak(t *testing.T) {
+	hSingle := planeHeightmap(t, 17, 17, func(u, v float64) float64 { return 0.2*u + 0.3*v })
+	single := &Terrain{Heightmap: hSingle, Width: 64, Depth: 64, HeightScale: 16}
+	singleData, err := json.Marshal(single.SceneIR())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"tiles"`, `"tileLoadRadius"`, `"tileUnloadRadius"`} {
+		if strings.Contains(string(singleData), key) {
+			t.Fatalf("single terrain leaked %s into wire JSON: %s", key, singleData)
+		}
+	}
+	// Even if radii are set without any tiles, nothing leaks onto the wire.
+	singleWithRadii := &Terrain{
+		Heightmap:        hSingle,
+		Width:            64,
+		Depth:            64,
+		HeightScale:      16,
+		TileLoadRadius:   100,
+		TileUnloadRadius: 150,
+	}
+	singleRadiiData, err := json.Marshal(singleWithRadii.SceneIR())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(singleData, singleRadiiData) {
+		t.Fatalf("single terrain with radii differed from plain single terrain\nplain: %s\nradii: %s", singleData, singleRadiiData)
+	}
+
+	hWest := GenerateHeightmap(TerrainNoise{Seed: 5, Columns: 17, Rows: 17})
+	hEast := GenerateHeightmap(TerrainNoise{Seed: 9, Columns: 17, Rows: 17})
+	tiled := &Terrain{
+		ID:               "world",
+		TileLoadRadius:   120,
+		TileUnloadRadius: 180,
+		Tiles: []TerrainTile{
+			{
+				ID:          "west",
+				Heightmap:   hWest,
+				MinX:        0,
+				MinZ:        0,
+				Width:       64,
+				Depth:       64,
+				BaseY:       -2,
+				HeightScale: 20,
+				Splat:       &SplatMap{Columns: 1, Rows: 1, Data: []byte{255, 0, 0, 0}},
+			},
+			{
+				Heightmap:   hEast,
+				Src:         " /tiles/east.r16 ",
+				MinX:        64,
+				MinZ:        0,
+				Width:       64,
+				Depth:       64,
+				BaseY:       -2,
+				HeightScale: 20,
+			},
+		},
+	}
+	ir := tiled.SceneIR()
+	if ir == nil {
+		t.Fatal("valid tiled terrain lowered to nil")
+	}
+	if ir.ID != "world" || ir.TileLoadRadius != 120 || ir.TileUnloadRadius != 180 {
+		t.Fatalf("tiled header wrong: %+v", ir)
+	}
+	if ir.MinX != 0 || ir.MinZ != 0 || ir.SizeX != 128 || ir.SizeZ != 64 {
+		t.Fatalf("tiled bounds wrong: minX=%v minZ=%v sizeX=%v sizeZ=%v", ir.MinX, ir.MinZ, ir.SizeX, ir.SizeZ)
+	}
+	if len(ir.Tiles) != 2 {
+		t.Fatalf("len(Tiles) = %d, want 2", len(ir.Tiles))
+	}
+	west, east := ir.Tiles[0], ir.Tiles[1]
+	if west.ID != "west" || west.Columns != 17 || west.Rows != 17 || west.Heights == "" || west.Src != "" || west.Splat == nil {
+		t.Fatalf("west tile lowering wrong: %+v", west)
+	}
+	if west.MinX != 0 || west.MinZ != 0 || west.SizeX != 64 || west.SizeZ != 64 || west.BaseY != -2 || west.HeightScale != 20 {
+		t.Fatalf("west tile frame wrong: %+v", west)
+	}
+	if len(west.LODErrors) != west.Levels || west.Levels < 1 || west.Spacing <= 0 {
+		t.Fatalf("west tile LOD wrong: levels=%d spacing=%v errors=%v", west.Levels, west.Spacing, west.LODErrors)
+	}
+	raw, err := base64.StdEncoding.DecodeString(west.Heights)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := HeightmapFromRaw(raw, west.Columns, west.Rows, binary.LittleEndian)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(decoded.Data, hWest.Data) {
+		t.Fatal("west tile wire heights do not round-trip")
+	}
+	if east.ID != "tile-1" || east.Src != "/tiles/east.r16" || east.Heights != "" || east.Splat != nil {
+		t.Fatalf("east tile lowering wrong: %+v", east)
+	}
+	tiledData, err := json.Marshal(ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"tiles"`, `"tileLoadRadius":120`, `"tileUnloadRadius":180`, `"src":"/tiles/east.r16"`} {
+		if !strings.Contains(string(tiledData), key) {
+			t.Fatalf("tiled wire missing %s: %s", key, tiledData)
+		}
+	}
+}
+
+func TestTerrainTilesMultiTileQueries(t *testing.T) {
+	hA := planeHeightmap(t, 9, 9, func(u, v float64) float64 { return 0.2 })
+	hB := planeHeightmap(t, 9, 9, func(u, v float64) float64 { return 0.5 })
+	hC := planeHeightmap(t, 9, 9, func(u, v float64) float64 { return 0.8 })
+	terrain := &Terrain{
+		Tiles: []TerrainTile{
+			{ID: "a", Heightmap: hA, MinX: 0, MinZ: 0, Width: 32, Depth: 32, BaseY: 0, HeightScale: 10},
+			{ID: "b", Heightmap: hB, MinX: 32, MinZ: 0, Width: 32, Depth: 32, BaseY: 5, HeightScale: 10},
+			{ID: "c", Heightmap: hC, MinX: 0, MinZ: 32, Width: 32, Depth: 32, BaseY: -1, HeightScale: 10},
+		},
+	}
+	if !terrain.Contains(10, 10) || !terrain.Contains(48, 10) || !terrain.Contains(10, 48) {
+		t.Fatal("Contains returned false inside a tile")
+	}
+	// Empty corner of the L-shaped layout is outside all tiles.
+	if terrain.Contains(48, 48) || terrain.Contains(-5, 10) {
+		t.Fatal("Contains returned true outside all tiles")
+	}
+	bMin, bMax := terrain.Bounds()
+	if bMin.X != 0 || bMin.Z != 0 || bMax.X != 64 || bMax.Z != 64 {
+		t.Fatalf("Bounds XZ = %+v..%+v, want (0,0)..(64,64)", bMin, bMax)
+	}
+	if math.Abs(bMin.Y-2) > 1e-3 || math.Abs(bMax.Y-10) > 1e-3 {
+		t.Fatalf("Bounds Y = %v..%v, want 2..10", bMin.Y, bMax.Y)
+	}
+	if got := terrain.HeightAt(10, 10); math.Abs(got-2) > 1e-3 {
+		t.Fatalf("HeightAt tile A = %v, want 2", got)
+	}
+	if got := terrain.HeightAt(48, 10); math.Abs(got-10) > 1e-3 {
+		t.Fatalf("HeightAt tile B = %v, want 10", got)
+	}
+	if got := terrain.HeightAt(10, 48); math.Abs(got-7) > 1e-3 {
+		t.Fatalf("HeightAt tile C = %v, want 7", got)
+	}
+	// Outside all tiles clamps to the nearest tile edge.
+	if got := terrain.HeightAt(-20, 10); math.Abs(got-2) > 1e-3 {
+		t.Fatalf("HeightAt clamped to A = %v, want 2", got)
+	}
+	if got := terrain.HeightAt(100, 10); math.Abs(got-10) > 1e-3 {
+		t.Fatalf("HeightAt clamped to B = %v, want 10", got)
+	}
+	sIn := terrain.Sample(48, 10)
+	if !sIn.Inside || math.Abs(sIn.Height-10) > 1e-3 || math.Abs(sIn.Normal.Y-1) > 1e-6 || sIn.Slope > 1e-3 {
+		t.Fatalf("Sample inside tile B = %+v", sIn)
+	}
+	sOut := terrain.Sample(48, 48)
+	if sOut.Inside {
+		t.Fatalf("Sample in empty corner marked Inside: %+v", sOut)
+	}
+}
+
+func TestTerrainTilesBoundarySeamNormalContinuity(t *testing.T) {
+	// Symmetric ridge peaking along x = 32: west tile slopes up toward the seam,
+	// east tile slopes down away from it. Their unblended one-sided normals
+	// point in opposite X directions, while the blended seam normal points up.
+	hWest := planeHeightmap(t, 33, 33, func(u, v float64) float64 {
+		return 0.5 + 0.4*math.Sin(u*math.Pi/2)
+	})
+	hEast := planeHeightmap(t, 33, 33, func(u, v float64) float64 {
+		return 0.5 + 0.4*math.Sin((1+u)*math.Pi/2)
+	})
+	terrain := &Terrain{
+		Tiles: []TerrainTile{
+			{ID: "west", Heightmap: hWest, MinX: 0, MinZ: 0, Width: 32, Depth: 32, HeightScale: 20},
+			{ID: "east", Heightmap: hEast, MinX: 32, MinZ: 0, Width: 32, Depth: 32, HeightScale: 20},
+		},
+	}
+	for _, z := range []float64{4, 16, 28} {
+		nLeft := terrain.NormalAt(32-1e-7, z)
+		nSeam := terrain.NormalAt(32, z)
+		nRight := terrain.NormalAt(32+1e-7, z)
+		sSeam := terrain.Sample(32, z)
+		for name, n := range map[string]Vector3{"left": nLeft, "seam": nSeam, "right": nRight, "sample": sSeam.Normal} {
+			length := math.Sqrt(n.X*n.X + n.Y*n.Y + n.Z*n.Z)
+			if math.Abs(length-1) > 1e-9 {
+				t.Errorf("z=%v %s normal not unit length: %+v (len=%v)", z, name, n, length)
+			}
+		}
+		if math.Abs(nSeam.X) > 1e-4 || math.Abs(nSeam.Y-1) > 1e-4 || math.Abs(nSeam.Z) > 1e-4 {
+			t.Errorf("z=%v blended seam normal = %+v, want ~{0, 1, 0}", z, nSeam)
+		}
+		if math.Abs(nLeft.X-nRight.X) > 1e-5 || math.Abs(nLeft.Y-nRight.Y) > 1e-5 || math.Abs(nLeft.Z-nRight.Z) > 1e-5 {
+			t.Errorf("z=%v seam normal discontinuous: left=%+v right=%+v", z, nLeft, nRight)
+		}
+		if math.Abs(nSeam.X-sSeam.Normal.X) > 1e-9 || math.Abs(nSeam.Y-sSeam.Normal.Y) > 1e-9 || math.Abs(nSeam.Z-sSeam.Normal.Z) > 1e-9 {
+			t.Errorf("z=%v NormalAt=%+v differs from Sample.Normal=%+v", z, nSeam, sSeam.Normal)
+		}
+	}
+}
+
+func TestTerrainTilesValidate(t *testing.T) {
+	h := GenerateHeightmap(TerrainNoise{Seed: 1, Columns: 9, Rows: 9})
+	// Valid tiled terrain with Heightmap == nil and duplicate empty IDs.
+	ok := &Terrain{
+		TileLoadRadius:   50,
+		TileUnloadRadius: 80,
+		Tiles: []TerrainTile{
+			{Heightmap: h, MinX: 0, MinZ: 0, Width: 32, Depth: 32},
+			{Heightmap: h, MinX: 32, MinZ: 0, Width: 32, Depth: 32},
+		},
+	}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("valid tiled terrain rejected: %v", err)
+	}
+	if ok.SceneIR() == nil {
+		t.Fatal("valid tiled terrain lowered to nil")
+	}
+
+	cases := map[string]*Terrain{
+		"missing heightmap": {
+			Tiles: []TerrainTile{{ID: "a", MinX: 0, MinZ: 0, Width: 32, Depth: 32}},
+		},
+		"invalid heightmap": {
+			Tiles: []TerrainTile{{ID: "a", Heightmap: &Heightmap{Columns: 1, Rows: 1, Data: []uint16{0}}}},
+		},
+		"negative width": {
+			Tiles: []TerrainTile{{ID: "a", Heightmap: h, Width: -1}},
+		},
+		"negative depth": {
+			Tiles: []TerrainTile{{ID: "a", Heightmap: h, Depth: -1}},
+		},
+		"negative heightScale": {
+			Tiles: []TerrainTile{{ID: "a", Heightmap: h, HeightScale: -1}},
+		},
+		"non-finite minX": {
+			Tiles: []TerrainTile{{ID: "a", Heightmap: h, MinX: math.Inf(1)}},
+		},
+		"non-finite minZ": {
+			Tiles: []TerrainTile{{ID: "a", Heightmap: h, MinZ: math.NaN()}},
+		},
+		"non-finite baseY": {
+			Tiles: []TerrainTile{{ID: "a", Heightmap: h, BaseY: math.Inf(-1)}},
+		},
+		"bad splat": {
+			Tiles: []TerrainTile{{ID: "a", Heightmap: h, Splat: &SplatMap{Columns: 2, Rows: 2, Data: make([]byte, 4)}}},
+		},
+		"unload less than load": {
+			TileLoadRadius:   100,
+			TileUnloadRadius: 50,
+			Tiles:            []TerrainTile{{ID: "a", Heightmap: h}},
+		},
+		"negative load radius": {
+			TileLoadRadius: -1,
+			Tiles:          []TerrainTile{{ID: "a", Heightmap: h}},
+		},
+		"non-finite unload radius": {
+			TileUnloadRadius: math.NaN(),
+			Tiles:            []TerrainTile{{ID: "a", Heightmap: h}},
+		},
+		"duplicate tile ID": {
+			Tiles: []TerrainTile{
+				{ID: "east", Heightmap: h, MinX: 0, MinZ: 0},
+				{ID: " east ", Heightmap: h, MinX: 32, MinZ: 0},
+			},
+		},
+		"blank tile ID collides with explicit default": {
+			Tiles: []TerrainTile{
+				{ID: "tile-1", Heightmap: h, MinX: 0, MinZ: 0},
+				{ID: "   ", Heightmap: h, MinX: 32, MinZ: 0},
+			},
+		},
+	}
+	for name, terrain := range cases {
+		if err := terrain.Validate(); err == nil {
+			t.Errorf("%s: Validate accepted invalid tiled terrain", name)
+		}
+		if terrain.SceneIR() != nil {
+			t.Errorf("%s: SceneIR did not lower invalid tiled terrain to nil", name)
+		}
+	}
+}

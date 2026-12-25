@@ -511,3 +511,5 @@ A chain with bloom also holds one set of small glow and streak textures, shared 
   - `gosx build` / `cmd/gosx` emits static/edge deployment artifacts (`dist/edge/worker.js`, `dist/platform/deployment.json`, `dist/platform/vercel.json`) with Brotli/gzip content negotiation and hashed immutable `/assets/` and `/gosx/` caching.
 - **Module Boundaries & Stability Tiers**:
   - Root `go.mod` dependencies stay strictly minimal; optional transports (such as WebRTC and WebTransport) live in nested modules so core builds stay lean. See [stability tiers](STABILITY.md) for package readiness levels and wire ABI contracts.
+- **Streamed Multi-Tile Terrain (`terrain-tiles`)**:
+  - `bootstrap-feature-scene3d-terrain-tiles.js` loads lazily only when `environment.terrain.tiles` is non-empty (`(*sceneprobe.Probe).NeedsTerrainTiles()`), keeping single-terrain scenes on the base `bootstrap-feature-scene3d-terrain.js` chunk. It streams tiles with load/unload radius hysteresis, blends shared edge and corner normals symmetrically, rebases tile bounds across floating-origin shifts, and disposes evicted tile GPU/GL resources.

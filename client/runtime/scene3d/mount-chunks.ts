@@ -360,7 +360,7 @@
 
   // A scene command can add a wave spectrum after mount. Ask for the FFT chunk once; until it lands the renderer keeps
   // drawing Gerstner waves, and a failed fetch is not retried on every schedule.
-  var sceneOceanFFTLoad: any = null, sceneTerrainLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || ["instancedMeshes", "points", "computeParticles", "labels", "sprites", "html", "lights"].some((field: any): any => Array.from<any>(state?.[field]?.values?.() || []).some((record: any): any => record?.lodGroup))) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; }
+  var sceneOceanFFTLoad: any = null, sceneTerrainLoad: any = null, sceneTerrainTilesLoad: any = null; function sceneTerrainFeature(state: any) { /* terrain, wind and scatter bands (terrain.ts); one load per page, so a failed fetch is reported once and not retried on every schedule */ return (state?.environment?.terrain || state?.environment?.wind || ["instancedMeshes", "points", "computeParticles", "labels", "sprites", "html", "lights"].some((field: any): any => Array.from<any>(state?.[field]?.values?.() || []).some((record: any): any => record?.lodGroup))) && !window.__gosx_scene3d_terrain_api ? (sceneTerrainLoad = sceneTerrainLoad || ensureSceneGatedFeatureLoaded("terrain", "gosxScene3dTerrainUrl", "", true).catch((): any => null)) : null; } function sceneTerrainTilesFeature(state: any) { return Array.isArray(state?.environment?.terrain?.tiles) && state.environment.terrain.tiles.length > 0 && !window.__gosx_scene3d_terrain_tiles_api ? (sceneTerrainTilesLoad = sceneTerrainTilesLoad || ensureSceneGatedFeatureLoaded("terrain-tiles", "gosxScene3dTerrainTilesUrl", "", true).catch((): any => null)) : null; }
   // Shadows beyond the renderers' own maps, and fog shafts. A sun or a spot over
   // plain meshes needs none of it; a point light, a shadow atlas, terrain and
   // materials that move their vertices do. One load per page, as for terrain.
@@ -422,7 +422,7 @@
       waits[reason] = true;
       load.then(() => redraw!(reason));
     };
-    redrawAfter(sceneTerrainFeature(state), "terrain-ready");
+    redrawAfter(sceneTerrainFeature(state), "terrain-ready"); redrawAfter(sceneTerrainTilesFeature(state), "terrain-tiles-ready");
     redrawAfter(requestSceneOceanFFTIfNeeded(state), "ocean-fft-ready");
     redrawAfter(sceneShadowsFeature(state, materials), "shadows-ready");
     redrawAfter(sceneGPUDrivenHostFeature(state), "gpu-driven-host-ready");

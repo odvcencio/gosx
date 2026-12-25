@@ -262,6 +262,7 @@ function sceneTerrainGPUDisposeModel(res: any): void {
 function sceneTerrainGPUDispose(res: any): void {
   if (!res || res.kind !== "webgpu") return;
   sceneTerrainGPUDisposeModel(res);
+  if (res.tiles) (window as any).__gosx_scene3d_terrain_tiles_api?.disposeGPU?.(res);
   for (const key of ["index", "patchBuffer", "uniform", "material", "slot", "white"]) { if (res[key]) res[key].destroy(); res[key] = null; }
   res.depth?.dispose();
   res.pipelines = res.depth = null; res.kind = ""; res.model = null; res.modelKey = "";
@@ -377,6 +378,21 @@ function sceneTerrainGPUPipeline(res: any, o: any): any {
   return pipeline;
 }
 
+function sceneTerrainGPUEnsureMaterial(res: any, o: any, ir: any): void {
+  const materialKey = ir.receiveShadow !== false;
+  if (res.materialKey === materialKey && res.materialData && res.material) return;
+  const material = o.material({ color: "#ffffff", roughness: 1, metalness: 0 }, materialKey);
+  const data = material && material.data;
+  if (!data) throw new Error("terrain material data missing");
+  if (!res.material || res.materialSize !== data.byteLength) {
+    if (res.material) res.material.destroy();
+    res.material = o.device.createBuffer({ label: "gosx-terrain-material", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE });
+    res.materialSize = data.byteLength;
+  }
+  o.device.queue.writeBuffer(res.material, 0, data);
+  res.materialData = data; res.materialKey = materialKey;
+}
+
 // sceneTerrainGPUDraw is the renderer's per-frame entry. It returns the state
 // it publishes as data-gosx-scene3d-terrain: none, pending, failed or ready.
 function sceneTerrainGPUDraw(res: any, pass: any, o: any): string {
@@ -387,24 +403,14 @@ function sceneTerrainGPUDraw(res: any, pass: any, o: any): string {
     if (o.frameBuffer) o.device.queue.writeBuffer(o.frameBuffer, 160, wind);
     if (!ir) { if (res.kind) sceneTerrainGPUDispose(res); return state; }
     sceneTerrainGPUStatic(res, o.device);
+    if (ir.tiles?.length) { const a = (window as any).__gosx_scene3d_terrain_tiles_api; return state = a ? a.drawGPU(res, pass, o, ir) : "pending"; }
+    if (res.tiles?.size) (window as any).__gosx_scene3d_terrain_tiles_api?.disposeGPU(res);
     const model = sceneTerrainModelFor(res, ir);
     state = res.modelError ? "failed" : "pending";
     if (!model) return state;
     sceneTerrainGPUModel(res, o.device, model);
     const flags = sceneTerrainGPULayers(res, o, model);
-    const materialKey = ir.receiveShadow !== false;
-    if (res.materialKey !== materialKey || !res.materialData || !res.material) {
-      const material = o.material({ color: "#ffffff", roughness: 1, metalness: 0 }, materialKey);
-      const data = material && material.data;
-      if (!data) throw new Error("terrain material data missing");
-      if (!res.material || res.materialSize !== data.byteLength) {
-        if (res.material) res.material.destroy();
-        res.material = o.device.createBuffer({ label: "gosx-terrain-material", size: Math.max(256, data.byteLength), usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE });
-        res.materialSize = data.byteLength;
-      }
-      o.device.queue.writeBuffer(res.material, 0, data);
-      res.materialData = data; res.materialKey = materialKey;
-    }
+    sceneTerrainGPUEnsureMaterial(res, o, ir);
     const pipeline = sceneTerrainGPUPipeline(res, o);
     const validation = o.validation && o.validation.get(pipeline);
     if (validation && !validation.ready) return "pending";

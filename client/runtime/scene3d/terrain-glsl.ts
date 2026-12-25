@@ -261,6 +261,7 @@ function sceneTerrainGLDispose(res: any): void {
   if (!res || res.kind !== "webgl") return;
   const gl = res.gl;
   sceneTerrainGLDisposeModel(res, gl);
+  if (res.tiles) (window as any).__gosx_scene3d_terrain_tiles_api?.disposeGL?.(res, gl);
   if (res.program) gl.deleteProgram(res.program.program);
   res.depth?.dispose(); res.depth = null;
   if (res.vao) gl.deleteVertexArray(res.vao);
@@ -312,6 +313,21 @@ function sceneTerrainGLModel(res: any, gl: any, model: any): void {
   res.glModel = model;
 }
 
+function sceneTerrainGLLayers(res: any, gl: any, o: any, ir: any): { flags: number[]; layerTextures: any[]; normalTextures: any[] } {
+  const layers = Array.isArray(ir.layers) ? ir.layers : [];
+  const flags = [0, 0, 0, 0];
+  const layerTextures = [res.white, res.white, res.white, res.white];
+  const normalTextures = [res.white, res.white, res.white, res.white];
+  for (let i = 0; i < 4 && i < layers.length; i++) {
+    const layer = layers[i] || {};
+    const record = layer.albedo && typeof o.load === "function" ? o.load(gl, layer.albedo, o.textureCache, null, "base-color", "srgb") : null;
+    if (record && record.loaded && !record.failed && record.texture) { layerTextures[i] = record.texture; flags[i] |= 1; }
+    const nRecord = layer.normal && typeof o.load === "function" ? o.load(gl, layer.normal, o.textureCache, null, "normal", "linear") : null;
+    if (nRecord && nRecord.loaded && !nRecord.failed && nRecord.texture) { normalTextures[i] = nRecord.texture; flags[i] |= 2; }
+  }
+  return { flags, layerTextures, normalTextures };
+}
+
 // sceneTerrainGLDraw is the renderer's per-frame entry; the returned state is
 // published as data-gosx-scene3d-terrain.
 function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
@@ -321,20 +337,14 @@ function sceneTerrainGLDraw(res: any, gl: any, o: any): string {
     sceneWindUpdate(o.environment, o.time);
     if (!ir) { if (res.kind) sceneTerrainGLDispose(res); return state; }
     sceneTerrainGLStatic(res, gl);
+    if (ir.tiles?.length) { const a = (window as any).__gosx_scene3d_terrain_tiles_api; return state = a ? a.drawGL(res, gl, o, ir) : "pending"; }
+    if (res.tiles?.size) (window as any).__gosx_scene3d_terrain_tiles_api?.disposeGL(res, gl);
     const model = sceneTerrainModelFor(res, ir);
     state = res.modelError ? "failed" : "pending";
     if (!model) return state;
     sceneTerrainGLModel(res, gl, model);
     const program = sceneTerrainGLProgram(res, gl, o);
-    const layers = Array.isArray(ir.layers) ? ir.layers : [];
-    const flags = [0, 0, 0, 0], layerTextures = [res.white, res.white, res.white, res.white], normalTextures = [res.white, res.white, res.white, res.white];
-    for (let i = 0; i < 4 && i < layers.length; i++) {
-      const layer = layers[i] || {};
-      const record = layer.albedo && typeof o.load === "function" ? o.load(gl, layer.albedo, o.textureCache, null, "base-color", "srgb") : null;
-      if (record && record.loaded && !record.failed && record.texture) { layerTextures[i] = record.texture; flags[i] |= 1; }
-      const nRecord = layer.normal && typeof o.load === "function" ? o.load(gl, layer.normal, o.textureCache, null, "normal", "linear") : null;
-      if (nRecord && nRecord.loaded && !nRecord.failed && nRecord.texture) { normalTextures[i] = nRecord.texture; flags[i] |= 2; }
-    }
+    const { flags, layerTextures, normalTextures } = sceneTerrainGLLayers(res, gl, o, ir);
     res.viewHeight = o.height;
     const count = sceneTerrainFrame(res, model, o.camera, o.viewProj, o.height, SCENE_TERRAIN_GL_PIXEL_SCALE);
     sceneTerrainUniforms(model, res.ranges, flags, sceneTerrainTint(), res.uniformData);
@@ -393,6 +403,13 @@ if (typeof window !== "undefined") {
     parts: [sceneTerrainGLStatic, sceneTerrainGLModel, sceneTerrainGLShader, SCENE_TERRAIN_VERTEX_GLSL, SCENE_TERRAIN_GL_PIXEL_SCALE,
       sceneTerrainModelFor, sceneTerrainFrame, sceneTerrainUniforms, SCENE_TERRAIN_VEC4S, sceneTerrainNumber,
       sceneTerrainGPUStatic, sceneTerrainGPUModel, sceneTerrainVertexWGSL],
+    tileParts: [
+      sceneTerrainLook, sceneTerrainTint, SCENE_TERRAIN_MAX_PATCHES,
+      SCENE_TERRAIN_GL_LAYER_UNITS, SCENE_TERRAIN_GL_NORMAL_UNITS,
+      sceneTerrainGPUDisposeModel, sceneTerrainGPUEnsureMaterial,
+      sceneTerrainGPUPipeline, sceneTerrainGPULayers, sceneTerrainGPUGroups, sceneTerrainGPUTexture,
+      sceneTerrainGLDisposeModel, sceneTerrainGLProgram, sceneTerrainGLLayers, sceneTerrainGLTexture,
+    ],
     build: sceneTerrainBuild,
     place: sceneTerrainPlace,
     height: sceneTerrainHeightAt,

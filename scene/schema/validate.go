@@ -439,6 +439,53 @@ func validateAreaLights(report *Report, lights []scene.AreaLight) {
 	}
 }
 
+func validateTerrain(report *Report, terrain *scene.TerrainIR) {
+	if terrain == nil {
+		return
+	}
+	validateNonNegativeFloat(report, terrain.ID, "environment.terrain.tileLoadRadius", terrain.TileLoadRadius)
+	validateNonNegativeFloat(report, terrain.ID, "environment.terrain.tileUnloadRadius", terrain.TileUnloadRadius)
+	if terrain.TileUnloadRadius > 0 && terrain.TileUnloadRadius < terrain.TileLoadRadius {
+		report.add(Error, "scene.environment.invalid_terrain", "terrain.tileUnloadRadius must not be less than tileLoadRadius", "environment.terrain.tileUnloadRadius", terrain.ID, map[string]any{
+			"tileLoadRadius":   terrain.TileLoadRadius,
+			"tileUnloadRadius": terrain.TileUnloadRadius,
+		})
+	}
+	seen := make(map[string]struct{}, len(terrain.Tiles))
+	for i, tile := range terrain.Tiles {
+		path := fmt.Sprintf("environment.terrain.tiles[%d]", i)
+		id := strings.TrimSpace(tile.ID)
+		if id == "" {
+			id = fmt.Sprintf("tile-%d", i)
+		}
+		if _, dup := seen[id]; dup {
+			report.add(Error, "scene.environment.invalid_terrain", fmt.Sprintf("duplicate terrain tile id %q", id), path+".id", id, nil)
+		}
+		seen[id] = struct{}{}
+		if tile.Columns < 2 || tile.Rows < 2 {
+			report.add(Error, "scene.environment.invalid_terrain", "terrain tile columns and rows must be at least 2", path, tile.ID, nil)
+		}
+		if tile.Levels < 1 {
+			report.add(Error, "scene.environment.invalid_terrain", "terrain tile levels must be at least 1", path+".levels", tile.ID, nil)
+		}
+		validateFiniteFloat(report, tile.ID, path+".minX", tile.MinX)
+		validateFiniteFloat(report, tile.ID, path+".minZ", tile.MinZ)
+		validateNonNegativeFloat(report, tile.ID, path+".sizeX", tile.SizeX)
+		validateNonNegativeFloat(report, tile.ID, path+".sizeZ", tile.SizeZ)
+		validateFiniteFloat(report, tile.ID, path+".baseY", tile.BaseY)
+		validateNonNegativeFloat(report, tile.ID, path+".heightScale", tile.HeightScale)
+		validateFiniteFloat(report, tile.ID, path+".minHeight", tile.MinHeight)
+		validateFiniteFloat(report, tile.ID, path+".maxHeight", tile.MaxHeight)
+		validateNonNegativeFloat(report, tile.ID, path+".spacing", tile.Spacing)
+		for j, lodErr := range tile.LODErrors {
+			validateNonNegativeFloat(report, tile.ID, fmt.Sprintf("%s.lodErrors[%d]", path, j), lodErr)
+		}
+		if tile.Splat != nil && (tile.Splat.Columns < 1 || tile.Splat.Rows < 1) {
+			report.add(Error, "scene.environment.invalid_terrain", "terrain tile splat columns and rows must be at least 1", path+".splat", tile.ID, nil)
+		}
+	}
+}
+
 func validateEnvironment(report *Report, env scene.EnvironmentIR) {
 	validateNumericFields(report, "", "environment", map[string]float64{
 		"ambientIntensity": env.AmbientIntensity,
@@ -450,6 +497,10 @@ func validateEnvironment(report *Report, env scene.EnvironmentIR) {
 		"fogDensity":       env.FogDensity,
 	})
 	validateAreaLights(report, env.AreaLights)
+	validateTerrain(report, env.Terrain)
+	if env.Foliage != nil && env.Foliage.IsEnabled() && env.Terrain != nil && len(env.Terrain.Tiles) > 0 {
+		report.add(Error, "scene.environment.invalid_terrain", "environment.foliage cannot be combined with tiled terrain yet", "environment.foliage", env.Terrain.ID, nil)
+	}
 	for _, msg := range scene.ValidateEnvironmentIBL(env.IBL, "environment.ibl") {
 		report.add(Error, "scene.environment.invalid_ibl", msg, "environment.ibl", "", nil)
 	}

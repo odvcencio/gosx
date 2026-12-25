@@ -2728,6 +2728,7 @@ func (r *Renderer) scene3DChunkRefs() []scene3DChunkRef {
 		{"ocean-fft", r.bootstrapFeatureScene3dOceanFFTPath, r.scene3DNeedsOceanFFTChunk()},
 		// Terrain and crowds ship as runtime feature chunks (build.json runtime.features).
 		{"terrain", r.requiredFeaturePath("scene3d-terrain"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrain)},
+		{"terrain-tiles", r.requiredFeaturePath("scene3d-terrain-tiles"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsTerrainTiles)},
 		{"shadows", r.requiredFeaturePath("scene3d-shadows"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsShadowAtlas)},
 		{"webgl-ocean", r.requiredFeaturePath("scene3d-webgl-ocean"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOcean)},
 		{"webgpu-ocean", r.requiredFeaturePath("scene3d-webgpu-ocean"), r.scene3DNeedsChunk((*sceneprobe.Probe).NeedsOcean)},

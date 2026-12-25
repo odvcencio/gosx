@@ -225,6 +225,30 @@ func TestNeedsTerrainAndCrowdsReadBothShapes(t *testing.T) {
 	}
 }
 
+func TestNeedsTerrainTilesReadsBothShapes(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{}`:                               false,
+		`{"environment":{"terrain":null}}`: false,
+		`{"environment":{"terrain":{"size":64}}}`:                       false,
+		`{"environment":{"terrain":{"tiles":[]}}}`:                      false,
+		`{"environment":{"terrain":{"tiles":[{"id":"t0"}]}}}`:           true,
+		`{"scene":{"environment":{"terrain":{"tiles":[]}}}}`:            false,
+		`{"scene":{"environment":{"terrain":{"tiles":[{"id":"t0"}]}}}}`: true,
+	} {
+		probe := Decode(json.RawMessage(raw))
+		if probe.Err != nil {
+			t.Fatalf("%s: decode: %v", raw, probe.Err)
+		}
+		if got := probe.NeedsTerrainTiles(); got != want {
+			t.Errorf("%s: NeedsTerrainTiles() = %v, want %v", raw, got, want)
+		}
+	}
+	var nilProbe *Probe
+	if nilProbe.NeedsTerrainTiles() {
+		t.Fatal("a nil probe needs no terrain-tiles chunk")
+	}
+}
+
 func TestProbeNeedsPostFX(t *testing.T) {
 	// want: NeedsPostFX (both backends' chunks), NeedsWebGPUPostFX.
 	cases := map[string][2]bool{

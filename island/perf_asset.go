@@ -351,7 +351,7 @@ func (r *Renderer) PerfAssetUses(opts PerfAssetOptions) (*buildmanifest.PerfAsse
 				{"selena-lighting", r.bootstrapFeatureScene3dSelenaLightingPath},
 				{"data-texture", r.bootstrapFeatureScene3dDataTexturePath},
 				{"warmup", r.bootstrapFeatureScene3dWarmupPath}, {"text-atlas", r.bootstrapFeatureScene3dTextAtlasPath},
-				{"terrain", r.requiredFeaturePath("scene3d-terrain")}, {"shadows", r.requiredFeaturePath("scene3d-shadows")}, {"crowd", r.requiredFeaturePath("scene3d-crowd")}, {"webgl-ocean", r.requiredFeaturePath("scene3d-webgl-ocean")}, {"webgpu-ocean", r.requiredFeaturePath("scene3d-webgpu-ocean")}, {"screen-fx", r.requiredFeaturePath("scene3d-screen-fx")}, {"ribbon", r.requiredFeaturePath("scene3d-ribbon")}, {"deformable", r.requiredFeaturePath("scene3d-deformable")},
+				{"terrain", r.requiredFeaturePath("scene3d-terrain")}, {"terrain-tiles", r.requiredFeaturePath("scene3d-terrain-tiles")}, {"shadows", r.requiredFeaturePath("scene3d-shadows")}, {"crowd", r.requiredFeaturePath("scene3d-crowd")}, {"webgl-ocean", r.requiredFeaturePath("scene3d-webgl-ocean")}, {"webgpu-ocean", r.requiredFeaturePath("scene3d-webgpu-ocean")}, {"screen-fx", r.requiredFeaturePath("scene3d-screen-fx")}, {"ribbon", r.requiredFeaturePath("scene3d-ribbon")}, {"deformable", r.requiredFeaturePath("scene3d-deformable")},
 				{"environment-probes", r.requiredFeaturePath("scene3d-environment-probes")},
 				{"clustered-lights", r.requiredFeaturePath("scene3d-clustered-lights")},
 				{"gltf", r.bootstrapFeatureScene3dGLTFPath},
