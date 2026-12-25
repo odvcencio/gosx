@@ -5,7 +5,8 @@
 // until its page is there, and the clusters that were simplified from that leaf
 // have an error of zero, so that the walk in cluster-hierarchy-wgpu.mts draws
 // them however close they are. The page opens the leaf and gives those clusters
-// their real error. A mesh with a few pages is coarse, but has no holes.
+// their real error. A mesh with a few pages is coarse, but has no holes. The first
+// pages have the coarsest clusters, which nothing else can stand for.
 //
 // A small file is read to the end. Of a big one, the reader takes the first
 // pages and leaves the others to cluster-residency-wgpu.mts, which loads what
@@ -62,6 +63,8 @@ export interface HierarchyData {
   roomVertices: number;
   roomIndices: number;
   pages: HierarchyPage[];
+  // How many of them, from the first, have the coarsest clusters.
+  base: number;
   // The clusters as the file has them, with indices counted from their page's first.
   meshlets: Uint8Array;
   // The pages that fit on the GPU at once.
@@ -91,6 +94,14 @@ export interface ReaderOptions {
 
 export const HIERARCHY_MAGIC = 0x33445347; // "GSD3"
 export const HIERARCHY_HEADER_BYTES = 48;
+// What a file may need that this reader can do, one bit each: the shader lights
+// triangles without normals on their own (1), and the coarsest clusters may take
+// several pages (2). See hierarchyNeeds in assetpipe/meshlet/hierarchy.go. What a
+// page can do without is in the last two words of the header or after the last
+// page of geometry, and is ignored.
+const HIERARCHY_CAN = 1 | 2;
+// The error of what has no coarser version is above this.
+const PAGED_NEVER = 3.4e38;
 const PAGED_MAX_BYTES = 256 * 1024 * 1024;
 const PAGED_MAX_DEPTH = 24;
 const PAGED_LEAF = 0x80000000, PAGED_CLOSED = 0x80000000;
@@ -110,7 +121,11 @@ export function hierarchyLayout(header: Uint8Array, limits?: HierarchyLimits): H
   if (header.byteLength < HIERARCHY_HEADER_BYTES) throw new Error("Truncated cluster hierarchy header");
   const d = new DataView(header.buffer, header.byteOffset, header.byteLength);
   const word = (i: number) => d.getUint32(i * 4, true);
-  if (word(0) !== HIERARCHY_MAGIC || word(1) !== 3) throw new Error("Expected a GSD3 version 3 cluster hierarchy");
+  if (word(0) !== HIERARCHY_MAGIC || word(1) < 3) throw new Error("Expected a GSD3 version 3 cluster hierarchy");
+  const unknown = word(9) & ~HIERARCHY_CAN;
+  if (word(1) > 3 || unknown) {
+    throw new Error("This meshlet asset needs a newer GoSX than the page has (" + (unknown ? "feature 0x" + (unknown >>> 0).toString(16) : "version " + word(1)) + "). Update GoSX, or build the asset with the page's version");
+  }
   const clusters = word(2), indices = word(3), nodes = word(4), depth = word(5), pages = word(6), roomVertices = word(7), roomIndices = word(8);
   const treeStart = clusters * 48, nodeStart = treeStart + clusters * 16;
   const sourceStart = nodeStart + nodes * 32, pageStart = sourceStart + clusters * 4, size = pageStart + pages * 16;
@@ -128,6 +143,11 @@ export function hierarchyLayout(header: Uint8Array, limits?: HierarchyLimits): H
 // and each other node once and ends within the stated depth.
 export function checkHierarchyTree(d: DataView, layout: HierarchyLayout): void {
   let clusters = 0, next = 1, levelEnd = 1, depth = 1;
+  const finite = (at: number) => Number.isFinite(d.getFloat32(at, true) + d.getFloat32(at + 4, true) + d.getFloat32(at + 8, true) + d.getFloat32(at + 12, true));
+  const errorOf = (node: number) => d.getFloat32(layout.nodeStart + node * 32 + 16, true);
+  for (let i = 0; i < layout.clusters; i++) {
+    if (!finite(layout.treeStart + i * 16)) throw new Error("Invalid bounds of cluster " + i);
+  }
   for (let i = 0; i < layout.nodes; i++) {
     if (i === levelEnd) {
       levelEnd = next;
@@ -136,14 +156,20 @@ export function checkHierarchyTree(d: DataView, layout: HierarchyLayout): void {
     const at = layout.nodeStart + i * 32;
     const first = d.getUint32(at + 20, true), packed = d.getUint32(at + 24, true);
     const leaf = packed >= PAGED_LEAF, count = leaf ? packed - PAGED_LEAF : packed;
-    const finite = Number.isFinite(d.getFloat32(at, true) + d.getFloat32(at + 4, true) + d.getFloat32(at + 8, true) + d.getFloat32(at + 12, true));
-    if (!finite || !(d.getFloat32(at + 16, true) >= 0) || !count || (!leaf && (first !== next || count > 8)) || (leaf && first + count > layout.clusters)) {
+    if (!finite(at) || !(errorOf(i) >= 0) || !count || (!leaf && (first !== next || count > 8)) || (leaf && first + count > layout.clusters)) {
       throw new Error("Invalid cluster hierarchy node " + i);
     }
     if (leaf) clusters += count;
     else next += count;
   }
   if (next !== layout.nodes || clusters !== layout.clusters || depth !== layout.depth) throw new Error("Cluster hierarchy tree mismatch");
+  // A walk that stops at a node takes its error for all that is below.
+  for (let i = 0; i < layout.nodes; i++) {
+    const first = d.getUint32(layout.nodeStart + i * 32 + 20, true), count = d.getUint32(layout.nodeStart + i * 32 + 24, true);
+    for (let child = first; count < PAGED_LEAF && child < first + count; child++) {
+      if (errorOf(child) > errorOf(i)) throw new Error("Cluster hierarchy node " + i + " has a smaller error than node " + child);
+    }
+  }
 }
 
 // readPages reads the list of pages. It makes each cluster count its indices from
@@ -170,10 +196,13 @@ function readPages(d: DataView, layout: HierarchyLayout): { pages: HierarchyPage
   return { pages, pageOf };
 }
 
-// linkPages finds what each page changes in the tree and in the clusters.
-function linkPages(d: DataView, layout: HierarchyLayout): HierarchyPage[] {
+// linkPages finds what each page changes in the tree and in the clusters, and the
+// pages with a leaf that has no coarser version.
+function linkPages(d: DataView, layout: HierarchyLayout): { pages: HierarchyPage[]; base: number } {
   const { pages, pageOf } = readPages(d, layout);
-  const leafPage = new Int32Array(layout.nodes).fill(-1);
+  let base = 1;
+  const leafPage = new Int32Array(layout.nodes).fill(-1), replaced = new Uint8Array(layout.nodes);
+  const errorOf = (node: number) => d.getFloat32(layout.nodeStart + node * 32 + 16, true);
   for (let node = 0; node < layout.nodes; node++) {
     const at = layout.nodeStart + node * 32;
     const first = d.getUint32(at + 20, true), count = d.getUint32(at + 24, true) - PAGED_LEAF, closed = d.getUint32(at + 28, true);
@@ -182,6 +211,7 @@ function linkPages(d: DataView, layout: HierarchyLayout): HierarchyPage[] {
       throw new Error("Cluster hierarchy node " + node + " is in the wrong page");
     }
     if (page >= 0) pages[page]!.leaves.push(node);
+    if (page >= base && errorOf(node) > PAGED_NEVER) base = page + 1;
     leafPage[node] = page;
   }
   for (let cluster = 0; cluster < layout.clusters; cluster++) {
@@ -190,15 +220,20 @@ function linkPages(d: DataView, layout: HierarchyLayout): HierarchyPage[] {
     const page = leafPage[source] ?? -1;
     // A page that came first would show its part of the mesh twice.
     if (page < pageOf[cluster]!) throw new Error("Cluster " + cluster + " comes after its finer version");
+    replaced[source] = 1;
     pages[page]!.raised.push(cluster);
-    pages[page]!.errors.push(d.getFloat32(layout.nodeStart + source * 32 + 16, true));
+    pages[page]!.errors.push(errorOf(source));
     const coarser = pageOf[cluster]!;
     if (coarser !== page && !pages[page]!.needs.includes(coarser)) {
       pages[page]!.needs.push(coarser);
       pages[coarser]!.usedBy.push(page);
     }
   }
-  return pages;
+  // Without a coarser version in its place, a leaf must never be left out.
+  for (let node = 0; node < layout.nodes; node++) {
+    if (leafPage[node]! >= 0 && (errorOf(node) > PAGED_NEVER) === Boolean(replaced[node])) throw new Error("Cluster hierarchy node " + node + " has the wrong error");
+  }
+  return { pages, base };
 }
 
 function checkPage(bytes: Uint8Array, page: HierarchyPage): void {
@@ -220,7 +255,7 @@ function pageBytes(page: HierarchyPage): number {
 }
 
 // HierarchyReader takes the file in pieces of any size. input is what make
-// returned for the clusters, from the moment that the first page is there.
+// returned for the clusters, from the moment that the coarsest pages are there.
 export class HierarchyReader<Input extends object> {
   input: (Input & { hierarchy: HierarchyData }) | null = null;
   // Whether the rest of the file stays on the server.
@@ -239,11 +274,11 @@ export class HierarchyReader<Input extends object> {
     this.#make = make;
   }
 
-  // push returns whether a page is complete.
+  // push returns whether there is more to draw.
   push(bytes: Uint8Array): boolean {
     let arrived = false;
     for (let at = 0; at < bytes.length && !this.stopped;) {
-      if (!this.#part) throw new Error("Excess meshlet data");
+      if (!this.#part) break; // what follows the last page is for a later GoSX
       const taken = bytes.subarray(at, at + this.#part.length - this.#filled);
       this.#part.set(taken, this.#filled);
       this.#filled += taken.length;
@@ -270,10 +305,10 @@ export class HierarchyReader<Input extends object> {
     if (!first) {
       checkPage(part, pages[loaded.length]!);
       loaded.push(part);
-      this.input = this.#opened;
+      if (loaded.length >= data.base) this.input = this.#opened;
     }
     const next = pages[loaded.length];
-    this.stopped = data.ranged && next !== undefined && loaded.length > 0 && next.at - pages[0]!.at >= PAGED_START_BYTES;
+    this.stopped = data.ranged && next !== undefined && loaded.length >= data.base && next.at - pages[0]!.at >= PAGED_START_BYTES;
     this.#part = next && !this.stopped ? new Uint8Array(pageBytes(next)) : null;
     if (this.stopped) {
       const { ranges } = this.#options;
@@ -283,7 +318,7 @@ export class HierarchyReader<Input extends object> {
         return bytes;
       };
     }
-    return !first;
+    return !first && this.input !== null;
   }
 
   #open(part: Uint8Array, layout: HierarchyLayout): Input & { hierarchy: HierarchyData } {
@@ -291,16 +326,20 @@ export class HierarchyReader<Input extends object> {
     checkHierarchyTree(d, layout);
     const meshlets = part.subarray(0, layout.treeStart);
     const input = this.#make(meshlets, layout.clusters, layout.indices);
-    const pages = linkPages(d, layout);
+    // It changes the clusters, which make has to see first. The minifier would move
+    // a destructuring call before the line above.
+    const links = linkPages(d, layout), { pages, base } = links;
     const last = pages[pages.length - 1]!, rest = last.at + pageBytes(last) - pages[0]!.at - PAGED_START_BYTES;
     const ranged = Boolean(this.#options.ranges) && rest > PAGED_REST_BYTES;
     if (!ranged && last.at + pageBytes(last) > PAGED_MAX_BYTES) throw new Error("A cluster hierarchy this big needs a server that answers range requests");
     const { clusters, nodes, depth, roomVertices, roomIndices } = layout, largest = largestBinding(this.#options.limits);
     const fits = Math.min(largest / (roomVertices * PAGED_VERTEX_BYTES), largest / (roomIndices * 4),
       (this.#options.cacheBytes || PAGED_CACHE_BYTES) / (roomVertices * PAGED_VERTEX_BYTES + roomIndices * 4));
-    const slots = Math.min(pages.length, Math.max(PAGED_MIN_SLOTS, Math.floor(fits)));
+    const least = Math.min(pages.length, base - 1 + PAGED_MIN_SLOTS);
+    if (least * Math.max(roomVertices * PAGED_VERTEX_BYTES, roomIndices * 4) > largest) throw new Error("Unsupported cluster hierarchy dimensions");
+    const slots = Math.min(pages.length, Math.max(least, Math.floor(fits)));
     return { ...input, hierarchy: { tree: part.subarray(layout.treeStart, layout.sourceStart), clusters, nodes, depth, roomVertices, roomIndices,
-      pages, meshlets, slots, ranged, feedback: ranged || slots < pages.length, loaded: [], arriving: true, fetchPage: null } };
+      pages, base, meshlets, slots, ranged, feedback: ranged || slots < pages.length, loaded: [], arriving: true, fetchPage: null } };
   }
 }
 
