@@ -247,6 +247,38 @@ test("a Go runtime that arrives after a navigation doesn't mount the next page a
   assert.deepEqual(page.log, ["kernel", "ready", "next", "ready", "next", "ready"]);
 });
 
+test("a Go runtime that hangs while it starts doesn't keep the next page from mounting", async () => {
+  const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+  let runs = 0;
+  page.env.context.Go = function Go(this: { importObject: object; run: () => Promise<void> }) {
+    this.importObject = {};
+    this.run = () => { runs++; return new Promise(() => {}); };
+  };
+  page.start();
+  await flushAsyncWork();
+  assert.equal(runs, 1);
+  await page.navigate({ engines: [kernelPageEngine("next")] });
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["kernel", "ready", "next", "ready"]);
+});
+
+test("bootstrap.js mounts a page without the Go runtime through the ready function as it is installed", async () => {
+  const mount = new FakeElement("div", null);
+  mount.id = "plain-root";
+  const env = createContext({ elements: [mount], engineFactories: { Helper: () => ({}) }, manifest: { engines: [kernelPageEngine("plain")] } });
+  // gosx perf wraps the function when bootstrap.js sets it, and reads from the wrapper that the page is ready.
+  let installed: ((...args: unknown[]) => void) | undefined, calls = 0;
+  Object.defineProperty(env.context, "__gosx_runtime_ready", {
+    configurable: true,
+    get: () => installed,
+    set(ready: (...args: unknown[]) => void) { installed = (...args) => { calls++; ready(...args); }; },
+  });
+  runScript(bootstrapSource, env.context, "bootstrap.js");
+  await flushAsyncWork();
+  assert.equal(env.context.__gosx.ready, true);
+  assert.equal(calls, 1);
+});
+
 test("a page that needs the Go runtime mounts when the load that the page before started ends", async () => {
   const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
   await flushAsyncWork();

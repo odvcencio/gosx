@@ -52,3 +52,6 @@
       refreshGosxDocumentState("ready");
     });
   };
+  // As it is installed, because gosx perf wraps it. bootstrapPage calls this one:
+  // while a Go runtime starts, the loader has a function of its own on window.
+  const gosxRuntimeReady = window.__gosx_runtime_ready;

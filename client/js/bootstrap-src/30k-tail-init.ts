@@ -64,7 +64,7 @@
       if (manifestNeedsRuntimeBridge(manifest)) {
         console.error("[gosx] islands, compute islands, and hub bindings require manifest.runtime.path");
       }
-      window.__gosx_runtime_ready(true);
+      gosxRuntimeReady(true);
       startKernelRuntime(manifest);
     }
   }
