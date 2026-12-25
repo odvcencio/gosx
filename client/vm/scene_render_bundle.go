@@ -297,7 +297,14 @@ func buildRenderBundleCached(props map[string]any, nodes []resolvedNode, width, 
 	if len(lights) > 0 {
 		bundle.Lights = renderSceneLights(lights)
 	}
-	appendSceneGrid(&bundle, width, height)
+	// A debugging aid that a scene has to ask for, as on the page.
+	grid, asked := props["showGrid"]
+	if !asked {
+		grid = props["debugGrid"]
+	}
+	if boolFromAny(grid, false) {
+		appendSceneGrid(&bundle, width, height)
+	}
 	// Projection and inverse rotation are constant across all geometry this frame.
 	cameraFrame := prepareSceneCameraFrame(camera, width, height)
 	// Pre-resolve all light and environment colors once per frame so
@@ -845,7 +852,6 @@ func (camera *sceneCameraFrame) projectedSpriteSize(sprite sceneSprite, depth fl
 	if depth <= 0 {
 		return 0, 0
 	}
-	focal := camera.pixelFocal
 	scale := sprite.Scale
 	if scale <= 0 {
 		scale = 1
@@ -858,7 +864,10 @@ func (camera *sceneCameraFrame) projectedSpriteSize(sprite sceneSprite, depth fl
 	if worldHeight <= 0 {
 		worldHeight = worldWidth
 	}
-	return math.Max(1, (worldWidth*scale*focal)/depth), math.Max(1, (worldHeight*scale*focal)/depth)
+	if camera.orthographic {
+		return math.Max(1, worldWidth*scale*camera.width/(2*camera.halfSpanX)), math.Max(1, worldHeight*scale*camera.height/(2*camera.halfSpanY))
+	}
+	return math.Max(1, (worldWidth*scale*camera.spriteFocal)/depth), math.Max(1, (worldHeight*scale*camera.spriteFocal)/depth)
 }
 
 // ensureRenderMaterial returns the index of a deduplicated material, appending a
@@ -1457,6 +1466,14 @@ func renderStaticPassKey(bundle rootengine.RenderBundle) string {
 	writeStaticPassFloat(bundle.Camera.FOV)
 	writeStaticPassFloat(bundle.Camera.Near)
 	writeStaticPassFloat(bundle.Camera.Far)
+	if bundle.Camera.Mode != "" {
+		writeStaticPassString(bundle.Camera.Mode)
+		writeStaticPassFloat(bundle.Camera.Left)
+		writeStaticPassFloat(bundle.Camera.Right)
+		writeStaticPassFloat(bundle.Camera.Top)
+		writeStaticPassFloat(bundle.Camera.Bottom)
+		writeStaticPassFloat(bundle.Camera.Zoom)
+	}
 
 	for _, object := range bundle.Objects {
 		if object.ViewCulled || object.VertexCount <= 0 || object.RenderPass != "opaque" || !object.Static {
@@ -2328,25 +2345,56 @@ func rotatePointTrig(point point3, t rotTrig) point3 {
 // sceneCameraFrame owns the camera constants for one bundle. It is passed by
 // pointer and never retained: a camera move or viewport resize prepares a new
 // frame, while every segment, bound, label and sprite shares its projection.
+//
+// It has to agree with the page, which draws the meshes: sceneProjectPoint in
+// client/js/bootstrap-src/11-scene-math.ts. testdata/scene_projection.json holds
+// both to the same numbers.
 type sceneCameraFrame struct {
-	camera                sceneCamera
-	rotation              rotTrig
-	halfWidth, halfHeight float64
-	pixelFocal, clipFocal float64
-	aspect                float64
+	camera                  sceneCamera
+	rotation                rotTrig
+	width, height           float64
+	pixelFocal, spriteFocal float64
+	clipFocal, aspect       float64
+	// The centre and half size of an orthographic view, in units of the camera.
+	orthographic         bool
+	centerX, centerY     float64
+	halfSpanX, halfSpanY float64
 }
 
 func prepareSceneCameraFrame(camera sceneCamera, width, height int) sceneCameraFrame {
 	tangent := math.Tan((camera.FOV * math.Pi) / 360)
-	return sceneCameraFrame{
-		camera:     camera,
-		rotation:   cameraInverseRotTrig(camera),
-		halfWidth:  float64(width) / 2,
-		halfHeight: float64(height) / 2,
-		pixelFocal: (math.Min(float64(width), float64(height)) / 2) / tangent,
-		clipFocal:  1 / math.Max(0.0001, tangent),
-		aspect:     math.Max(0.0001, float64(width)/math.Max(1, float64(height))),
+	frame := sceneCameraFrame{
+		camera:       camera,
+		rotation:     cameraInverseRotTrig(camera),
+		width:        float64(width),
+		height:       float64(height),
+		pixelFocal:   (float64(height) / 2) / tangent,
+		spriteFocal:  (math.Min(float64(width), float64(height)) / 2) / tangent,
+		clipFocal:    1 / math.Max(0.0001, tangent),
+		aspect:       math.Max(0.0001, float64(width)/math.Max(1, float64(height))),
+		orthographic: cameraModeForKind(camera.Kind) != "",
 	}
+	if frame.orthographic {
+		frame.setOrthographicView()
+	}
+	return frame
+}
+
+// setOrthographicView follows sceneOrthographicBounds of the page: a camera
+// without a size shows six units from bottom to top.
+func (frame *sceneCameraFrame) setOrthographicView() {
+	camera := frame.camera
+	if math.Abs(camera.Right-camera.Left) <= 0.000001 || math.Abs(camera.Top-camera.Bottom) <= 0.000001 {
+		camera.Left, camera.Right, camera.Top, camera.Bottom = -3*frame.aspect, 3*frame.aspect, 3, -3
+	}
+	zoom := camera.Zoom
+	if zoom == 0 {
+		zoom = 1
+	}
+	zoom = math.Max(0.0001, zoom)
+	frame.centerX, frame.centerY = (camera.Left+camera.Right)/2, (camera.Top+camera.Bottom)/2
+	frame.halfSpanX = math.Max(0.000001, math.Abs(camera.Right-camera.Left)/2/zoom)
+	frame.halfSpanY = math.Max(0.000001, math.Abs(camera.Top-camera.Bottom)/2/zoom)
 }
 
 func (frame *sceneCameraFrame) localPoint(point point3) point3 {
@@ -2358,9 +2406,13 @@ func (frame *sceneCameraFrame) projectLocalPoint(local point3) *rootengine.Rende
 	if depth <= frame.camera.Near || depth >= frame.camera.Far {
 		return nil
 	}
+	if frame.orthographic {
+		x, y := frame.clipLocalPoint(local)
+		return &rootengine.RenderPoint{X: (1 + x) / 2 * frame.width, Y: (1 - y) / 2 * frame.height}
+	}
 	return &rootengine.RenderPoint{
-		X: frame.halfWidth + (local.X*frame.pixelFocal)/depth,
-		Y: frame.halfHeight - (local.Y*frame.pixelFocal)/depth,
+		X: frame.width/2 + (local.X*frame.pixelFocal)/depth,
+		Y: frame.height/2 - (local.Y*frame.pixelFocal)/depth,
 	}
 }
 
@@ -2392,7 +2444,8 @@ func (frame *sceneCameraFrame) clipSegment(segment *sceneCameraSegment) bool {
 		return false
 	}
 	if depthFrom <= near || depthTo <= near {
-		t := (near - depthFrom) / math.Max(0.000001, depthTo-depthFrom)
+		// One end is behind the plane and the other is not, so this is never 0/0.
+		t := (near - depthFrom) / (depthTo - depthFrom)
 		if depthFrom <= near {
 			segment.from = lerpPoint3(segment.from, segment.to, t)
 			segment.localFrom = frame.localPoint(segment.from)
@@ -2500,6 +2553,9 @@ func renderBoundsCorners(bounds rootengine.RenderBounds) [8]point3 {
 }
 
 func (frame *sceneCameraFrame) clipLocalPoint(local point3) (float64, float64) {
+	if frame.orthographic {
+		return (local.X - frame.centerX) / frame.halfSpanX, (local.Y - frame.centerY) / frame.halfSpanY
+	}
 	depth := local.Z
 	x := (local.X * frame.clipFocal / math.Max(depth, 0.0001)) / frame.aspect
 	y := local.Y * frame.clipFocal / math.Max(depth, 0.0001)
@@ -2531,13 +2587,17 @@ func cameraLocalPoint(point point3, camera sceneCamera) point3 {
 // cameraLocalPointTrig is cameraLocalPoint with the camera inverse-rotation trig
 // supplied by the caller (hoisted once per frame). Translation then inverse
 // rotation is performed in the identical order, so results are bit-identical.
+//
+// The camera looks down its own -Z. The Z of the result is the depth in front of
+// it, so it has the opposite sign.
 func cameraLocalPointTrig(point point3, camera sceneCamera, camTrig rotTrig) point3 {
-	translated := point3{
+	local := inverseRotatePointTrig(point3{
 		X: point.X - camera.X,
 		Y: point.Y - camera.Y,
-		Z: point.Z + camera.Z,
-	}
-	return inverseRotatePointTrig(translated, camTrig)
+		Z: point.Z - camera.Z,
+	}, camTrig)
+	local.Z = -local.Z
+	return local
 }
 
 func inverseRotatePoint(point point3, rotationX, rotationY, rotationZ float64) point3 {

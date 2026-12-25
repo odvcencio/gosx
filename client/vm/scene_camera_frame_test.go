@@ -3,14 +3,61 @@
 package vm
 
 import (
+	"encoding/json"
 	"math"
+	"os"
 	"reflect"
 	"testing"
 
 	rootengine "m31labs.dev/gosx/engine"
 )
 
-// Freeze the original projection/clipping arithmetic independently of the frame
+// The page draws the meshes of an engine program, so the runtime has to place
+// labels, sprites and lines as the page does. client/js/scene3d-program-projection.test.mts
+// reads the same numbers.
+func TestSceneCameraFrameProjectsLikeThePage(t *testing.T) {
+	data, err := os.ReadFile("testdata/scene_projection.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Points [][3]float64
+		Sprite [3]float64
+		Views  []struct {
+			Name     string
+			Camera   map[string]any
+			Viewport [2]int
+			Want     []*[5]float64
+		}
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	sprite := sceneSprite{Scale: fixture.Sprite[0], Width: fixture.Sprite[1], Height: fixture.Sprite[2]}
+	for _, view := range fixture.Views {
+		frame := prepareSceneCameraFrame(normalizeSceneCameraMap(view.Camera, sceneCamera{}), view.Viewport[0], view.Viewport[1])
+		for i, p := range fixture.Points {
+			local := frame.localPoint(point3{X: p[0], Y: p[1], Z: p[2]})
+			point, want := frame.projectLocalPoint(local), view.Want[i]
+			if point == nil || want == nil {
+				if (point == nil) != (want == nil) {
+					t.Errorf("%s, point %v: %v, want %v", view.Name, p, point, want)
+				}
+				continue
+			}
+			got := [5]float64{point.X, point.Y, local.Z}
+			got[3], got[4] = frame.projectedSpriteSize(sprite, local.Z)
+			for part := range got {
+				if math.Abs(got[part]-want[part]) > 1e-6 {
+					t.Errorf("%s, point %v: %v, want %v", view.Name, p, got, *want)
+					break
+				}
+			}
+		}
+	}
+}
+
+// Freeze the projection/clipping arithmetic independently of the frame
 // helpers. Near-plane interpolation must keep its world-space rounding, in both
 // segment directions, and screen and clip focal lengths have different clamps.
 func TestSceneCameraFramePreservesProjectionAndClipping(t *testing.T) {
@@ -21,7 +68,7 @@ func TestSceneCameraFramePreservesProjectionAndClipping(t *testing.T) {
 		{Kind: "orthographic", Z: 10, FOV: 50, Near: .1, Far: 100, Left: -6, Right: 6, Top: 4, Bottom: -4, Zoom: 2},
 	}
 	points := append(trigHoistSamplePoints(), point3{X: -1000}, point3{X: 1000}, point3{Y: -1000}, point3{Y: 1000})
-	for _, z := range []float64{-20, -10, -9.9 - 1e-8, -9.9, -9.9 + 1e-8, 90 - 1e-8, 90, 90 + 1e-8} {
+	for _, z := range []float64{20, 10, 9.9 + 1e-8, 9.9, 9.9 - 1e-8, -90 + 1e-8, -90, -90 - 1e-8} {
 		points = append(points, point3{X: .01, Y: -.01, Z: z})
 	}
 	accepted, rejected := 0, 0
@@ -101,12 +148,20 @@ func referenceCameraProjectPoint(point point3, camera sceneCamera, width, height
 	if depth <= camera.Near || depth >= camera.Far {
 		return nil
 	}
-	focal := (math.Min(float64(width), float64(height)) / 2) / math.Tan((camera.FOV*math.Pi)/360)
+	if camera.Kind == "orthographic" {
+		x, y := referenceCameraClipPoint(point, camera, 0)
+		return &rootengine.RenderPoint{X: (1 + x) / 2 * float64(width), Y: (1 - y) / 2 * float64(height)}
+	}
+	focal := (float64(height) / 2) / math.Tan((camera.FOV*math.Pi)/360)
 	return &rootengine.RenderPoint{X: float64(width)/2 + (local.X*focal)/depth, Y: float64(height)/2 - (local.Y*focal)/depth}
 }
 
 func referenceCameraClipPoint(point point3, camera sceneCamera, aspect float64) (float64, float64) {
 	local := cameraLocalPoint(point, camera)
+	if camera.Kind == "orthographic" {
+		halfX, halfY := (camera.Right-camera.Left)/2/camera.Zoom, (camera.Top-camera.Bottom)/2/camera.Zoom
+		return (local.X - (camera.Left+camera.Right)/2) / halfX, (local.Y - (camera.Top+camera.Bottom)/2) / halfY
+	}
 	focal := 1 / math.Max(.0001, math.Tan((camera.FOV*math.Pi)/360))
 	return (local.X * focal / math.Max(local.Z, .0001)) / math.Max(aspect, .0001), local.Y * focal / math.Max(local.Z, .0001)
 }
@@ -119,7 +174,7 @@ func referenceCameraClipSegment(from, to point3, camera sceneCamera, aspect floa
 	}
 	clippedFrom, clippedTo := from, to
 	if depthFrom <= camera.Near || depthTo <= camera.Near {
-		t := (camera.Near - depthFrom) / math.Max(.000001, depthTo-depthFrom)
+		t := (camera.Near - depthFrom) / (depthTo - depthFrom)
 		if depthFrom <= camera.Near {
 			clippedFrom = lerpPoint3(from, to, t)
 		} else {

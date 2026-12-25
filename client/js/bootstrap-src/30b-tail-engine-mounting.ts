@@ -991,7 +991,8 @@
     if (!bundle || typeof bundle !== "object") {
       return null;
     }
-    bundle.camera = sceneRenderCamera(bundle.camera);
+    // Go calls the projection "mode", the page "kind".
+    bundle.camera = sceneRenderCamera(Object.assign({ kind: bundle.camera?.mode }, bundle.camera));
     bundle.labels = Array.isArray(bundle.labels) ? bundle.labels.map(function(label, index) {
       const item = label && typeof label === "object" ? label : {};
       return {

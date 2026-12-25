@@ -282,6 +282,9 @@
 - **Scenes that run as an engine program (`engine`):**
   - The first mesh of a scene with `ProgramRef` was missing on WebGL2 and WebGPU. The frame left out a first vertex of 0, and the page skips a mesh without one.
   - A camera at a `z` of 0 stays there. The page used to move it to 6. **This changes how such a program looks.**
+  - Meshes, labels, sprites and lines far behind the origin are drawn. The runtime took everything farther behind it than the camera stands in front of it for being behind the camera, and put labels and sprites at the wrong depth. **This changes how such a program looks.**
+  - An orthographic camera draws without perspective. **This changes how such a program looks.**
+  - The debugging grid of thin blue lines is gone on WebGPU, as it always was on WebGL2. **This changes how such a program looks.** Ask for the grid with `showGrid`, as in other scenes.
 - **Labels that arrive after a page has started (`client/runtime`):** the first `Label` that a live command or an engine program adds to a scene now gets its place and style. It used to stay in the top left corner.
 
 ### Changed
