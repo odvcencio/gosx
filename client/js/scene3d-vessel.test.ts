@@ -442,3 +442,86 @@ test('a vessel publishes its pose and speed for scene-node readers, bow forward 
  h.handle.dispose();
  assert.ok(!poses.ship,'withdrawn on dispose');
 });
+test('mounted vessel rebuilds spectral query, updates state.ocean and reloads bathymetry on live environment.ocean changes',async()=>{
+ const h=await mountScene(true,60,false,false,false,false,{navigation:true,quickBoard:true});
+ const query=h.env.context.__gosx_scene3d_ocean_query,create=query.create,calls: any[]=[];
+ query.create=(...args: any[])=>{calls.push(args[0]);return create(...args);};
+ const origImage=h.env.context.Image,loadedSrcs: string[]=[];
+ h.env.context.Image=class {
+  width=1;height=1;onload: any=null;
+  set src(v: string){loadedSrcs.push(v);}
+ };
+ const swell=[{dx:1,dz:0,k:0.2,omega:1.4,amplitude:0.35,phase:0.2}];
+ const nextOcean={level:2,choppiness:0.4,surf:0.3,swellWaves:swell,bathymetry:{src:'/bathy-v2.png',minX:-50,maxX:50,minZ:-50,maxZ:50,minHeight:-10,maxHeight:10,encoding:'linear'}};
+ const state = h.mount.__gosxScene3DState as unknown as { environment: { ocean: object } };
+ const vesselState=h.env.context.__gosx_scene3d_vessel_physics,origAdvance=vesselState.advance;let seenOcean: any=null;
+ vesselState.advance=(...args: any[])=>{seenOcean=args[0].ocean;return origAdvance(...args);};
+ state.environment.ocean=nextOcean;
+ h.event(h.mount,'gosx:scene3d:vessel-command',{detail:{nodeId:'ship',action:'helm'}});
+ h.raf.flush(500);h.raf.flush(550);
+ h.env.context.Image=origImage;
+ assert.ok(calls.length>=2 && calls.every(o=>o===nextOcean),'rebuilds high and low queries for the new ocean: '+calls.length);
+ assert.equal(seenOcean,nextOcean,'updates state.ocean to match live environment.ocean');
+ assert.ok(loadedSrcs.includes('/bathy-v2.png'),'reloads bathymetry when bathymetry.src changes: '+loadedSrcs);
+ h.handle.dispose();
+});
+test('mounted vessel reloads bathymetry when mapping changes with same src and refreshes ocean on reset before advance',async()=>{
+ const h=await mountScene(true,60,false,false,false,false,{navigation:true,quickBoard:true});
+ const origImage=h.env.context.Image,loaded: any[]=[];
+ h.env.context.Image=class {
+  width=1;height=1;onload: any=null;
+  set src(v: string){loaded.push({src:v,img:this});}
+ };
+ const state = h.mount.__gosxScene3DState as unknown as { environment: { ocean: object } };
+ state.environment.ocean={level:0,bathymetry:{src:'/same.png',minX:-50,maxX:50,minZ:-50,maxZ:50,minHeight:-10,maxHeight:10,encoding:'linear'}};
+ h.raf.flush(500);
+ assert.equal(loaded.length,1,'initial load for /same.png');
+ const vesselState=h.env.context.__gosx_scene3d_vessel_physics,origCreate=vesselState.create;let resetOcean: any=null;
+ vesselState.create=(...args: any[])=>{resetOcean=args[1];return origCreate(...args);};
+ const updated={level:3,bathymetry:{src:'/same.png',minX:-50,maxX:50,minZ:-50,maxZ:50,minHeight:-25,maxHeight:10,encoding:'signed-sqrt'}};
+ state.environment.ocean=updated;
+ h.handle.resetCamera();
+ assert.equal(resetOcean,updated,'reset before advance picks up updated environment.ocean');
+ assert.equal(loaded.length,2,'reloads bathymetry when mapping changes with the same src: '+loaded.length);
+ h.env.context.Image=origImage;
+ h.handle.dispose();
+});
+test('mounted vessel keeps in-flight bathymetry load across same-mapping ocean replacement and drops stale load on mapping change',async()=>{
+ const h=await mountScene(true,60,false,false,false,false,{navigation:true,quickBoard:true});
+ const origImage=h.env.context.Image,loaded: any[]=[];
+ h.env.context.Image=class {
+  width=1;height=1;onload: any=null;
+  set src(v: string){loaded.push({src:v,img:this});}
+ };
+ const query=h.env.context.__gosx_scene3d_ocean_query,origBathy=query.bathymetry;
+ const installed: any[]=[];
+ query.bathymetry=(_img: any,mapping: any)=>{const fn=()=>mapping.minHeight;installed.push(mapping.minHeight);return fn;};
+ const origCreate=query.create;let lastFloor: any=null;
+ query.create=(o: any,quality: any,floor: any,norm: any)=>{if(quality==='high')lastFloor=floor;return origCreate(o,quality,floor,norm);};
+ const origCreateElement=h.env.context.document.createElement.bind(h.env.context.document);
+ h.env.context.document.createElement=(tag: string)=>tag==='canvas'?{width:0,height:0,getContext:()=>({drawImage(){},getImageData:()=>({width:1,height:1,data:new Uint8Array(4)})})}:origCreateElement(tag);
+ const state = h.mount.__gosxScene3DState as unknown as { environment: { ocean: object } };
+ // Start load #1 with minHeight: -10.
+ state.environment.ocean={level:0,bathymetry:{src:'/inflight.png',minX:-50,maxX:50,minZ:-50,maxZ:50,minHeight:-10,maxHeight:10,encoding:'linear'}};
+ h.raf.flush(500);
+ assert.equal(loaded.length,1);
+ // Replace ocean with a new object sharing the exact same bathymetry mapping before onload fires.
+ state.environment.ocean={level:1,bathymetry:{src:'/inflight.png',minX:-50,maxX:50,minZ:-50,maxZ:50,minHeight:-10,maxHeight:10,encoding:'linear'}};
+ h.raf.flush(550);
+ assert.equal(loaded.length,1,'same mapping does not restart image load');
+ loaded[0].img.onload();
+ assert.equal(lastFloor(0,0),-10,'in-flight load installs after same-mapping ocean replacement');
+ // Start load #2 with minHeight: -20, then change mapping to minHeight: -30 before load #2 finishes.
+ state.environment.ocean={level:1,bathymetry:{src:'/inflight.png',minX:-50,maxX:50,minZ:-50,maxZ:50,minHeight:-20,maxHeight:10,encoding:'linear'}};
+ h.raf.flush(600);
+ assert.equal(loaded.length,2);
+ state.environment.ocean={level:1,bathymetry:{src:'/inflight.png',minX:-50,maxX:50,minZ:-50,maxZ:50,minHeight:-30,maxHeight:10,encoding:'linear'}};
+ h.raf.flush(650);
+ assert.equal(loaded.length,3);
+ loaded[1].img.onload();
+ assert.equal(lastFloor(0,0),-1e4,'stale load #2 is ignored after mapping change');
+ loaded[2].img.onload();
+ assert.equal(lastFloor(0,0),-30,'latest load #3 installs');
+ query.bathymetry=origBathy;query.create=origCreate;h.env.context.Image=origImage;h.env.context.document.createElement=origCreateElement;
+ h.handle.dispose();
+});
