@@ -522,6 +522,3 @@
     } = sceneWebGPUWaterShaders(shaderHost));
     return { sceneWaterObjectTextureSelenaContext, updateWaterSystems, renderWaterObjectSceneTexturePasses, drawWaterPoolEntries, drawWaterSystemEntries, setLifecycle, disposeWaterSystems, ensureWaterPipelines, ensureWaterLayouts, sceneWaterShaderSourcesFromEntries, sceneHydrateWaterEntriesFromSources };
   }
-
-  // The lazy chunk takes the renderer's helpers first (26y-feature-scene3d-webgpu-water-prefix.ts). bootstrap.js has them in scope.
-  if (typeof window !== "undefined") (window as any).__gosx_scene3d_webgpu_water_api = { create: typeof createSceneWebGPUWater === "function" ? createSceneWebGPUWater : sceneStartWebGPUWater };

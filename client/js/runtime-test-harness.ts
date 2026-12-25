@@ -5948,7 +5948,7 @@ interface FakeGPUCanvas {
   dispatchEvent?(event: FakeEvent): unknown;
 }
 interface BoardHarnessOptions extends Pick<RuntimeTestOptions, "performanceNow" | "fetchRoutes"> {
-  fresh?: boolean; modelChunk?: boolean; rendererLeaves?: string[]; verboseTelemetry?: boolean;
+  fresh?: boolean; fullBootstrap?: boolean; modelChunk?: boolean; rendererLeaves?: string[]; verboseTelemetry?: boolean;
   fakeDeviceOptions?: FakeGPUDeviceOptions;
   configureDevice?(device: FakeGPUDevice, state: FakeGPUState, env: RuntimeTestEnv): void;
 }
@@ -6022,6 +6022,8 @@ type BoardWebGPUHarness = Awaited<ReturnType<typeof createBoardWebGPUHarness>>;
 // reading the committed bootstrap-feature-*.js bundle snapshots, so the
 // harness exercises the CURRENT bootstrap-src source. Defaults to false
 // (every existing call site keeps reading the committed bundles unchanged).
+// options.fullBootstrap: when true, bootstrap.js takes the place of the runtime
+// and scene3d chunks. A page that uses it skips each chunk whose API it holds.
 // options.fakeDeviceOptions is forwarded to makeFakeGPUDevice().
 async function createBoardWebGPUHarness(options?: BoardHarnessOptions) {
   const opts = options || {};
@@ -6054,28 +6056,32 @@ async function createBoardWebGPUHarness(options?: BoardHarnessOptions) {
   const scene3DSource = opts.fresh ? freshFeatureBundleSource("scene3d") : bootstrapFeatureScene3DSource;
   const scene3DWebGPUSource = opts.fresh ? freshFeatureBundleSource("scene3d-webgpu") : bootstrapFeatureScene3DWebGPUSource;
 
-  runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
-  runScript(scene3DSource, env.context, "bootstrap-feature-scene3d.js");
-  runScript(opts.fresh ? freshFeatureBundleSource("scene3d-shadows", undefined) : readBuilt("bootstrap-feature-scene3d-shadows.js"), env.context, "bootstrap-feature-scene3d-shadows.js", undefined);
+  const missing = (api: string) => !opts.fullBootstrap || !(api in env.context);
+  if (opts.fullBootstrap) runScript(bootstrapSource, env.context, "bootstrap.js");
+  else {
+    runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+    runScript(scene3DSource, env.context, "bootstrap-feature-scene3d.js");
+  }
+  if (missing("__gosx_scene3d_shadows_api")) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-shadows", undefined) : readBuilt("bootstrap-feature-scene3d-shadows.js"), env.context, "bootstrap-feature-scene3d-shadows.js", undefined);
   if (opts.modelChunk) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-model-hydration", undefined) : readBuilt("bootstrap-feature-scene3d-model-hydration.js"), env.context, "bootstrap-feature-scene3d-model-hydration.js", undefined);
   // The GPU instanced cull moved to bootstrap-feature-scene3d-compute.js. Any
   // board scene here carries instanced meshes, so the mount would fetch the
   // chunk in a browser. Load it the same way.
-  runScript(
+  if (missing("__gosx_scene3d_compute_api")) runScript(
     opts.fresh ? freshFeatureBundleSource("scene3d-compute") : bootstrapFeatureScene3DComputeSource,
     env.context,
     "bootstrap-feature-scene3d-compute.js",
   );
   // The GPU-driven host is its own chunk; the mount fetches it for a scene that
   // turns GPU-driven drawing on.
-  runScript(
+  if (missing("__gosx_scene3d_gpu_driven_host_api")) runScript(
     opts.fresh ? freshFeatureBundleSource("scene3d-gpu-driven-host", {}) : readBuilt("bootstrap-feature-scene3d-gpu-driven-host.js"),
     env.context,
     "bootstrap-feature-scene3d-gpu-driven-host.js",
     undefined,
   );
   // The mount fetches this chunk for an authored shader on an instanced mesh.
-  runScript(
+  if (missing("__gosx_scene3d_instanced_shaders_api")) runScript(
     opts.fresh ? freshFeatureBundleSource("scene3d-instanced-shaders", {}) : readBuilt("bootstrap-feature-scene3d-instanced-shaders.js"),
     env.context,
     "bootstrap-feature-scene3d-instanced-shaders.js",
@@ -6093,12 +6099,12 @@ async function createBoardWebGPUHarness(options?: BoardHarnessOptions) {
   };
 
   runScript(scene3DWebGPUSource, env.context, "bootstrap-feature-scene3d-webgpu.js");
-  runScript(opts.fresh ? freshFeatureBundleSource("scene3d-postfx-webgpu") : bootstrapFeatureScene3DPostFXWebGPUSource, env.context, "bootstrap-feature-scene3d-postfx-webgpu.js");
+  if (missing("__gosx_scene3d_postfx_webgpu_api")) runScript(opts.fresh ? freshFeatureBundleSource("scene3d-postfx-webgpu") : bootstrapFeatureScene3DPostFXWebGPUSource, env.context, "bootstrap-feature-scene3d-postfx-webgpu.js");
   // Renderer unit tests supply their leaves up front. Loader tests opt into an empty set.
   for (const leaf of opts.rendererLeaves ?? ["webgpu-water", "webgpu-crowd", "webgpu-post", "webgpu-ocean"]) {
     const name = "scene3d-" + leaf;
     const file = "bootstrap-feature-" + name + ".js";
-    runScript(opts.fresh ? freshFeatureBundleSource(name) : readBuilt(file), env.context, file);
+    if (missing("__gosx_" + name.replaceAll("-", "_") + "_api")) runScript(opts.fresh ? freshFeatureBundleSource(name) : readBuilt(file), env.context, file);
   }
   const api = env.context.__gosx_scene3d_webgpu_api;
   assert.ok(api && typeof api.createRenderer === "function", "webgpu chunk must publish createRenderer");

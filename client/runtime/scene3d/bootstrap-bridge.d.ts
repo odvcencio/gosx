@@ -419,5 +419,3 @@ interface GPUDevice {
 }
 
 declare function sceneFogLights(config: any, lights: any): any[];
-// 26y-feature-scene3d-webgpu-water-prefix.ts defines this in the lazy water chunk only.
-declare const createSceneWebGPUWater: ((...host: unknown[]) => ReturnType<typeof sceneStartWebGPUWater>) | undefined;

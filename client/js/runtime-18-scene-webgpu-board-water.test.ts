@@ -213,11 +213,12 @@ test("normalizeSceneWaterSystemEntry passes every migrated pass's Selena WGSL sl
   assert.ok(normalized.shaderDescriptors.objectMeshShadow, "shaderDescriptors.objectMeshShadow must survive normalization");
 });
 
-test("Scene3D WebGPU water surface/surface-below/caustics passes route through the generic Selena render path", async () => {
+for (const fullBootstrap of [false, true]) test("Scene3D WebGPU water surface/surface-below/caustics passes route through the generic Selena render path" + (fullBootstrap ? " (full bootstrap.js)" : ""), async () => {
   // { fresh: true } / { validateBindings: true } -- see the pool test above
   // for why both are needed here.
   const harness = await createBoardWebGPUHarness({
-    fresh: true,
+    // The other harness uses the built files, because bootstrap.js has no fresh form.
+    fresh: !fullBootstrap, fullBootstrap,
     fakeDeviceOptions: { validateBindings: true },
   });
   const api = harness.env.context.__gosx_scene3d_api;
@@ -1576,7 +1577,7 @@ test("[perf-shape] Scene3D WebGPU wgpuStablePBRAttributeBuffer still re-uploads 
   }
 });
 
-test("Scene3D WebGPU water compute kernels route through the generic Selena feedback-compute path with matching bindings", async () => {
+for (const fullBootstrap of [false, true]) test("Scene3D WebGPU water compute kernels route through the generic Selena feedback-compute path with matching bindings" + (fullBootstrap ? " (full bootstrap.js)" : ""), async () => {
   // {fresh:true, fakeDeviceOptions:{validateBindings:true}} -- this test
   // exercises the NEW getSelenaComputePipeline/createSelenaComputeBindGroup/
   // dispatchWaterComputeStage bootstrap-src edits directly, with the fake
@@ -1585,7 +1586,8 @@ test("Scene3D WebGPU water compute kernels route through the generic Selena feed
   // between a kernel's WGSL and the bind-group-layout/bind-group the renderer
   // builds for it throws immediately.
   const harness = await createBoardWebGPUHarness({
-    fresh: true,
+    // The other harness uses the built files, because bootstrap.js has no fresh form.
+    fresh: !fullBootstrap, fullBootstrap,
     fakeDeviceOptions: { validateBindings: true },
   });
   const api = harness.env.context.__gosx_scene3d_api;

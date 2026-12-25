@@ -116,6 +116,7 @@
         "../runtime/scene3d/webgpu-shadow-atlas.ts",
         "../runtime/scene3d/webgpu-helpers.ts",
         "../runtime/scene3d/webgpu-present.ts",
+        "bootstrap-src/26y-feature-scene3d-webgpu-water-prefix.ts",
         "bootstrap-src/scene3d-webgpu-water-shaders.ts",
         "../runtime/scene3d/webgpu-water-settings.ts",
         "../runtime/scene3d/webgpu-water-objects.ts",
@@ -127,6 +128,7 @@
         "../runtime/scene3d/webgpu-water-surface.ts",
         "../runtime/scene3d/webgpu-water-object-passes.ts",
         "../runtime/scene3d/webgpu-water.ts",
+        "bootstrap-src/26y-feature-scene3d-webgpu-water-suffix.ts",
         "../runtime/scene3d/webgpu-inspector.ts",
         "../runtime/scene3d/webgpu-timing.ts",
         "../runtime/scene3d/webgpu-mesh-buffers.ts",
@@ -969,7 +971,8 @@
         "../runtime/scene3d/webgpu-water-selena-draws.ts",
         "../runtime/scene3d/webgpu-water-surface.ts",
         "../runtime/scene3d/webgpu-water-object-passes.ts",
-        "../runtime/scene3d/webgpu-water.ts"
+        "../runtime/scene3d/webgpu-water.ts",
+        "bootstrap-src/26y-feature-scene3d-webgpu-water-suffix.ts"
       ]
     },
     {

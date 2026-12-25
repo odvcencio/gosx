@@ -6,9 +6,10 @@ import { test } from "node:test";
 const root = new URL("../../", import.meta.url);
 const { readSceneRendererBackendSrc } = createRequire(import.meta.url)("./scene3d-renderer-source-set.ts");
 const producer = readSceneRendererBackendSrc("webgpu");
-// The lazy chunk's prefix takes the tuple, and webgpu-water.ts starts the water with those values.
-const leaf = ["client/js/bootstrap-src/26y-feature-scene3d-webgpu-water-prefix.ts", "client/runtime/scene3d/webgpu-water.ts"]
-  .map((file) => readFileSync(new URL(file, root), "utf8")).join("\n");
+// The prefix takes the tuple, and webgpu-water.ts starts the water with those values.
+const contract = JSON.parse(readFileSync(new URL("client/js/testdata/scene3d-renderer-architecture.json", root), "utf8")) as { rendererLeaves: Record<string, { sources: string[] }> };
+const leaf = contract.rendererLeaves["webgpu-water"].sources
+  .map((file) => readFileSync(new URL(file, new URL("client/js/", root)), "utf8")).join("\n");
 
 function identifiers(text: string): string[] {
   return text.split(",").map((s) => s.trim()).filter(Boolean);

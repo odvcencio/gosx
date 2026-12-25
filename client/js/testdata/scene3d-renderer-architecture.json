@@ -5,7 +5,7 @@
   "governanceBudgetRevision": {
     "originalAuthoredLineTarget": 600,
     "revisedGovernanceLineBudget": 4150,
-    "actualGovernanceLinesAtReview": 4074,
+    "actualGovernanceLinesAtReview": 4077,
     "reason": "The registry pins renderer source order, file roles, API names and complexity limits. Each approved direct reference occupies one row, including 126 renderer input digests in the generated runtime lock."
   },
   "rendererSourceNamingContract": [
@@ -534,7 +534,7 @@
     {"file": "internal/runtimebundle/main.go", "source": "webgpu-transmission.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgpu-transmission.ts", "count": 1},
     {"file": "client/js/bootstrap-src/chunks.json", "source": "webgpu-water.ts", "count": 2},
-    {"file": "client/js/scene3d-webgpu-water-contract.test.mts", "source": "webgpu-water.ts", "count": 2},
+    {"file": "client/js/scene3d-webgpu-water-contract.test.mts", "source": "webgpu-water.ts", "count": 1},
     {"file": "client/runtime/bundle.lock.json", "source": "webgpu-water.ts", "count": 1},
     {"file": "internal/runtimebundle/main.go", "source": "webgpu-water.ts", "count": 1},
     {"file": "internal/scenechunks/registry.go", "source": "webgpu-water.ts", "count": 1},
@@ -1240,6 +1240,7 @@
     "../runtime/scene3d/webgpu-cutaway.ts": 74,
     "../runtime/scene3d/webgpu-helpers.ts": 2123,
     "../runtime/scene3d/webgpu-present.ts": 22,
+    "bootstrap-src/26y-feature-scene3d-webgpu-water-prefix.ts": 63,
     "../runtime/scene3d/webgpu-water-settings.ts": 552,
     "../runtime/scene3d/webgpu-water-objects.ts": 321,
     "../runtime/scene3d/webgpu-water-selena.ts": 518,
@@ -1249,7 +1250,8 @@
     "../runtime/scene3d/webgpu-water-selena-draws.ts": 466,
     "../runtime/scene3d/webgpu-water-surface.ts": 395,
     "../runtime/scene3d/webgpu-water-object-passes.ts": 499,
-    "../runtime/scene3d/webgpu-water.ts": 527,
+    "../runtime/scene3d/webgpu-water.ts": 524,
+    "bootstrap-src/26y-feature-scene3d-webgpu-water-suffix.ts": 2,
     "../runtime/scene3d/webgpu-mesh-buffers.ts": 649,
     "../runtime/scene3d/webgpu-frame-uniforms.ts": 325,
     "../runtime/scene3d/webgpu-bind-groups.ts": 289,
@@ -2046,7 +2048,8 @@
         "../runtime/scene3d/webgpu-water-selena-draws.ts",
         "../runtime/scene3d/webgpu-water-surface.ts",
         "../runtime/scene3d/webgpu-water-object-passes.ts",
-        "../runtime/scene3d/webgpu-water.ts"
+        "../runtime/scene3d/webgpu-water.ts",
+        "bootstrap-src/26y-feature-scene3d-webgpu-water-suffix.ts"
       ]
     },
     "webgpu-crowd": {

@@ -1,4 +1,6 @@
-// WebGPU water, loaded on demand by scenes that use it. The renderer passes the helpers below to create.
+// WebGPU water. The renderer passes the helpers below to create. In bootstrap.js too: its own helpers have the
+// same names, but the renderer that asks for water is the one in bootstrap-feature-scene3d-webgpu.js.
+(function() {
 let sceneMat4MultiplyInto: any, scenePBRProjectionMatrix: any, scenePBRProjectionMatrixForCamera: any,
   wgpuCreatePBRPipeline: any, wgpuPipelineKey: any, WGPU_PBR_VERTEX_LAYOUT: any, WGSL_COMMON_CONSTANTS: any,
   WGSL_FRAME_STRUCTS: any, WGSL_MATERIAL_STRUCT: any, WGSL_PBR_VOUT: any, createMaterialBindGroup: any,
