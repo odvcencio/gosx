@@ -2476,7 +2476,7 @@ type materialState struct {
 	coatRoughness float32
 	// stretchTurn is the cosine and the sine of the turned anisotropy.
 	stretchTurn    [2]float32
-	sheen          [4]float32
+	sheen          fabricSheen
 	film           [2]float32
 	glass          [4]float32
 	glassColor     [3]float32
@@ -2604,7 +2604,7 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 				state.stretchTurn = [2]float32{float32(det.Cos(turn)), float32(det.Sin(turn))}
 			}
 			if len(data)-offset >= 192 {
-				state.sheen = readVec4At(data, offset+176)
+				state.sheen = newFabricSheen(readVec4At(data, offset+176))
 			}
 			if len(data)-offset >= 208 {
 				state.film = [2]float32{readFloat32At(data, offset+192), readFloat32At(data, offset+196)}
@@ -3702,7 +3702,7 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		coat.normal = scaleVec3(coat.normal, -1)
 	}
 
-	fuzz := newFabricSheen(m.sheen, NdotV)
+	fuzz := m.sheen.seen(NdotV)
 	brushed := newBrushedHighlight(m.anisotropy, m.stretchTurn, f.frame, geomN, N)
 	mirrorRay := reflect3(V, brushed.bentNormal(N, V, roughness))
 
