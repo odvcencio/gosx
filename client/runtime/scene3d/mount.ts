@@ -138,7 +138,8 @@
     // leaving a long gap in which the browser can report unhandledrejection.
     const sceneModelHydration = Promise.resolve(hydrateSceneStateModels(sceneState, props)).catch(function(error) {
       const message = error?.message || error;
-      console.warn("[gosx] Scene3D hydration failed:", message);
+      console.warn("[gosx] Scene3D model hydration failed; mounting without the affected model(s):",
+        message);
       const generation = Math.max(0, Math.floor(sceneNumber(sceneState._modelHydrationGeneration, 0)));
       gosxSceneEmit("warn", "model-hydration-failed", {
         generation,
