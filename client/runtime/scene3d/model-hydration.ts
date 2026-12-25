@@ -84,6 +84,15 @@ function createSceneModelHydration(host: any, ...values: any[]) {
     if (namedMaterialOverride) next.material = override.material.trim();
     for (let index = 0; index < SCENE_MATERIAL_OVERRIDE_BEFORE_CUTOFF_KEYS.length; index += 1) { const key = SCENE_MATERIAL_OVERRIDE_BEFORE_CUTOFF_KEYS[index]; sceneAssignMaterialOverride(next, material, key, key, override); }
     if (override.alphaCutoff !== undefined) sceneAssignMaterialOverride(next, material, "alphaCutoff", "alphaCutoff", override);
+    // The loader takes pass, blend mode and depth write from the file's alpha
+    // mode. A model's own pass, blend mode, or opacity on an opaque file
+    // chooses them again, as on a mesh. A cut-out file stays cut out.
+    if (!(sceneObjectMaterialValue(next, "alphaCutoff") > 0) && (override.renderPass || override.blendMode ||
+        (raw?.renderPass === "opaque" && override.opacity != null && !(override.opacity >= 1)))) {
+      if (!override.renderPass) delete next.renderPass;
+      if (!override.blendMode) delete next.blendMode;
+      delete next.depthWrite;
+    }
     const unlitOverride = sceneBool(override.unlit, undefined);
     if (unlitOverride !== undefined) { next.unlit = unlitOverride; if (material) material.unlit = unlitOverride; }
     for (let index = 0; index < SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS.length; index += 1) { const key = SCENE_MATERIAL_OVERRIDE_AFTER_UNLIT_KEYS[index]; sceneAssignMaterialOverride(next, material, key, key, override); }

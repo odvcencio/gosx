@@ -1927,11 +1927,8 @@
           ? clamp01(sceneNumber(current.occlusionStrength, 1))
           : undefined),
       ...sceneMaterialUVSets(sceneObjectMaterialValue(raw, "occlusionTexCoord") ?? current.occlusionTexCoord, sceneObjectMaterialValue(raw, "emissiveTexCoord") ?? current.emissiveTexCoord),
-      blendMode: normalizeSceneMaterialBlendMode(
-        sceneObjectMaterialHasValue(raw, "blendMode") ? sceneObjectMaterialValue(raw, "blendMode") : current.blendMode,
-        materialKind || current.materialKind || "flat",
-        sceneNumber(sceneObjectMaterialValue(raw, "opacity"), sceneNumber(current.opacity, 1)),
-      ),
+      // Without a blend mode of its own, the batch keeps the one of its file.
+      blendMode: sceneObjectMaterialHasValue(raw, "blendMode") ? sceneObjectMaterialValue(raw, "blendMode") : current.blendMode,
       roughness: sceneObjectMaterialHasValue(raw, "roughness") ? sceneNumberOrCSSVar(sceneObjectMaterialValue(raw, "roughness"), sceneNumber(current.roughness, 0.5)) : current.roughness,
       metalness: sceneObjectMaterialHasValue(raw, "metalness") ? sceneNumberOrCSSVar(sceneObjectMaterialValue(raw, "metalness"), sceneNumber(current.metalness, 0)) : current.metalness,
       ior: sceneObjectMaterialHasValue(raw, "ior")

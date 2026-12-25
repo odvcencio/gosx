@@ -571,8 +571,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-model-hydration.js",
-      "sha256": "168d2d08324bab5d7ee90aaa07c19da0744eeec0fbeb929644182a75721d69b1",
-      "size": 74214,
+      "sha256": "b8be26b8752d680f9dc0cbf3fc5301160461878841fc5f463c32f6d75c1ef47b",
+      "size": 74416,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -971,8 +971,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d.js",
-      "sha256": "91c74acf40a890a80606e496575746bd1024cef7c1478726875e3950a2b88f80",
-      "size": 642687,
+      "sha256": "a430789f41a0f7f21b03e22a05a7cf64733e7d70fc36156d2ff0597d362a455a",
+      "size": 642624,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "0d96547059eb1132b93821504da1a1bf321f295b86489a924c2dabafeceae205",
-      "size": 2554442,
+      "sha256": "c0956fb858cd7990ae85d842a564e4a0a6e6857fe03755e5a33166c51d729404",
+      "size": 2554581,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1241,7 +1241,7 @@
     "client/js/bootstrap-src/05a-audio-mixer.ts": "13b613e13e041dae17813db02d74cf79e7dde3ca9a8c373b636d00e9704b8212",
     "client/js/bootstrap-src/06-motion-core.ts": "be8e7bbee70a886323bf7294de59b2be2009fe1cca89c46ad3dcf5292ee2090b",
     "client/js/bootstrap-src/10-runtime-primitives.ts": "bbc673fd3da6934ece7e0940a385b6f71c0abe76b197e62e96ee4c64f6effb61",
-    "client/js/bootstrap-src/10-runtime-scene-core.ts": "25b4c265cc52af03d9e2bccb66db69ec20904d231a095de331e170f534637b9d",
+    "client/js/bootstrap-src/10-runtime-scene-core.ts": "15a4b2d05f398a088cf62b699f2bae8d0dd088528b55c0fc7c27eabb7aec27e8",
     "client/js/bootstrap-src/10-runtime-scene-utils.ts": "b7f7f1223eb3a6790997c7282bf44e4ad520e1c97f5a7c65958bb3cc259a9123",
     "client/js/bootstrap-src/11-scene-base64.ts": "49ea262182b7ba288a410cbd0d158b1264c1edd0b369202a767fc56015e5d70d",
     "client/js/bootstrap-src/11-scene-math.ts": "d895e050f10980b404016a9319c4f6f31c6461a7815be833606e6fa21b5c42c9",
@@ -1504,7 +1504,7 @@
     "client/runtime/scene3d/instanced-data.ts": "aa6e447ca1594daf23dbdf5c1fd9132e3b7587232de1991cb4cc19128a020995",
     "client/runtime/scene3d/instanced-shaders.ts": "42386505d0446d5fd1c692ef4dbad6986f7fb700fa81f3fbe24e8e06d0d78b19",
     "client/runtime/scene3d/ml-shader-wgpu.ts": "87d498068f4b9b33994b24ee81096cb16dd93d171f4ac60d6079a808f7a9b752",
-    "client/runtime/scene3d/model-hydration.ts": "f2f2ed9c70b95da3a0aac24beea7ce9a92fbdfbd8bfad5729075e86c12598328",
+    "client/runtime/scene3d/model-hydration.ts": "08072161b9a4a64ca044e8c3160d8c9f88859c234e88050e42abd286022d8e92",
     "client/runtime/scene3d/model-looks.ts": "491f64b165f22952c1c256c09219ffb84755805fb0bae4f4b12caa7b4843d52e",
     "client/runtime/scene3d/model-pose-data.ts": "779aae429f328b2864967c259274c172ec21d5cfcef7cdde0b8377baf15c9ecb",
     "client/runtime/scene3d/model-preparation.ts": "1bde014a37d5900a0d1802728c34d07bf7f3f5a0dbf2b62aa9092c37fe8569c1",
