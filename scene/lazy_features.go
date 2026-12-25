@@ -94,8 +94,8 @@ type VisBufferConfig struct {
 	// space. It is a pointer because configs can be compared with ==.
 	Placements *VisBufferPlacements `json:"placements,omitempty"`
 	// CastShadow draws a WriteHierarchy asset, with all its copies, into the
-	// shadow maps of directional and spot lights, with the detail that each map
-	// can hold. It does not reach Environment.VSM or the shadow atlas.
+	// shadow maps of directional and spot lights, with half the detail that each
+	// map can hold. It does not reach Environment.VSM or the shadow atlas.
 	CastShadow bool `json:"castShadow,omitempty"`
 	// ReceiveShadow lets shadows fall on the DAGURL asset and its copies.
 	ReceiveShadow bool `json:"receiveShadow,omitempty"`

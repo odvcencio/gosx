@@ -27,7 +27,7 @@ props.VisBuffer = &scene.VisBufferConfig{
 }
 ```
 
-The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while more of it loads. The GPU walks the hierarchy every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface, and a texture on it, may be from the original, one pixel by default. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
+The file starts with the coarsest detail. The mesh appears as soon as that has arrived, whole but coarse, and sharpens while more of it loads. The GPU walks the hierarchy every frame and draws each part of the mesh with the detail it needs there. `LODErrorPixels` is how far the drawn surface, and a texture on it, may be from the original, one pixel by default. A shadow may be off by twice as many pixels of its shadow map. `Placements` draws a copy of the mesh for each entry, so an empty list draws nothing. When it is not set, the mesh is drawn once in world space.
 
 The geometry is stored in pages of up to 110 KB. The GPU reports which pages the picture and the shadow maps need, and the page loads the ones that are missing, the coarsest first. `CacheBytes` is the graphics memory for them, 256 MB by default. When it is full, the pages that have not been needed for longest make room. A picture that needs more than fits is drawn with coarser parts, without holes. The list of all pages and meshlets, about 4% of the file, always stays in memory.
 
@@ -37,7 +37,7 @@ If there is more than 5 MB of geometry, the browser reads only the start of the 
 
 `meshlet.WriteDAG` writes the older GSD1 asset, which draws each copy with one level of detail and is limited to smaller scenes, because the GPU looks at every meshlet of every copy. There a `LODErrorPixels` of zero draws the finest level.
 
-The mesh shows the texture maps of its material: color, normal, roughness, metalness, occlusion, the packed map of the last three, and glow. That needs `mesh.UVs`, two floats per vertex. `mesh.Tangents`, four floats per vertex, are optional: without them a normal map follows the UVs of each triangle. Leave the UVs out if the material has no maps. A mesh with UVs keeps up to about twice as many triangles, so that a texture doesn't slide over it as the detail changes. The whole mesh has one material. Height maps, transparency and the maps of effects such as clearcoat and sheen are not drawn on it, and neither are the maps on a `meshlet.WriteDAG` asset.
+The mesh shows the texture maps of its material: color, normal, roughness, metalness, occlusion, the packed map of the last three, and glow. That needs `mesh.UVs`, two floats per vertex. `mesh.Tangents`, four floats per vertex, are optional: without them a normal map follows the UVs of each triangle. Leave the UVs out if the material has no maps. A mesh with UVs may keep more triangles, so that a texture doesn't slide over it as the detail changes. The whole mesh has one material. Height maps, transparency and the maps of effects such as clearcoat and sheen are not drawn on it, and neither are the maps on a `meshlet.WriteDAG` asset.
 
 Keep ordinary geometry in the scene for devices that use forward rendering, and to have something to show until the first part of the file arrives.
 

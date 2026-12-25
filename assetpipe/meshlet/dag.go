@@ -79,10 +79,13 @@ type DAGResult struct {
 // triangles. Every level reads the mesh's own vertices.
 //
 // LODError is a distance in the units of the mesh: how far the surface, or a
-// texture on it, is from its place. A cluster stands for its surface where the
-// error of its own group is small enough on screen and the error of its parent
-// group is not. Both are measured on group bounds that contain the bounds below
-// them, so the choice can differ across one mesh without a crack.
+// texture on it, is from its place on the mesh as it came. Where the normals
+// differ, so that the light does, a part of the triangle's size counts too. It is
+// measured at the vertices, in the middle of the triangles and on the edges. A
+// cluster stands for its surface where the error of its own group is small enough
+// on screen and the error of its parent group is not. Both are measured on group
+// bounds that contain the bounds below them, so the choice can differ across one
+// mesh without a crack.
 func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 	o := opts.normalized()
 	if err := checkMesh(mesh); err != nil {
@@ -112,9 +115,10 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 	if len(mesh.Tangents) >= vCount*4 {
 		pool.Tangents = append(pool.Tangents, mesh.Tangents[:vCount*4]...)
 	}
-	point, unit := weldPositions(pool.Positions), uvUnit(pool)
+	point, unit := weldPositions(pool.Positions, mesh.Indices), uvUnit(pool)
 
 	base := splitMesh(mesh, point, o.MeshletOptions)
+	from := newOriginal(pool, point, base, unit)
 	nodes := make([]ClusterNode, 0, len(base)*2)
 	frontier := make([]uint32, 0, len(base))
 	for _, m := range base {
@@ -140,7 +144,7 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 		simplified := make([]groupLevel, len(grouped))
 		if err := eachGroup(len(grouped), func(i int) error {
 			var err error
-			simplified[i], err = simplifyGroup(pool, nodes, grouped[i], point, shared, unit, o)
+			simplified[i], err = simplifyGroup(pool, nodes, grouped[i], point, shared, unit, from, o)
 			return err
 		}); err != nil {
 			return DAGResult{}, err
@@ -156,8 +160,9 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 			}
 			groupID := int32(len(groups))
 			parents := make([]uint32, 0, len(result.meshlets))
-			for _, m := range result.meshlets {
+			for k, m := range result.meshlets {
 				id := uint32(len(nodes))
+				from.held = append(from.held, result.held[k])
 				m.ID = id
 				m.Level = uint32(level + 1)
 				m.LODError = result.err
@@ -177,6 +182,7 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 				parents = append(parents, id)
 			}
 			for _, id := range children {
+				from.held[id] = nil
 				n := &nodes[id]
 				n.GroupID = groupID
 				n.ParentIDs = append([]uint32(nil), parents...)
@@ -217,6 +223,7 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 // did not pay.
 type groupLevel struct {
 	meshlets []Meshlet
+	held     [][]int32 // the samples of each meshlet
 	bounds   Bounds
 	err      float32
 }
@@ -270,7 +277,7 @@ func sharedPoints(nodes []ClusterNode, grouped [][]uint32, point []uint32) []boo
 
 // simplifyGroup merges a group's triangles, simplifies them and cuts the result
 // into clusters.
-func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []uint32, shared []bool, unit float64, o DAGOptions) (groupLevel, error) {
+func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []uint32, shared []bool, unit float64, from *original, o DAGOptions) (groupLevel, error) {
 	localVertex, localPoint := map[uint32]int32{}, map[uint32]int32{}
 	var global []uint32
 	s := &simplifier{uvUnit: unit}
@@ -307,9 +314,8 @@ func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []ui
 		}
 	}
 	around := enclose(bounds)
-	s.size = 2 * float64(around.Radius)
 	before := len(s.tris)
-	step := s.run(max(1, int(float64(before)*o.SimplifyRatio)))
+	s.run(max(1, int(float64(before)*o.SimplifyRatio)))
 	// A step that keeps nearly everything costs a level and saves nothing.
 	if s.live == 0 || float64(s.live) > 0.85*float64(before) {
 		return groupLevel{}, nil
@@ -347,12 +353,11 @@ func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []ui
 			m.Vertices[i] = kept[v]
 		}
 	}
-	// Each level is measured against the one below it, so errors add up.
-	total := worst + float32(step)
-	if total <= worst {
-		total = math.Nextafter32(worst, math.MaxFloat32)
-	}
-	return groupLevel{meshlets: built, bounds: around, err: total}, nil
+	// Every level is measured against the mesh itself. A parent's error has to be
+	// the greater one all the same.
+	far, held := from.measure(clusters, built, float64(worst))
+	total := max(float32(far), math.Nextafter32(worst, math.MaxFloat32))
+	return groupLevel{meshlets: built, held: held, bounds: around, err: total}, nil
 }
 
 // ValidateDAG checks DAG invariants: hardware cluster limits, acyclicity,

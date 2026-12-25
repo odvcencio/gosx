@@ -9,24 +9,31 @@ import (
 // weldPositions maps every vertex to the first vertex at the same position.
 // Vertices split for a texture seam or a hard edge share one position class, so
 // the surface stays connected where its attributes are not.
-func weldPositions(positions []float32) []uint32 {
-	n := len(positions) / 3
-	class := make([]uint32, n)
-	type key [3]uint32
-	first := make(map[key]uint32, n)
-	bits := func(v float32) uint32 {
-		if v == 0 { // -0 and +0 are one place
-			return 0
+func weldPositions(positions []float32, indices []uint32) []uint32 {
+	// The sine of pi comes out as 1e-16. It must not open the pole of a sphere.
+	var most float32
+	for _, v := range indices {
+		for _, x := range positions[v*3 : v*3+3] {
+			if x-x == 0 {
+				most = max(most, x, -x)
+			}
 		}
-		return math.Float32bits(v)
 	}
-	for v := 0; v < n; v++ {
-		k := key{bits(positions[v*3]), bits(positions[v*3+1]), bits(positions[v*3+2])}
-		if at, ok := first[k]; ok {
-			class[v] = at
+	zero := most * 1e-12
+	class := make([]uint32, len(positions)/3)
+	first := make(map[[3]uint32]uint32, len(class))
+	for v := range class {
+		var at [3]uint32
+		for k, x := range positions[v*3 : v*3+3] {
+			if x > zero || x < -zero || x != x {
+				at[k] = math.Float32bits(x)
+			}
+		}
+		if u, ok := first[at]; ok {
+			class[v] = u
 			continue
 		}
-		first[k] = uint32(v)
+		first[at] = uint32(v)
 		class[v] = uint32(v)
 	}
 	return class
@@ -65,7 +72,6 @@ type collapse struct {
 	from, to int32
 	stamp    uint32 // of from
 	cost     float64
-	distance float64
 }
 
 type collapseHeap []collapse
@@ -101,6 +107,7 @@ type simplifier struct {
 	normal    []([3]float32) // per local vertex; nil without normals
 	vertPoint []int32        // local vertex -> point
 	tris      [][3]int32     // local vertices
+	size      []float64      // of each triangle, see measure
 	alive     []bool
 	adj       [][]int32 // point -> triangles, may hold dead ones
 	quadrics  []quadric
@@ -111,7 +118,6 @@ type simplifier struct {
 	mark      []int32
 	markID    int32
 	live      int
-	size      float64 // length of the group's diagonal, for the normal term
 	uv        [][2]float64
 	uvUnit    float64        // of the mesh; 0 without a texture
 	slides    []slideQuadric // per local vertex; nil without a texture
@@ -147,13 +153,13 @@ func (s *simplifier) candidate(from, to int32) (collapse, bool) {
 		return collapse{}, false
 	}
 	q := s.quadrics[from]
-	d := q.distance(s.pos[to])
-	cost := d
+	cost := q.distance(s.pos[to])
 	if s.normal != nil {
-		// A flat term keeps shading from sliding across a crease.
+		// The triangles around from get the light of to. They count double, because
+		// they grow with every step.
 		a, b := s.pointNormal(from), s.pointNormal(to)
 		dx, dy, dz := float64(a[0]-b[0]), float64(a[1]-b[1]), float64(a[2]-b[2])
-		cost = math.Hypot(d, 0.01*s.size*math.Sqrt(dx*dx+dy*dy+dz*dz))
+		cost = math.Hypot(cost, 2*lightWeight*s.sizeAround(from)*math.Sqrt(dx*dx+dy*dy+dz*dz))
 	}
 	if s.slides != nil {
 		var ok bool
@@ -161,7 +167,25 @@ func (s *simplifier) candidate(from, to int32) (collapse, bool) {
 			cost = math.Hypot(cost, s.slide(to, s.pairs))
 		}
 	}
-	return collapse{from: from, to: to, stamp: s.stamps[from], cost: cost, distance: d}, true
+	return collapse{from: from, to: to, stamp: s.stamps[from], cost: cost}, true
+}
+
+// measure sets the size that light covers on a triangle.
+func (s *simplifier) measure(t int32) {
+	at := s.triPoints(t)
+	s.size[t] = math.Sqrt(lightSize(&[3][3]float64{s.pos[at[0]], s.pos[at[1]], s.pos[at[2]]}))
+}
+
+// sizeAround is the average size of the triangles at a point.
+func (s *simplifier) sizeAround(p int32) float64 {
+	var sum, count float64
+	for _, t := range s.adj[p] {
+		if s.alive[t] {
+			sum += s.size[t]
+			count++
+		}
+	}
+	return sum / max(1, count)
 }
 
 func (s *simplifier) pointNormal(p int32) [3]float32 {
@@ -286,6 +310,7 @@ func (s *simplifier) apply(from, to int32, wedges [][2]int32) {
 			continue
 		}
 		s.tris[t] = tr
+		s.measure(t)
 		s.adj[to] = append(s.adj[to], t)
 	}
 	s.gone[from] = true
@@ -310,6 +335,7 @@ func (s *simplifier) apply(from, to int32, wedges [][2]int32) {
 func (s *simplifier) prepare() {
 	points := len(s.pos)
 	s.alive = make([]bool, len(s.tris))
+	s.size = make([]float64, len(s.tris))
 	s.adj = make([][]int32, points)
 	s.quadrics = make([]quadric, points)
 	s.border = make([]bool, points)
@@ -322,6 +348,7 @@ func (s *simplifier) prepare() {
 			continue
 		}
 		s.alive[t] = true
+		s.measure(int32(t))
 		s.live++
 		for _, v := range p {
 			s.adj[v] = append(s.adj[v], int32(t))
@@ -343,11 +370,13 @@ func (s *simplifier) prepare() {
 		}
 		for k := 0; k < 3; k++ {
 			a, b := p[k], p[(k+1)%3]
-			if _, back := s.edgeUse(a, b); back > 0 {
+			// An open edge gets a wall, so that its outline holds, and so does the
+			// outline of each piece of the texture.
+			if _, back := s.edgeUse(a, b); back == 0 {
+				s.border[a], s.border[b] = true, true
+			} else if !s.textureEnds(int32(t), a, b) {
 				continue
 			}
-			// An open edge gets a wall, so that its outline holds.
-			s.border[a], s.border[b] = true, true
 			edge := [3]float64{s.pos[b][0] - s.pos[a][0], s.pos[b][1] - s.pos[a][1], s.pos[b][2] - s.pos[a][2]}
 			wall := triCross([3]float64{}, edge, n)
 			wide := math.Sqrt(dot3(wall, wall))
@@ -362,10 +391,40 @@ func (s *simplifier) prepare() {
 	}
 }
 
+// textureEnds reports whether another piece of the texture, or its mirror image,
+// is across the edge between two points of triangle t.
+func (s *simplifier) textureEnds(t, a, b int32) bool {
+	if s.uvUnit <= 0 {
+		return false
+	}
+	across := func(t int32) (at [2][2]float64, turned, ok bool) {
+		var uv [3][2]float64
+		found := 0
+		for k, v := range s.tris[t] {
+			uv[k] = s.uv[v]
+			switch s.vertPoint[v] {
+			case a:
+				at[0] = uv[k]
+				found++
+			case b:
+				at[1] = uv[k]
+				found++
+			}
+		}
+		return at, uvCross(uv) < 0, found == 2
+	}
+	own, turned, _ := across(t)
+	for _, other := range s.adj[a] {
+		if at, back, ok := across(other); ok && (at != own || back != turned) {
+			return true
+		}
+	}
+	return false
+}
+
 // run collapses edges, cheapest first, until target triangles are left or no
-// collapse is allowed. It returns the largest distance that a vertex moved off
-// the surface it stood for, or its texture over that surface.
-func (s *simplifier) run(target int) float64 {
+// collapse is allowed.
+func (s *simplifier) run(target int) {
 	s.prepare()
 	s.prepareSlides()
 	queue := &collapseHeap{}
@@ -393,11 +452,15 @@ func (s *simplifier) run(target int) float64 {
 		})
 	}
 	heap.Init(queue)
-	var worst float64
 	var pairs [][2]int32
 	for s.live > target && queue.Len() > 0 {
 		c := heap.Pop(queue).(collapse)
 		if s.gone[c.from] || s.gone[c.to] || s.stamps[c.from] != c.stamp {
+			continue
+		}
+		// The light counts more than it did if the triangles there have grown.
+		if now, _ := s.candidate(c.from, c.to); now.cost > c.cost {
+			heap.Push(queue, now)
 			continue
 		}
 		ok := s.allowed(c.from, c.to)
@@ -407,7 +470,6 @@ func (s *simplifier) run(target int) float64 {
 		if !ok {
 			continue
 		}
-		worst = math.Max(worst, math.Hypot(c.distance, s.slide(c.to, pairs)))
 		s.apply(c.from, c.to, pairs)
 		neighbours(c.to, func(n int32) {
 			if next, ok := s.candidate(c.to, n); ok {
@@ -418,5 +480,4 @@ func (s *simplifier) run(target int) float64 {
 			}
 		})
 	}
-	return worst
 }

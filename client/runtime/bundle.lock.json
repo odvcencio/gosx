@@ -843,8 +843,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-visbuffer.js",
-      "sha256": "b6c7c33d484369abd489537ae78dd015cea435936bb5217408a827b063c97dfd",
-      "size": 196969,
+      "sha256": "a8335a787ea88763554dee2a66c5804399296a9cdf28bc6159d2ad8066e920e0",
+      "size": 196973,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1490,7 +1490,7 @@
     "client/runtime/scene3d/gpu-driven-bridge.ts": "5ce3bcc504a86e28d06f42d1b4cfad0011216d827682c80f4bed00996721e2e0",
     "client/runtime/scene3d/gpu-driven-entry.ts": "05f6bf1b6e78ac75cd46b8d3b5434a9d684ecfeb9a1c1770341a5911d9306f34",
     "client/runtime/scene3d/gpu-driven-subgroups.mts": "b3e27470f832b9926a8a1eb14b587bc6209bbe3bcc3a610451c870a76329b2ee",
-    "client/runtime/scene3d/gpu-scene-wgpu.ts": "3ac4aa800dd820d0a00a6c7d5b074c3cfb1b4f12329dedf6413a73df650aa7d8",
+    "client/runtime/scene3d/gpu-scene-wgpu.ts": "7359f106fb06593828bc5f7ad824279edcf2fd02299dca5bc94399802da3a047",
     "client/runtime/scene3d/gtao-wgpu.ts": "b9b1c06b5b31b7117119423caf12a7a7d33b168acaf07d8f4e1f73323d1369da",
     "client/runtime/scene3d/hair-sss-wgpu.ts": "37fe3ffeee5feac23bf06c7aa7fb52b2c474c038a7c2d2ea8981bf0a09f5cc8a",
     "client/runtime/scene3d/hierarchy.ts": "070d5119538de53b7c56519c509489a76d52fd934794acd1cbdf9e3ad65e0b0f",

@@ -130,7 +130,7 @@ func TestSelectDAGCutAtHasNoCracks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	point := weldPositions(d.Positions)
+	point := weldPositions(d.Positions, m.Indices)
 	full := len(SelectDAGCut(d, 0))
 	mixed := 0
 	for _, eye := range [][3]float32{{0, 0, 1.05}, {1.2, 0, 0}, {0, 1.5, 0}, {2, 2, 2}, {0, 0, 40}, {0, 0, 0}} {
