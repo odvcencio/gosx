@@ -139,6 +139,22 @@ test("paintCanvasBundle clears with the bundle background then paints a rect at 
   assert.ok(Math.abs(rect.h - 32) < 1e-6, `rect h = ${rect.h}, want 32`);
 });
 
+test("paintCanvasBundle gives a rect without materialIndex the first material", () => {
+  const paint = loadCanvasPainter();
+  const ctx = makeFakeContext2D();
+  const bounds = { minX: -22, maxX: 22, minY: -16, maxY: 16 };
+
+  // Go leaves a materialIndex of 0 out of the bundle's JSON.
+  paint(ctx, {
+    background: "#0f1720",
+    camera: { mode: "ortho2d", z: 1 },
+    materials: [{ color: "#ff8866" }, { color: "#88ddff" }],
+    objects: [{ kind: "rect", bounds }, { kind: "rect", materialIndex: 1, bounds }, { kind: "rect", materialIndex: 2, bounds }],
+  }, 800, 600, 1);
+
+  assert.deepEqual(nodeFillRects(ctx, 800, 600).map((rect) => rect.fillStyle), ["#ff8866", "#88ddff", "#888888"]);
+});
+
 test("paintCanvasBundle strokes a line and fills a label at OrthoCamera2D screen coords (zoom 1, pan 0)", () => {
   const paint = loadCanvasPainter();
   const ctx = makeFakeContext2D();
