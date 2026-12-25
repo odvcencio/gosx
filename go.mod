@@ -7,7 +7,7 @@ toolchain go1.26.12
 require (
 	github.com/evanw/esbuild v0.28.1
 	github.com/gorilla/websocket v1.5.3
-	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261206233540-b2a69f5a301a
+	github.com/odvcencio/gotreesitter v1.0.0-rc.4.0.20261224103712-af445dde67b2
 	github.com/rivo/uniseg v0.4.7
 	golang.org/x/image v0.45.0
 	golang.org/x/net v0.64.0

@@ -131,6 +131,10 @@
 - **`det.Log2` is accurate near 1 (`det`):**
   - Just above 1 most digits of its result were wrong, and up to about 1.25 the last ones. Between 0.5 and 2 it now uses the method of Go 1.28's `math.Log2`, within 2 units in the last place.
   - Results in that range change, in the same way on every platform. Regenerate recorded values, such as replays or golden files, that depend on them.
+- **Long runs of comments (`gosx`, `highlight`, `format`):**
+  - Reading a source file with many comment lines in a row now takes time in step with its length. Highlighting and formatting grew with the square of the length since v0.63.0, and compiling did in older releases too: a `.gsx` file with 16,000 comment lines took 27 seconds to compile and now takes 0.03 seconds. Apps that read source themselves with the parser of GoSX, gotreesitter, had the same delay on every page that did so.
+  - The fix is in gotreesitter, so GoSX now uses a newer version of it. `.gsx` files accept more of Go with it: groups on one line such as `const (A = 1; B = 2)`, `if ; ok {}` and `switch ; x {}` with an empty first statement, and methods with type parameters. In a file with a syntax error, some colors and nodes after the error can differ.
+  - Run `go mod tidy` after the upgrade. An app that calls gotreesitter itself gets the newer version too. Some functions are gone there: `ExtractImports`, `ExtractCalls` and the rest of the Facts API are now in `m31labs.dev/canopy/pkg/facts`. `QueryCursor.NextCapture` returns captures in the order of the text. The upgrade notes in gotreesitter's changelog list the rest.
 - **Page expressions (`route`):**
   - Pages read their expressions from their own table again instead of a shared cache behind a lock. A page with 100 rows takes 25% less time when four processor cores render at once. `gosx dev` frees old versions of a page that uses a Go struct of its folder.
 - **Mood choices (`editor`):**
