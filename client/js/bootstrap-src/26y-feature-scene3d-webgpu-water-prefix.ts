@@ -1,21 +1,7 @@
-// WebGPU water. The renderer passes the helpers below to create. In bootstrap.js too: its own helpers have the
-// same names, but the renderer that asks for water is the one in bootstrap-feature-scene3d-webgpu.js.
-(function() {
-let sceneMat4MultiplyInto: any, scenePBRProjectionMatrix: any, scenePBRProjectionMatrixForCamera: any,
-  wgpuCreatePBRPipeline: any, wgpuPipelineKey: any, WGPU_PBR_VERTEX_LAYOUT: any, WGSL_COMMON_CONSTANTS: any,
-  WGSL_FRAME_STRUCTS: any, WGSL_MATERIAL_STRUCT: any, WGSL_PBR_VOUT: any, createMaterialBindGroup: any,
-  createSelenaBindGroup: any, createSelenaComputeBindGroup: any, createSelenaPostBindGroup: any,
-  getSelenaComputePipeline: any, getSelenaPipeline: any, getSelenaPostPipeline: any, sceneBool: any,
-  sceneColorRGBA: any, sceneEmptyRenderWaterObjectSceneTexturePassesStats: any,
-  sceneEmptyUpdateWaterSystemsStats: any, sceneNumber: any, scenePBRObjectRenderPass: any,
-  sceneRenderCamera: any, sceneSelenaResourceRef: any, sceneWebGPUIsSelenaMaterial: any,
-  uploadFrameUniforms: any, uploadLights: any, webGPUBindComputedMorphBuffer: any,
-  webGPUBindElioSelenaAttribute: any, webGPUBindElioSkinnedBuffers: any,
-  webGPUBindRetainedMeshAttribute: any, webGPUBindSceneMeshVertexBuffer: any,
-  webGPUObjectComputedMorphDrawRecord: any, webGPUObjectIsSkinned: any, wgpuBlendState: any,
-  wgpuBundlePhysicalLights: any, wgpuCreateTrackedBuffer: any, wgpuCreateValidatedPipeline: any,
-  wgpuLoadCubeTexture: any, wgpuLoadTexture: any, wgpuRequirePipeline: any, wgpuBGL: any,
-  wgpuSceneSelenaTextureDescriptors: any, wgpuSceneSelenaTextureURL: any;
+// WebGPU water. All of it is inside this function, up to the water suffix, so it uses the helpers that the renderer
+// passes in. In bootstrap.js too: its own helpers have the same names, but the renderer that asks for water is the
+// one in bootstrap-feature-scene3d-webgpu.js.
+if (typeof window !== "undefined") (window as any).__gosx_scene3d_webgpu_water_api = { create: createSceneWebGPUWater };
 
 function createSceneWebGPUWater(...args: any[]) {
   // Tuple contract (order locked by scene3d-webgpu-water-contract.test):
@@ -41,7 +27,7 @@ function createSceneWebGPUWater(...args: any[]) {
     legacyHost.wgpuLoadCubeTexture, legacyHost.wgpuLoadTexture, legacyHost.wgpuRequirePipeline, legacyHost.wgpuBGL,
     legacyHost.wgpuSceneSelenaTextureDescriptors, legacyHost.wgpuSceneSelenaTextureURL,
   ] : args.length === 1 && Array.isArray(args[0]) ? args[0] : args;
-  [
+  const [
     sceneMat4MultiplyInto, scenePBRProjectionMatrix, scenePBRProjectionMatrixForCamera,
     wgpuCreatePBRPipeline, wgpuPipelineKey,
     WGPU_PBR_VERTEX_LAYOUT, WGSL_COMMON_CONSTANTS, WGSL_FRAME_STRUCTS, WGSL_MATERIAL_STRUCT,
@@ -59,5 +45,3 @@ function createSceneWebGPUWater(...args: any[]) {
     wgpuLoadCubeTexture, wgpuLoadTexture, wgpuRequirePipeline, wgpuBGL,
     wgpuSceneSelenaTextureDescriptors, wgpuSceneSelenaTextureURL,
   ] = vals;
-  return sceneStartWebGPUWater();
-}

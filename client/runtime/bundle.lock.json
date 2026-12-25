@@ -923,8 +923,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-webgpu-water.js",
-      "sha256": "5d36e82d71dacf9532aa4c510da1fa39c4085c55ce37944d0e34a494f7b9e829",
-      "size": 119760,
+      "sha256": "7968b569939a46810b5203a1efdadad5933b45d647850848776bcddf10d5640c",
+      "size": 119684,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1050,8 +1050,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "ca8ed3437032d7a2fbe6e0081b62e53e73447c7d44042f4c98d4a7ec97d36865",
-      "size": 2553735,
+      "sha256": "ba5f73d1ec642276c5149f9603c0ba8653b5f92813277bafe1ff1d8020b4efac",
+      "size": 2553620,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1343,8 +1343,8 @@
     "client/js/bootstrap-src/26x-feature-scene3d-webgpu-ocean-api.ts": "69d0175a8a62dd851261d2096cb0f5158a7d30301ac302874c5797edb6a76fcf",
     "client/js/bootstrap-src/26x-feature-scene3d-webgpu-ocean-prefix.ts": "9c221abd47e3fb47639ed41566df756aaa4ee84850843660fc1e277033c8a3f9",
     "client/js/bootstrap-src/26x-feature-scene3d-webgpu-ocean-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
-    "client/js/bootstrap-src/26y-feature-scene3d-webgpu-water-prefix.ts": "b948e32588b5b584916aa5db35b0e24d65eb4996d57f535e223ddf814abf42d6",
-    "client/js/bootstrap-src/26y-feature-scene3d-webgpu-water-suffix.ts": "169c2df4314b98dcb98bc93f26deb36da9cda987896965b72f247e1bf196ec40",
+    "client/js/bootstrap-src/26y-feature-scene3d-webgpu-water-prefix.ts": "84b9b8c64cfd4b5cdd4ed2d4907c2a5f59c57709efb6a0b5270332179f844cdc",
+    "client/js/bootstrap-src/26y-feature-scene3d-webgpu-water-suffix.ts": "99f58bbd23dabeb1ea99ff19a364b8978e71338a5c0231e7da3f0007140c2556",
     "client/js/bootstrap-src/28-video-sync-fallback.ts": "3ad0011bf232ba6b3b05ff640cd75a38271c6dd03256aa45829045e76e7600a5",
     "client/js/bootstrap-src/30b-tail-engine-mounting.ts": "e87831273bfe794f74d2ea4029daa96481a6f59601ba7d3ea1cc90c5b1489674",
     "client/js/bootstrap-src/30c1-tail-hub-fight-input.ts": "9d14de5dfc65cf29f3252ef4ed1705abb4d06637de802a3ef7656eacc113e4f1",

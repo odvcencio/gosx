@@ -1251,7 +1251,7 @@
     "../runtime/scene3d/webgpu-cutaway.ts": 74,
     "../runtime/scene3d/webgpu-helpers.ts": 2123,
     "../runtime/scene3d/webgpu-present.ts": 22,
-    "bootstrap-src/26y-feature-scene3d-webgpu-water-prefix.ts": 63,
+    "bootstrap-src/26y-feature-scene3d-webgpu-water-prefix.ts": 47,
     "../runtime/scene3d/webgpu-water-settings.ts": 552,
     "../runtime/scene3d/webgpu-water-objects.ts": 321,
     "../runtime/scene3d/webgpu-water-selena.ts": 518,
