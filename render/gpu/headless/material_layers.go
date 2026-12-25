@@ -34,6 +34,14 @@ func (m *materialState) readLayerMap(which int, uv [2]float32) (out [4]float32) 
 	return out
 }
 
+// layerMapLight decodes one sRGB channel.
+func layerMapLight(encoded float32) float32 {
+	if encoded <= 0.04045 {
+		return encoded / 12.92
+	}
+	return float32(det.Pow((float64(encoded)+0.055)/1.055, 2.4))
+}
+
 func (m *materialState) mappedCoatRoughness(uv [2]float32) float32 {
 	roughness := m.coatRoughness
 	if m.hasLayerMap(litmaps.MappedCoatRoughness) {
@@ -65,11 +73,7 @@ func (m *materialState) mappedSheen(uv [2]float32) fabricSheen {
 	if tinted {
 		texel := m.readLayerMap(litmaps.MappedSheenColor, uv)
 		for i := range 3 {
-			light := texel[i] / 12.92
-			if texel[i] > 0.04045 {
-				light = float32(det.Pow((float64(texel[i])+0.055)/1.055, 2.4))
-			}
-			params[i] = float32(params[i] * light)
+			params[i] = float32(params[i] * layerMapLight(texel[i]))
 		}
 	}
 	if rough {

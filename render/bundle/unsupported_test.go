@@ -36,16 +36,15 @@ var unsupportedCases = map[string]struct {
 	"instance-attributes": {"a", engine.RenderBundle{InstancedMeshes: []engine.RenderInstancedMesh{{ID: "a", Kind: "box", Attributes: map[string][]float64{"heat": {1}}}}}},
 	"animation": {"a", engine.RenderBundle{Animations: []engine.RenderAnimation{{
 		Channels: []engine.RenderAnimationChannel{{TargetID: "a", Property: "weights"}}}}}},
-	"screen-lines":         {"", engine.RenderBundle{Lines: []engine.RenderLine{{}}}},
-	"html":                 {"a", engine.RenderBundle{HTML: []engine.RenderHTML{{ID: "a"}}}},
-	"material-kind":        {"a", engine.RenderBundle{Materials: []engine.RenderMaterial{{Key: "a", Kind: "line-dashed"}}}},
-	"unlit-tone-mapping":   {"a", engine.RenderBundle{Environment: engine.RenderEnvironment{ToneMapping: "agx"}, Materials: []engine.RenderMaterial{{Key: "a", Unlit: true}}}},
-	"diffuse-transmission": {"a", engine.RenderBundle{Materials: []engine.RenderMaterial{{Key: "a", DiffuseTransmission: 1}}}},
-	"particle-kernel":      {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", ComputeWGSL: "x"}}}},
-	"particle-emitter":     {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", Emitter: engine.RenderParticleEmitter{Kind: "spiral"}}}}},
-	"particle-blend":       {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", Material: engine.RenderParticleMaterial{BlendMode: "alpha"}}}}},
-	"particle-fog":         {"a", engine.RenderBundle{Environment: engine.RenderEnvironment{FogDensity: 0.1}, ComputeParticles: []engine.RenderComputeParticles{{ID: "a"}}}},
-	"particle-force":       {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", Forces: []engine.RenderParticleForce{{Kind: "tide"}}}}}},
+	"screen-lines":       {"", engine.RenderBundle{Lines: []engine.RenderLine{{}}}},
+	"html":               {"a", engine.RenderBundle{HTML: []engine.RenderHTML{{ID: "a"}}}},
+	"material-kind":      {"a", engine.RenderBundle{Materials: []engine.RenderMaterial{{Key: "a", Kind: "line-dashed"}}}},
+	"unlit-tone-mapping": {"a", engine.RenderBundle{Environment: engine.RenderEnvironment{ToneMapping: "agx"}, Materials: []engine.RenderMaterial{{Key: "a", Unlit: true}}}},
+	"particle-kernel":    {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", ComputeWGSL: "x"}}}},
+	"particle-emitter":   {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", Emitter: engine.RenderParticleEmitter{Kind: "spiral"}}}}},
+	"particle-blend":     {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", Material: engine.RenderParticleMaterial{BlendMode: "alpha"}}}}},
+	"particle-fog":       {"a", engine.RenderBundle{Environment: engine.RenderEnvironment{FogDensity: 0.1}, ComputeParticles: []engine.RenderComputeParticles{{ID: "a"}}}},
+	"particle-force":     {"a", engine.RenderBundle{ComputeParticles: []engine.RenderComputeParticles{{ID: "a", Forces: []engine.RenderParticleForce{{Kind: "tide"}}}}}},
 }
 
 func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {

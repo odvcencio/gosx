@@ -65,10 +65,9 @@ const (
 		"MaterialKind BlendMode EmissiveColor NormalScale DoubleSided SpecularAA ClearcoatRoughness SheenColor SheenRoughness AnisotropyRotation " +
 		"IridescenceIOR IridescenceThicknessMin IridescenceThicknessMax Thickness AttenuationDistance AttenuationColor Dispersion " +
 		"ClearcoatRoughnessMap ClearcoatNormalMap ClearcoatNormalScale SheenColorMap SheenRoughnessMap " +
-		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap "
-	surfaceIgnored = " SpecularFragmentGLSL SpecularFragmentWGSL Subsurface " +
-		"DiffuseTransmission DiffuseTransmissionColor DiffuseTransmissionMap DiffuseTransmissionColorMap NeuralBRDF " +
-		"TextureDescriptors "
+		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap " +
+		"DiffuseTransmission DiffuseTransmissionColor DiffuseTransmissionMap DiffuseTransmissionColorMap "
+	surfaceIgnored   = " SpecularFragmentGLSL SpecularFragmentWGSL Subsurface NeuralBRDF TextureDescriptors "
 	surfaceElsewhere = " CustomVertex CustomFragment CustomVertexWGSL CustomFragmentWGSL CustomUniforms ShaderBackend ShaderLayout "
 	shapeDrawn       = " ParentNode ID Kind Size Width Height Depth Radius RadiusTop RadiusBottom Tube Segments RadialSegments TubularSegments "
 )

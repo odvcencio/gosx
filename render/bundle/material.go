@@ -59,6 +59,9 @@ type materialFingerprint struct {
 	// when no light passes through.
 	glass      [4]float32
 	glassColor [3]float32
+	// thin is the color of the light that shines through a thin surface and its share,
+	// or zero without one.
+	thin [4]float32
 	// layerMaps joins the maps of the layers above and of the glass, see layerMaps.
 	layerMaps       string
 	coatNormalScale float32
@@ -190,10 +193,10 @@ type materialResources struct {
 }
 
 // materialUniformSize is the std140-aligned size of the WGSL Material struct.
-// Fifteen vec4 records = 240 bytes (baseColor + pbrParams + emissive + two
+// Sixteen vec4 records = 256 bytes (baseColor + pbrParams + emissive + two
 // texture-flag vectors + two physical-material vectors + specularParams +
 // emissionColor + rimLight + specularAA + sheen + film + glass + glassColor).
-const materialUniformSize = 240
+const materialUniformSize = 256
 
 // resolveMaterialFingerprint picks the effective material for one instanced
 // mesh. Lookup prefers materials[MaterialIndex]; out-of-range or missing
@@ -412,6 +415,16 @@ func materialFromRender(mat engine.RenderMaterial) materialFingerprint {
 	}
 	if fp.transmission > 0 {
 		fp.glass, fp.glassColor = glassVolume(&mat)
+	}
+	if share := clamp01f(float32(mat.DiffuseTransmission)); share > 0 {
+		fp.thin = [4]float32{1, 1, 1, share}
+		if color := mat.DiffuseTransmissionColor; color != nil {
+			for i, channel := range color {
+				if !math.IsNaN(channel) {
+					fp.thin[i] = clamp01f(float32(channel))
+				}
+			}
+		}
 	}
 	if fp.clearcoat > 0 && mat.ClearcoatRoughness > 0 {
 		fp.coatRoughness = float32(min(mat.ClearcoatRoughness, 1))
@@ -793,7 +806,8 @@ func validEmissionColor(color [4]float32) bool {
 //	176..192 sheen vec4 (linear rgb times strength, roughness)
 //	192..208 film vec4 (refractive index, thickness in nanometers, two free lanes)
 //	208..224 glass vec4 (thickness, refractive index, 1 / attenuation distance, dispersion)
-//	224..240 glassColor vec4 (attenuation rgb, one free lane)
+//	224..240 glassColor vec4 (attenuation rgb, strength of the clear coat normal map)
+//	240..256 thin vec4 (linear rgb of the light that shines through, its share)
 func materialUniformBytes(fp materialFingerprint) []byte {
 	useVertex := float32(0)
 	if fp.useVertexColor {
@@ -840,6 +854,8 @@ func materialUniformBytes(fp materialFingerprint) []byte {
 		fp.glass[0], fp.glass[1], fp.glass[2], fp.glass[3],
 		// glassColor (attenuation rgb), strength of the clear coat normal map
 		fp.glassColor[0], fp.glassColor[1], fp.glassColor[2], fp.coatNormalScale,
+		// thin (rgb, share)
+		fp.thin[0], fp.thin[1], fp.thin[2], fp.thin[3],
 	}
 	out := make([]byte, materialUniformSize)
 	copy(out[:len(values)*4], float32sToBytes(values))

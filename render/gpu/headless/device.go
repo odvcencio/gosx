@@ -2496,6 +2496,7 @@ type materialState struct {
 	film           [2]float32
 	glass          [4]float32
 	glassColor     [3]float32
+	thin           [4]float32
 	normalScale    float32
 	useVertexColor bool
 	// A specular tint map uses Material.emissive.rgb for unclamped dielectric
@@ -2630,6 +2631,9 @@ func (r *RenderPassEncoder) activeMaterial() materialState {
 			if len(data)-offset >= 240 {
 				state.glass, state.glassColor = readVec4At(data, offset+208), readVec3At(data, offset+224)
 				state.coatNormalScale = readFloat32At(data, offset+236)
+			}
+			if len(data)-offset >= 256 {
+				state.thin = readVec4At(data, offset+240)
 			}
 			state.hasNormalMap = readFloat32At(data, offset+52) >= 0.5
 			state.hasRoughMap = readFloat32At(data, offset+56) >= 0.5
@@ -3464,7 +3468,9 @@ func (p *litProgram) directLight(
 	coat clearCoat,
 	fuzz *fabricSheen,
 	brushed *brushedHighlight,
-	N, V, baseColor, bodyColor, f0 [3]float32,
+	N, V [3]float32,
+	thin thinSurface,
+	bodyColor, f0 [3]float32,
 	f90 float32,
 	dielectricF0 [3]float32,
 	dielectricF90 float32,
@@ -3476,7 +3482,7 @@ func (p *litProgram) directLight(
 	if p.lighting.probeSH[6][3] > 0 {
 		sum = p.lighting.probeDiffuse(N)
 		for i := range sum {
-			sum[i] = float32(sum[i] * baseColor[i] * f.ao)
+			sum[i] = float32(sum[i] * thin.even[i] * f.ao)
 		}
 	}
 	for index := range p.lights {
@@ -3484,18 +3490,22 @@ func (p *litProgram) directLight(
 		switch light.kind {
 		case lightKindAmbient:
 			for i := 0; i < 3; i++ {
-				sum[i] += float32(baseColor[i] * light.color[i] * light.intensity * f.ao)
+				sum[i] += float32(thin.even[i] * light.color[i] * light.intensity * f.ao)
 			}
 			continue
 		case lightKindHemisphere:
 			hemiBlend := N[1]*0.5 + 0.5
 			for i := 0; i < 3; i++ {
 				hemiColor := mix(light.groundColor[i], light.color[i], hemiBlend)
-				sum[i] += float32(baseColor[i] * hemiColor * light.intensity * f.ao)
+				sum[i] += float32(thin.even[i] * hemiColor * light.intensity * f.ao)
+				if thin.share > 0 {
+					across := mix(light.color[i], light.groundColor[i], hemiBlend) - hemiColor
+					sum[i] += float32(across * light.intensity * f.ao * thin.body[i] * (1 - metalness))
+				}
 			}
 			continue
 		case lightKindRectArea:
-			added := p.rectAreaRadiance(light, f.world, N, V, baseColor, f0, f90, metalness, roughness, NdotV)
+			added := p.rectAreaRadiance(light, f.world, N, V, thin.front, thin.behind, f0, f90, metalness, roughness, NdotV)
 			for i := range sum {
 				sum[i] += added[i]
 			}
@@ -3525,7 +3535,11 @@ func (p *litProgram) directLight(
 		}
 
 		H := normalize3(add3(V, L))
-		NdotL := max(0, dotVec3(N, L))
+		facing := dotVec3(N, L)
+		if facing <= 0 && thin.share <= 0 {
+			continue
+		}
+		NdotL := max(0, facing)
 		NdotH := max(0, dotVec3(N, H))
 		VdotH := max(0, dotVec3(V, H))
 
@@ -3546,6 +3560,14 @@ func (p *litProgram) directLight(
 			shadow = p.lighting.sampleShadow(f.world)
 		} else if light.firstMap > 0 {
 			shadow = p.lighting.sampleLocalShadow(light, f.world)
+		}
+		if facing <= 0 {
+			// The light is on the other side. Only a thin surface shows it.
+			for i := range sum {
+				radiance := float32(light.color[i] * light.intensity * attenuation)
+				sum[i] += float32(thin.behind[i] * invPi * radiance * -facing * shadow)
+			}
+			continue
 		}
 		sheenScale, sheenLight := float32(1), float32(0)
 		if fuzz.peak > 0 && NdotL > 0 {
@@ -3763,10 +3785,12 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 
 	// What passes through the surface scatters no light in it.
 	transmission := float32(clamp01f(m.transmission) * (1 - metalness) * m.mappedTransmission(f.uv))
-	bodyColor := scaleVec3(baseColor, 1-transmission)
+	thin := m.shineThrough(f.uv, baseColor, specF0, metalness, transmission)
+	bodyColor := scaleVec3(thin.front, 1-transmission)
+	evenBody := add3(bodyColor, thin.body)
 
 	// Direct light: one Cook-Torrance lobe per scene light, summed.
-	direct := p.directLight(f, coat, &fuzz, &brushed, N, V, baseColor, bodyColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
+	direct := p.directLight(f, coat, &fuzz, &brushed, N, V, thin, bodyColor, f0, f90, specF0, specF90, metalness, roughness, NdotV, scatteringEnergy(f0, dfg))
 
 	// Environment ambient: three independent terms, each gated by its own
 	// intensity only. The sky and ground intensities arrive premultiplied into
@@ -3777,7 +3801,12 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	for i := 0; i < 3; i++ {
 		envDiffuse[i] = float32(l.ambientColor[i]*l.ambientColor[3]) +
 			float32(l.skyColor[i]*hemi) + float32(l.groundColor[i]*(1-hemi))
-		ambient[i] = float32(envDiffuse[i] * bodyColor[i] * ao)
+		light := float32(envDiffuse[i] * bodyColor[i])
+		if thin.share > 0 {
+			behind := float32(l.ambientColor[i]*l.ambientColor[3]) + float32(l.skyColor[i]*(1-hemi)) + float32(l.groundColor[i]*hemi)
+			light += float32(behind * thin.body[i])
+		}
+		ambient[i] = float32(light * ao)
 		color[i] += ambient[i]
 	}
 
@@ -3791,19 +3820,19 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 		gain := float32(l.envParams[0] * l.envParams[2] * ao)
 		roughFade := 1 - float32(roughness*envSpecularRoughFade)
 		for i := 0; i < 3; i++ {
-			cubeDiffuse := float32(diffuseEnv[i] * bodyColor[i] * kD)
+			cubeDiffuse := float32(diffuseEnv[i] * evenBody[i] * kD)
 			cubeSpecular := float32(specularEnv[i] * fresnel[i] * roughFade)
 			color[i] += float32((cubeDiffuse + cubeSpecular) * gain)
 		}
 	}
 
 	if l.envParams[3] > 0 {
-		light := l.panoramaLight(N, mirrorRay, bodyColor, f0, f90, specF0, specF90, metalness, roughness, NdotV)
+		light := l.panoramaLight(N, mirrorRay, bodyColor, thin.body, f0, f90, specF0, specF90, metalness, roughness, NdotV)
 		for i := range color {
 			color[i] += float32(light[i] * ao)
 		}
 	} else if l.envParams[3] < 0 {
-		light := l.bakedLight(N, mirrorRay, bodyColor, f0, f90, specF0, specF90, metalness, roughness, dfg)
+		light := l.bakedLight(N, mirrorRay, evenBody, f0, f90, specF0, specF90, metalness, roughness, dfg)
 		for i := range color {
 			color[i] += float32(light[i] * ao)
 		}

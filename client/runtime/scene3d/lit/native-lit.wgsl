@@ -53,6 +53,7 @@ struct Material {
   film           : vec4<f32>, // x = refractive index of the iridescent film, y = thickness in nanometers, z = the least one of its map, w = MAPPED_ bits
   glass          : vec4<f32>, // x = thickness, y = refractive index, z = 1 / attenuation distance, w = dispersion
   glassColor     : vec4<f32>, // rgb = color of the light after that distance, w = strength of the clear coat normal map
+  thin           : vec4<f32>, // rgb = color of the light that shines through a leaf or a sheet, w = its share
 };
 
 @group(0) @binding(0) var<uniform> scene             : Scene;
@@ -103,6 +104,8 @@ const MAPPED_FILM_THICKNESS = 4u;
 const MAPPED_STRETCH = 5u;
 const MAPPED_TRANSMISSION = 6u;
 const MAPPED_THICKNESS = 7u;
+const MAPPED_THIN = 8u;
+const MAPPED_THIN_COLOR = 9u;
 
 fn hasLayerMap(map : u32) -> bool {
   return (u32(material.film.w) & (1u << map)) != 0u;
@@ -116,6 +119,19 @@ fn readLayerMap(map : u32, uv : vec2<f32>) -> vec4<f32> {
 fn layerMapLight(encoded : f32) -> f32 {
   if (encoded <= 0.04045) { return encoded / 12.92; }
   return pow((encoded + 0.055) / 1.055, 2.4);
+}
+
+// shineThrough is the color of the light that crosses a thin surface, and its share
+// of the diffuse light.
+fn shineThrough(uv : vec2<f32>) -> vec4<f32> {
+  var thin = material.thin;
+  if (thin.w <= 0.0) { return vec4<f32>(0.0); }
+  if (hasLayerMap(MAPPED_THIN)) { thin.w *= readLayerMap(MAPPED_THIN, uv).a; }
+  if (hasLayerMap(MAPPED_THIN_COLOR)) {
+    let tint = readLayerMap(MAPPED_THIN_COLOR, uv).rgb;
+    thin = vec4<f32>(thin.rgb * vec3<f32>(layerMapLight(tint.r), layerMapLight(tint.g), layerMapLight(tint.b)), thin.w);
+  }
+  return thin;
 }
 
 struct AffineNormalResult {
@@ -733,7 +749,8 @@ fn receivesShadow() -> bool {
   return (u32(material.physicalParams2.w) & LOOK_NO_SHADOW) == 0u;
 }
 
-fn rectAreaLightRadiance(light : Light, P : vec3<f32>, N : vec3<f32>, V : vec3<f32>, albedo : vec3<f32>,
+// behind is the color of a thin surface under light from its other side.
+fn rectAreaLightRadiance(light : Light, P : vec3<f32>, N : vec3<f32>, V : vec3<f32>, albedo : vec3<f32>, behind : vec3<f32>,
     roughness : f32, metalness : f32, F0 : vec3<f32>, F90 : f32, NdotV : f32) -> vec3<f32> {
   let center = light.position.xyz - P;
   let halfWidth = light.areaHalfWidth.xyz;
@@ -760,16 +777,25 @@ fn rectAreaLightRadiance(light : Light, P : vec3<f32>, N : vec3<f32>, V : vec3<f
   tangent = normalize(tangent);
   let basis = transpose(mat3x3<f32>(tangent, cross(N, tangent), N));
   let formFactor = rectFormFactor(basis * center, basis * halfWidth, basis * halfHeight);
-  if (formFactor <= 0.0) { return vec3<f32>(0.0); }
+  var through = vec3<f32>(0.0);
+  if (max(behind.r, max(behind.g, behind.b)) > 0.0) {
+    // The same rectangle, seen from the other side.
+    let turned = transpose(mat3x3<f32>(tangent, cross(tangent, N), -N));
+    through = behind * rectFormFactor(turned * center, turned * halfWidth, turned * halfHeight);
+  }
+  if (formFactor <= 0.0 && through.r + through.g + through.b <= 0.0) { return vec3<f32>(0.0); }
   let fit = rectLTCFit(NdotV, roughness);
   let k = fit.inverse;
   let lobe = mat3x3<f32>(vec3<f32>(k.x, 0.0, k.w), vec3<f32>(0.0, k.z, 0.0), vec3<f32>(k.y, 0.0, 1.0)) * basis;
-  let highlight = (F0 * fit.amplitude.x + (vec3<f32>(F90) - F0) * fit.amplitude.y)
-    * rectFormFactor(lobe * center, lobe * halfWidth, lobe * halfHeight);
+  var highlight = vec3<f32>(0.0);
+  if (formFactor > 0.0) {
+    highlight = (F0 * fit.amplitude.x + (vec3<f32>(F90) - F0) * fit.amplitude.y)
+      * rectFormFactor(lobe * center, lobe * halfWidth, lobe * halfHeight);
+  }
   var shadow = 1.0;
   if (light.params.z > 0.0 && receivesShadow()) { shadow = sampleLocalShadow(light, P); }
   return light.color.rgb * light.direction.w * shadow * rectAreaFade(length(center), light.color.a, light.params.x)
-    * (albedo * (1.0 - metalness) * formFactor + highlight);
+    * (albedo * (1.0 - metalness) * formFactor + highlight + through);
 }
 
 // Spot cone falloff. L points from the surface toward the light, and spotDir is
@@ -803,13 +829,14 @@ fn samplePanorama(dir : vec3<f32>, lod : f32) -> vec3<f32> {
 // renderers do: the smallest mip level is the diffuse light, and roughness picks
 // the level of the reflection. The image replaces the ambient, sky and ground
 // colors, which the renderer sets to zero.
-fn panoramaLight(N : vec3<f32>, mirrored : vec3<f32>, NdotV : f32, baseColor : vec3<f32>, metalness : f32, roughness : f32,
+fn panoramaLight(N : vec3<f32>, mirrored : vec3<f32>, NdotV : f32, baseColor : vec3<f32>, behind : vec3<f32>, metalness : f32, roughness : f32,
                  F0 : vec3<f32>, F90 : f32, specF0 : vec3<f32>, specF90 : f32) -> vec3<f32> {
   let maxLod = scene.envParams.w - 1.0;
   let F = fresnelRoughness(NdotV, F0, F90, roughness);
   let Fdiel = fresnelRoughness(NdotV, specF0, specF90, roughness);
   let kD = (1.0 - max(Fdiel.x, max(Fdiel.y, Fdiel.z))) * (1.0 - metalness);
-  let diffuse = kD * baseColor * samplePanorama(N, maxLod);
+  var diffuse = kD * baseColor * samplePanorama(N, maxLod);
+  if (max(behind.r, max(behind.g, behind.b)) > 0.0) { diffuse = diffuse + kD * behind * samplePanorama(-N, maxLod); }
   let specular = samplePanorama(mirrored, roughness * maxLod) * F * (1.0 - roughness * 0.65);
   return (diffuse + specular) * scene.envParams.x;
 }
@@ -1189,7 +1216,15 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   // What passes through the surface scatters no light in it.
   var transmission = clamp(material.physicalParams.z, 0.0, 1.0) * (1.0 - metalness);
   if (hasLayerMap(MAPPED_TRANSMISSION)) { transmission *= readLayerMap(MAPPED_TRANSMISSION, in.uv).r; }
-  let bodyColor = baseColor * (1.0 - transmission);
+  // A thin surface lets a share of its diffuse light out on the other side. Even
+  // light, such as the ambient light, shows both shares at once.
+  let thin = shineThrough(in.uv);
+  let frontColor = baseColor * (1.0 - thin.w);
+  let thinColor = thin.rgb * thin.w;
+  let evenColor = frontColor + thinColor;
+  let bodyColor = frontColor * (1.0 - transmission);
+  let thinBody = thinColor * (1.0 - transmission);
+  let behindColor = thinBody * (1.0 - metalness) * (1.0 - max(specF0.x, max(specF0.y, specF0.z)));
 
   // Direct light: one Cook-Torrance lobe per scene light.
   //
@@ -1203,7 +1238,7 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   // Every texture read stays outside this loop on purpose. textureSample needs
   // uniform control flow, and a loop over a per-pixel count is not uniform.
   var directSum = vec3<f32>(0.0);
-  if (scene.probeSH[6].w > 0.0) { directSum = baseColor * probeDiffuse(N) * ao; }
+  if (scene.probeSH[6].w > 0.0) { directSum = evenColor * probeDiffuse(N) * ao; }
   let lightCount = min(u32(max(scene.lightParams.x, 0.0)), arrayLength(&lights));
   let shadowLightIndex = i32(scene.lightParams.y);
   let receives = receivesShadow();
@@ -1217,18 +1252,19 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
 
     // Ambient (code 0): a flat term with no BRDF and no falloff.
     if (kind == 0u) {
-      directSum = directSum + baseColor * lightColor * intensity;
+      directSum = directSum + evenColor * lightColor * intensity;
       continue;
     }
     // Hemisphere (code 4): sky above, ground below, blended by the normal Y.
     if (kind == 4u) {
       let hemiBlend = N.y * 0.5 + 0.5;
       let hemiColor = mix(light.groundPenumbra.rgb, lightColor, hemiBlend);
-      directSum = directSum + baseColor * hemiColor * intensity;
+      directSum = directSum + evenColor * hemiColor * intensity
+        + (mix(lightColor, light.groundPenumbra.rgb, hemiBlend) - hemiColor) * intensity * thinBody * (1.0 - metalness);
       continue;
     }
     if (kind == 5u) {
-      directSum = directSum + rectAreaLightRadiance(light, in.worldPos, N, V, baseColor, roughness, metalness, F0, F90, NdotV);
+      directSum = directSum + rectAreaLightRadiance(light, in.worldPos, N, V, frontColor, behindColor, roughness, metalness, F0, F90, NdotV);
       continue;
     }
 
@@ -1284,6 +1320,12 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
     } else if (light.params.z > 0.0) {
       shadow = sampleLocalShadow(light, in.worldPos);
     }
+    let behind = -dot(N, L);
+    if (behind >= 0.0) {
+      // The light is on the other side. Only a thin surface shows it.
+      directSum = directSum + behindColor / 3.141592653589793 * radiance * behind * shadow;
+      continue;
+    }
     let direct = (diffuse + specular) * radiance * NdotL * shadow;
     var lit = direct;
     if (fuzzPeak > 0.0001) {
@@ -1315,8 +1357,8 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   // sky or ground factor. ambientAround applies the ambient intensity from .a, and
   // applies it once.
   let envDiffuse = ambientAround(N.y);
-  let ambient = envDiffuse * bodyColor * ao;
-  let cubeDiffuse = textureSample(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y)).rgb * bodyColor * kD;
+  let ambient = (envDiffuse * bodyColor + ambientAround(-N.y) * thinBody) * ao;
+  let cubeDiffuse = textureSample(envCubeTexture, envCubeSampler, rotateEnvY(N, scene.envParams.y)).rgb * (bodyColor + thinBody) * kD;
   let envReflect = rotateEnvY(mirrorRay, scene.envParams.y);
   let envSpecular = textureSample(envCubeTexture, envCubeSampler, envReflect).rgb * F * (1.0 - roughness * 0.65);
   let cubeIBL = (cubeDiffuse + envSpecular) * scene.envParams.x * scene.envParams.z * ao;
@@ -1324,9 +1366,9 @@ fn shadeSurface(vertexIn : VSOut, frontFacing : bool) -> FSOut {
   var around = ambient + cubeIBL;
   var imageLight = vec3<f32>(0.0);
   if (scene.envParams.w > 0.0) {
-    imageLight = panoramaLight(N, mirrorRay, NdotV, bodyColor, metalness, roughness, F0, F90, specF0, specF90) * ao;
+    imageLight = panoramaLight(N, mirrorRay, NdotV, bodyColor, thinBody, metalness, roughness, F0, F90, specF0, specF90) * ao;
   } else if (scene.envParams.w < 0.0) {
-    imageLight = bakedLight(N, mirrorRay, bodyColor, metalness, roughness, F0, F90, specF0, specF90, dfg) * ao;
+    imageLight = bakedLight(N, mirrorRay, bodyColor + thinBody, metalness, roughness, F0, F90, specF0, specF90, dfg) * ao;
   }
   color = color + imageLight;
   around = around + imageLight;

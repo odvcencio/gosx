@@ -83,6 +83,7 @@ func TestLayerMapsReadTheirChannel(t *testing.T) {
 	turnedBack := metal
 	turnedBack.Anisotropy = -0.9
 	glass := material{Color: "#ffffff", Roughness: 0.05, Transmission: 1, Thickness: 3, AttenuationColor: &[3]float64{0.2, 0.9, 0.4}, AttenuationDistance: 3}
+	leaf := material{Color: "#204010", Roughness: 0.9, DiffuseTransmission: 1}
 	cases := []struct {
 		name string
 		base material
@@ -119,6 +120,12 @@ func TestLayerMapsReadTheirChannel(t *testing.T) {
 		{"thickness in green", glass,
 			func(m *material) { m.ThicknessMap = plainMap(t, 1, color.NRGBA{255, 0, 255, 255}) },
 			func(m *material) { m.Thickness = 0 }},
+		{"light that shines through in alpha", leaf,
+			func(m *material) { m.DiffuseTransmissionMap = plainMap(t, 1, color.NRGBA{255, 255, 255, 102}) },
+			func(m *material) { m.DiffuseTransmission = 0.4 }},
+		{"color of that light as sRGB", leaf,
+			func(m *material) { m.DiffuseTransmissionColorMap = plainMap(t, 1, color.NRGBA{255, 188, 0, 255}) },
+			func(m *material) { m.DiffuseTransmissionColor = &[3]float64{1, 0.5029, 0} }},
 		{"several maps at once", coat,
 			func(m *material) {
 				m.SheenColor, m.SheenRoughness = &[3]float64{1, 1, 1}, scene.Float(0.9)

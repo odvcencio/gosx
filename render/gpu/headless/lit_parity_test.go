@@ -217,7 +217,7 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 		{
 			id:     "ambient-scaled-by-base-colour",
 			effect: "Every shadowed face turns grey instead of keeping its colour.",
-			needle: "let ambient = envDiffuse * bodyColor * ao;",
+			needle: "let ambient = (envDiffuse * bodyColor + ambientAround(-N.y) * thinBody) * ao;",
 		},
 		{
 			id:     "hemisphere-normal-blend",
@@ -284,7 +284,17 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 		{
 			id:     "ambient-light-is-a-flat-product",
 			effect: "An ambient light gains a cosine term or a specular lobe, so a face turned away goes dark.",
-			needle: "directSum = directSum + baseColor * lightColor * intensity;",
+			needle: "directSum = directSum + evenColor * lightColor * intensity;",
+		},
+		{
+			id:     "light-from-behind",
+			effect: "A leaf glows under light from behind on the GPU and stays dark in a preview.",
+			needle: "directSum = directSum + behindColor / 3.141592653589793 * radiance * behind * shadow;",
+		},
+		{
+			id:     "thin-surface-share",
+			effect: "The front of a thin surface keeps the light that it lets through.",
+			needle: "let frontColor = baseColor * (1.0 - thin.w);",
 		},
 		{
 			id:     "hemisphere-light-blends-ground-toward-sky",
@@ -329,7 +339,7 @@ func TestLitProgramStructureMatchesTheShader(t *testing.T) {
 		{
 			id:     "rect-area-light",
 			effect: "A rect-area light gets approximated as a point light, which is a shape the author never asked for.",
-			needle: "directSum = directSum + rectAreaLightRadiance(light, in.worldPos, N, V, baseColor, roughness, metalness, F0, F90, NdotV);",
+			needle: "directSum = directSum + rectAreaLightRadiance(light, in.worldPos, N, V, frontColor, behindColor, roughness, metalness, F0, F90, NdotV);",
 		},
 		{
 			id:     "direct-names-the-summed-light",

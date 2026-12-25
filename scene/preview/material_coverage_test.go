@@ -129,7 +129,7 @@ func TestIgnoredMaterialFieldsAreReported(t *testing.T) {
 		t.Fatalf("expected one material coverage note: %+v", result.Bundle.Diagnostics)
 	}
 	message := diagnostics[0].Message
-	for _, want := range []string{"diffuseTransmission(1)", "subsurface(1)"} {
+	for _, want := range []string{"subsurface(1)"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("material note missing %q: %s", want, message)
 		}
@@ -137,7 +137,7 @@ func TestIgnoredMaterialFieldsAreReported(t *testing.T) {
 	// The other half, and the one that matters more. A field the fragment stage
 	// shades must NOT appear here. Naming a working field is the expensive
 	// direction of a wrong diagnostic.
-	for _, shaded := range []string{"roughness", "metalness", "normalMap", "clearcoat", "sheen", "materialKind", "wireframe", "transmissionMap"} {
+	for _, shaded := range []string{"roughness", "metalness", "normalMap", "clearcoat", "sheen", "materialKind", "wireframe", "transmissionMap", "diffuseTransmission"} {
 		if strings.Contains(message, shaded) {
 			t.Fatalf("%q reaches a CPU pixel and must not be reported as ignored: %s", shaded, message)
 		}

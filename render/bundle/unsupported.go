@@ -126,10 +126,6 @@ func appendUnsupportedMaterial(out []engine.RenderDiagnostic, m *engine.RenderMa
 		out = append(out, nativeUnsupported("scene.native.unsupported_unlit-tone-mapping", m.Key,
 			"the native renderer applies this tone mapping to the whole picture, so it changes the flat color; use none, aces, reinhard or filmic"))
 	}
-	if m.DiffuseTransmission != 0 {
-		out = append(out, nativeUnsupported("scene.native.unsupported_diffuse-transmission", m.Key,
-			"the native material shader has no diffuse transmission term"))
-	}
 	return out
 }
 

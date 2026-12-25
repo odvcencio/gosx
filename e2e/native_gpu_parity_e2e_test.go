@@ -446,6 +446,20 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		ball("oiled", -0.7, -0.7, scene.StandardMaterial{Metalness: 1, Iridescence: 1, IridescenceThicknessMax: scene.Float(600), IridescenceThicknessMap: texels}),
 		ball("crystal", 0.8, -0.7, scene.StandardMaterial{Transmission: 1, TransmissionMap: texels, Thickness: 0.8, ThicknessMap: texels, AttenuationColor: &[3]float64{0.9, 0.6, 0.3}, AttenuationDistance: 0.5}),
 	)
+	// Thin surfaces under light from behind, from each kind of light.
+	leaves := base
+	leaves.Graph = scene.NewGraph(
+		scene.DirectionalLight{ID: "sun", Color: "#ffffff", Intensity: 1, Direction: scene.Vector3{X: 0.5, Y: -0.3, Z: 1}},
+		scene.PointLight{ID: "lamp", Color: "#80a0ff", Intensity: 4, Position: scene.Vector3{X: -1, Z: -1.5}},
+		scene.RectAreaLight{ID: "window", Color: "#ffd0a0", Intensity: 4, Position: scene.Vector3{Z: -2}, Direction: scene.Vector3{Z: 1}, Width: 3, Height: 1},
+		scene.HemisphereLight{ID: "sky", SkyColor: "#4060ff", GroundColor: "#a04010", Intensity: 0.4},
+		ball("solid", -1.6, 0.8, scene.StandardMaterial{}),
+		ball("leaf", 0, 0.8, scene.StandardMaterial{DiffuseTransmission: 0.7, DiffuseTransmissionColor: &[3]float64{0.6, 0.9, 0.1}}),
+		ball("half-metal", 1.6, 0.8, scene.StandardMaterial{DiffuseTransmission: 1, Metalness: 0.5}),
+		ball("mapped-strength", -1.6, -0.8, scene.StandardMaterial{DiffuseTransmission: 1, DiffuseTransmissionMap: texels}),
+		ball("mapped-color", 0, -0.8, scene.StandardMaterial{DiffuseTransmission: 1, DiffuseTransmissionColorMap: texels}),
+		ball("glass", 1.6, -0.8, scene.StandardMaterial{DiffuseTransmission: 0.6, Transmission: 0.5}),
+	)
 
 	// Light beyond the half floats that a scene is drawn into, with an exposure that
 	// brings it back.
@@ -464,7 +478,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.Model{ID: "clear", Src: nativeGPUPaintedModel(t, "BLEND"), Position: scene.Vec3(1.4, 0.8, 0)},
 		scene.Model{ID: "cut", Src: nativeGPUPaintedModel(t, "MASK"), Position: scene.Vec3(1.4, -0.9, 0)})
 
-	return []nativeGPUFixture{{"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	return []nativeGPUFixture{{"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 // nativeGPUPaintedModel writes a square whose corners differ in color and opacity.

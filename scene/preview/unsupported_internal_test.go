@@ -319,7 +319,7 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"RimColor RimPower " +
 		// TestLayerMapsReadTheirChannel and TestClearcoatNormalMapBendsOnlyTheCoat cover these.
 		"IridescenceThicknessMin ClearcoatRoughnessMap ClearcoatNormalMap ClearcoatNormalScale SheenColorMap SheenRoughnessMap " +
-		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap " +
+		"IridescenceThicknessMap AnisotropyMap TransmissionMap ThicknessMap DiffuseTransmissionMap DiffuseTransmissionColorMap " +
 		// A box has flat sides. TestSpecularAAWidensHighlightsOfCurvedMeshes covers it.
 		"SpecularAA " +
 		// TestGlassFollowsItsFields covers these.
@@ -369,6 +369,10 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					value.FieldByName("Kind").SetString("lines")
 					value.FieldByName("Points").Set(reflect.ValueOf(acrossLine().Points))
 					value.FieldByName("LineDash").Set(reflect.ValueOf(&on))
+					base = renderProbe(t, ir)
+				}
+				if strings.HasPrefix(name, "DiffuseTransmission") && name != "DiffuseTransmission" {
+					setProbe(t, "DiffuseTransmission", value.FieldByName("DiffuseTransmission")) // The rest colors it.
 					base = renderProbe(t, ir)
 				}
 				if strings.HasPrefix(name, "Outline") {
