@@ -230,3 +230,38 @@ test("a rejected value is reported once and leaves the grass running", () => {
   first.frame({ foliage: { enabled: true, density: 1.2 } });
   assert.equal(first.draws(), 0);
 });
+
+test("followCamera bridge centers trample on camera, rebases node poses, and shifts stamps on worldOrigin change", () => {
+  const h = harness();
+  const environment = { foliage: { enabled: true, bladeCount: 64, fieldSize: 40, followCamera: true, trampleRadius: 2, trampleNodes: ["runner", "distant"] } };
+  // First frame at worldOrigin (0, 0, 0) with camera at (200, 0, 200) — followCamera centers box on camera, not (0, 0).
+  globals.window.__gosx_scene3d_node_poses.runner = { x: 205, z: 195 };
+  globals.window.__gosx_scene3d_node_poses.distant = { x: 0, z: 0 };
+  const origRender = api.renderFoliageFrame;
+  const savedCamera: any[] = [];
+  api.renderFoliageFrame = (ctx: any) => {
+    const merged = { ...ctx, cameraPosition: savedCamera[0], bundle: { ...ctx.bundle, worldOrigin: savedCamera[1] } };
+    return origRender(merged);
+  };
+  try {
+    savedCamera[0] = [200, 2, 200];
+    savedCamera[1] = { x: 0, y: 0, z: 0 };
+    h.frame(environment, { time: 1 });
+    assert.deepEqual(h.stamps(), [[205, 195]], "camera-centered culling accepts runner near camera and ignores distant at origin");
+
+    // Origin shifts by (+512, 0, -256); world camera stays (200, 2, 200) -> local cam (-312, 2, 456).
+    savedCamera[0] = [-312, 2, 456];
+    savedCamera[1] = { x: 512, y: 0, z: -256 };
+    h.frame(environment, { time: 1.02 });
+    const ringWrites = ring(h);
+    const fullShift = ringWrites.filter((w: any) => w.data.length > 8).at(-1).data as Float32Array;
+    assert.equal(fullShift[0], 205 - 512, "existing trample stamp X shifts by -dx");
+    assert.equal(fullShift[1], 195 + 256, "existing trample stamp Z shifts by -dz");
+    const u = uniforms(h);
+    assert.equal(new Int32Array(u.buffer, u.byteOffset, u.length)[66], 1, "followFlag is active");
+  } finally {
+    api.renderFoliageFrame = origRender;
+    delete globals.window.__gosx_scene3d_node_poses.runner;
+    delete globals.window.__gosx_scene3d_node_poses.distant;
+  }
+});

@@ -64,9 +64,9 @@ for (const bladeCount of [1_000, 100_000, 1_000_000]) {
     assert.equal(h.count.draws, 3, "one indirect draw per frame");
     assert.equal(h.count.pipelines, 2, "pipelines are built once");
     assert.equal(h.count.buffers.length, 5);
-    assert.equal(bytes(h.count.buffers), bladeCount * 32 + 16 + 240 + 4096 + 16);
-    assert.equal(first, 4096 + 16 + 240);
-    assert.equal(h.count.uploaded, 2 * 240, "240 bytes per steady frame");
+    assert.equal(bytes(h.count.buffers), bladeCount * 32 + 16 + 272 + 4096 + 16);
+    assert.equal(first, 4096 + 16 + 272);
+    assert.equal(h.count.uploaded, 2 * 272, "272 bytes per steady frame");
     assert.deepEqual(problems, []);
     hooks.wgpuLazyDispose(h.owner);
   });

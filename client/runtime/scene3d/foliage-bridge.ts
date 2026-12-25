@@ -3,8 +3,16 @@ import { createFoliageController } from "./foliage-wgpu.mts";
 
 type FoliageBridgeState = {
   device: any; controller: any; setting: any; key: string; ready: boolean;
-  clock: number; sceneTime?: number; wall?: number;
+  clock: number; sceneTime?: number; wall?: number; lastOrigin?: { x: number; z: number };
 };
+
+function originXZ(origin: any): { x: number; z: number } | null {
+  if (!origin || typeof origin !== "object") return null;
+  const x = typeof origin.length === "number" ? Number(origin[0]) : Number(origin.x);
+  const z = typeof origin.length === "number" ? Number(origin[2]) : Number(origin.z);
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
+  return { x, z };
+}
 
 // A live event changes the settings object in place, so the text is compared
 // every frame. Only a new blade count builds the field anew. A command or a live
@@ -53,10 +61,12 @@ type Footprint = { key: string; x: number; z: number; minY: number };
 // share a geometry and material. Each instance of a named InstancedMesh presses.
 function foliageFootprints(bundle: any, ids: readonly string[]): Footprint[] {
   const poses = typeof window !== "undefined" ? (window as any).__gosx_scene3d_node_poses : null;
+  const origin = originXZ(bundle?.worldOrigin);
+  const ox = origin ? origin.x : 0, oz = origin ? origin.z : 0;
   const found: Footprint[] = [], wanted = new Set<string>();
   for (const id of ids) {
     const pose = poses?.[id];
-    if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.z)) found.push({ key: id, x: pose.x, z: pose.z, minY: Number.NEGATIVE_INFINITY });
+    if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.z)) found.push({ key: id, x: pose.x - ox, z: pose.z - oz, minY: Number.NEGATIVE_INFINITY });
     else wanted.add(id);
   }
   if (!wanted.size) return found;
@@ -103,15 +113,19 @@ function foliageFootprints(bundle: any, ids: readonly string[]): Footprint[] {
 }
 
 // Presses the grass under each trample node that reaches it.
-function foliageTrample(state: FoliageBridgeState, bundle: any, terrain: any): void {
+function foliageTrample(state: FoliageBridgeState, bundle: any, terrain: any, cameraPosition?: any): void {
   const setting = state.setting;
   if (setting.trampleEnabled === false || !Array.isArray(setting.trampleNodes)) return;
   const radius = Number(setting.trampleRadius) || 1.5, height = Number(setting.bladeHeight) || 0.8;
   const heightAt = (window as any).__gosx_scene3d_terrain_api?.height;
-  // The field the shader fills: centred on the terrain and no larger than it.
+  // The field the shader fills: centred on the terrain (or camera when followCamera is set) and no larger than it.
   const field = Number(setting.fieldSize) || 100;
   const halfX = (terrain ? Math.min(field, terrain.sizeX) : field) / 2 + radius, halfZ = (terrain ? Math.min(field, terrain.sizeZ) : field) / 2 + radius;
-  const centerX = terrain ? terrain.minX + terrain.sizeX / 2 : 0, centerZ = terrain ? terrain.minZ + terrain.sizeZ / 2 : 0;
+  let centerX = terrain ? terrain.minX + terrain.sizeX / 2 : 0, centerZ = terrain ? terrain.minZ + terrain.sizeZ / 2 : 0;
+  if (setting.followCamera === true && cameraPosition) {
+    const cam = originXZ(cameraPosition);
+    if (cam) { centerX = cam.x; centerZ = cam.z; }
+  }
   const pressing = new Set<string>();
   for (const at of foliageFootprints(bundle, setting.trampleNodes)) {
     if (Math.abs(at.x - centerX) > halfX || Math.abs(at.z - centerZ) > halfZ) continue;
@@ -150,13 +164,21 @@ function renderFoliageFrame(ctx: any): any {
   // The ground draws later in the frame and moves the model then. The grass must not be one frame late.
   if (terrain) (window as any).__gosx_scene3d_terrain_api?.place?.(terrain, ctx.environment.terrain);
   state.controller.setTerrain(terrain);
+  const nextOrigin = originXZ(ctx.bundle?.worldOrigin) || { x: 0, z: 0 };
+  if (state.lastOrigin) {
+    const dx = nextOrigin.x - state.lastOrigin.x;
+    const dz = nextOrigin.z - state.lastOrigin.z;
+    if (dx !== 0 || dz !== 0) state.controller.shiftTrample(-dx, -dz);
+  }
+  state.lastOrigin = nextOrigin;
   foliageClock(state, ctx);
-  foliageTrample(state, ctx.bundle, terrain);
+  foliageTrample(state, ctx.bundle, terrain, ctx.cameraPosition);
   state.controller.recordSim(ctx.encoder, {
     deltaTime: ctx.deltaSeconds ?? 0,
     time: ctx.time,
     cameraPosition: ctx.cameraPosition,
     frustumPlanes: ctx.frustumPlanes,
+    worldOrigin: ctx.bundle?.worldOrigin,
   });
   return { rendered: true, stats: state.controller.stats() };
 }

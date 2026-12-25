@@ -28,6 +28,7 @@ type foliageFieldWire struct {
 	TipColor           [3]float64 `json:"tipColor"`
 	SubsurfaceStrength float64    `json:"subsurfaceStrength"`
 	TrampleNodes       []string   `json:"trampleNodes,omitempty"`
+	FollowCamera       bool       `json:"followCamera,omitempty"`
 }
 
 // MarshalJSON writes the field settings beside "enabled". Scene3D lowering
@@ -50,6 +51,7 @@ func (c FoliageConfig) MarshalJSON() ([]byte, error) {
 		LODDistance: f.LODDistance,
 		BaseColor:   foliageLinearRGB(f.BaseColor), TipColor: foliageLinearRGB(f.TipColor),
 		SubsurfaceStrength: f.SubsurfaceStrength, TrampleNodes: f.TrampleNodes,
+		FollowCamera: f.FollowCamera,
 	}})
 }
 
@@ -74,6 +76,7 @@ func (c *FoliageConfig) UnmarshalJSON(data []byte) error {
 			LODDistance: w.LODDistance,
 			BaseColor:   foliageSRGBHex(w.BaseColor), TipColor: foliageSRGBHex(w.TipColor),
 			SubsurfaceStrength: w.SubsurfaceStrength, TrampleNodes: w.TrampleNodes,
+			FollowCamera: w.FollowCamera,
 		}
 	}
 	return nil
