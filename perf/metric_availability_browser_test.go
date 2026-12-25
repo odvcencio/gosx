@@ -167,3 +167,54 @@ announce(3, 0);
 		t.Fatalf("first complete frame was lost or overwritten: %+v (event at %.2f ms)", ready, eventAt)
 	}
 }
+
+func TestCollectPageReportRecordsLostDevices(t *testing.T) {
+	d := requireDriver(t, 10*time.Second)
+	if err := InjectDriver(d); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<!doctype html>
+<div id="lost" data-gosx-scene3d-mounted="true" data-gosx-scene3d-renderer="webgpu"></div>
+<div id="kept" data-gosx-scene3d-mounted="true" data-gosx-scene3d-renderer="webgl"></div><script>
+function reset(id, phase, backend, reason) {
+  document.getElementById(id).dispatchEvent(new CustomEvent('gosx:scene3d:graphics-reset', {
+    detail: {phase, backend, reason, count: 1}
+  }));
+}
+performance.measure('scene3d-render', {start: performance.now()});
+window.lostAt = performance.now();
+for (let i = 0; i < 2; i++) {
+  reset('lost', 'lost', 'webgpu', 'webgpu-device-lost');
+  reset('lost', 'restored', 'webgpu', 'webgpu-device-lost');
+}
+reset('kept', 'lost', 'webgl', 'webgl-context-lost');
+reset('kept', 'restored', 'webgl', 'webgl-context-restored');
+</script>`)
+	}))
+	defer srv.Close()
+	if err := d.Navigate(srv.URL); err != nil {
+		t.Fatal(err)
+	}
+	var lostAt float64
+	if err := d.Evaluate(`window.lostAt`, &lostAt); err != nil {
+		t.Fatal(err)
+	}
+	p, err := CollectPageReport(d, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Scene == nil || len(p.Scene.Mounts) != 2 {
+		t.Fatalf("expected two observed scene mounts: %+v", p.Scene)
+	}
+	if loss := p.Scene.Mounts[0].DeviceLoss; loss == nil || loss.Count != 2 || loss.AfterNavigationMs < lostAt {
+		t.Errorf("lost WebGPU device: %+v (event at %.2f ms)", loss, lostAt)
+	}
+	if loss := p.Scene.Mounts[1].DeviceLoss; loss != nil {
+		t.Errorf("a lost WebGL context counts as a lost device: %+v", loss)
+	}
+	if got := RendererRecovery(*p); got != "webgpu-device-lost" {
+		t.Errorf("recovery %q", got)
+	}
+}

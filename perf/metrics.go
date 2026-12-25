@@ -287,6 +287,7 @@ type SceneMountMetric struct {
 	Attributes          map[string]string    `json:"attributes,omitempty"`
 
 	FirstCompleteFrame *SceneFirstCompleteFrame `json:"firstCompleteFrame,omitempty"`
+	DeviceLoss         *SceneDeviceLoss         `json:"deviceLoss,omitempty"`
 }
 
 // InteractionMetric holds a single dispatch interaction measurement.
@@ -894,6 +895,7 @@ func buildSceneMountMetric(mount SceneMountSnapshot, devicePixelRatio float64) S
 		Attributes:       attrs,
 
 		FirstCompleteFrame: mount.FirstCompleteFrame,
+		DeviceLoss:         mount.DeviceLoss,
 	}
 	metric.PixelRatio, _ = parseMetricNumber(attrs["data-gosx-scene3d-pixel-ratio"])
 	if mount.Canvas != nil && mount.Canvas.CSSWidth > 0 {

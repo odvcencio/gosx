@@ -97,10 +97,13 @@ func TestSampleTimingsStillFailsOnRealRegression(t *testing.T) {
 func TestSampleTimingsDropsFailedAndRecoveredSamples(t *testing.T) {
 	report := &Report{Pages: []PageReport{timedPage(800, 1, 1)}}
 	n := 0
-	sampleTimings(&Scenario{diagnostics: &bytes.Buffer{}}, report, 3, func(*Scenario) (*Report, error) {
+	sampleTimings(&Scenario{diagnostics: &bytes.Buffer{}}, report, 4, func(*Scenario) (*Report, error) {
 		n++
-		if n == 1 {
+		switch n {
+		case 1:
 			return nil, errors.New("chrome died")
+		case 2:
+			return &Report{Pages: []PageReport{recoveredWebGPUWaterPage()}}, nil
 		}
 		return &Report{Pages: []PageReport{recoveredWaterPage("webgpu-device-lost")}}, nil
 	})

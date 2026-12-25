@@ -48,6 +48,89 @@ func TestRendererRecoveryIgnoresInitialFallback(t *testing.T) {
 	}
 }
 
+// recoveredWebGPUWaterPage is a page that lost its WebGPU device and got
+// another one: the mount names no fallback.
+func recoveredWebGPUWaterPage() PageReport {
+	page := recoveredWaterPage("")
+	page.WebGL = nil
+	mount := &page.Scene.Mounts[0]
+	mount.Backend, mount.Renderer = "webgpu", "webgpu"
+	mount.DeviceLoss = &SceneDeviceLoss{Count: 2, AfterNavigationMs: 8290}
+	return page
+}
+
+func TestRendererRecoverySeesALostDeviceThatWebGPUReplaced(t *testing.T) {
+	if got := RendererRecovery(recoveredWebGPUWaterPage()); got != "webgpu-device-lost" {
+		t.Errorf("lost device: recovery %q", got)
+	}
+
+	worker := recoveredWebGPUWaterPage()
+	worker.Scene.Mounts[0].DeviceLoss = nil
+	worker.Scene.Mounts[0].Attributes = map[string]string{
+		"data-gosx-scene3d-offscreen-fallback": "offscreen-worker-error: webgpu-device-lost",
+	}
+	if got := RendererRecovery(worker); got != "webgpu-device-lost" {
+		t.Errorf("device lost in an offscreen worker: recovery %q", got)
+	}
+	worker.Scene.Mounts[0].Attributes["data-gosx-scene3d-offscreen-fallback"] = "offscreen-worker-error: offscreen worker ready timed out"
+	if got := RendererRecovery(worker); got != "" {
+		t.Errorf("worker that never drew: recovery %q", got)
+	}
+
+	// The slow page itself causes this recovery, so it stays a measurement.
+	stalled := recoveredWebGPUWaterPage()
+	stalled.Scene.Mounts[0].DeviceLoss = nil
+	stalled.Scene.Mounts[0].Attributes = map[string]string{
+		"data-gosx-scene3d-render-watchdog":            "recovering",
+		"data-gosx-scene3d-render-watchdog-reason":     "webgpu-render-not-started",
+		"data-gosx-scene3d-render-watchdog-recoveries": "1",
+	}
+	if got := RendererRecovery(stalled); got != "" {
+		t.Errorf("stalled first frame: recovery %q", got)
+	}
+	result, err := EvaluateBudget(&Report{Pages: []PageReport{stalled}}, waterBudget(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Passed || result.Pages[0].Inconclusive {
+		t.Errorf("a slow first frame must fail: %+v", result)
+	}
+}
+
+// CI run 51724204229: every load of the page lost its device, and the retry
+// was read after WebGPU had taken over, just before the swap to WebGL.
+func TestRetryThatWebGPUReplacedIsInconclusive(t *testing.T) {
+	report := &Report{Pages: []PageReport{recoveredWaterPage("webgpu-device-lost")}}
+	s := &Scenario{URLs: []string{report.Pages[0].URL}, diagnostics: &bytes.Buffer{}}
+	run := func(*Scenario) (*Report, error) {
+		page := recoveredWebGPUWaterPage()
+		page.LargestContentfulPaintMs = 9960
+		return &Report{Pages: []PageReport{page}}, nil
+	}
+	retryRecoveredPages(s, report, run)
+	sampleTimings(s, report, 3, func(*Scenario) (*Report, error) {
+		t.Error("sampled a page whose renderer recovered")
+		return nil, nil
+	})
+	result, err := EvaluateBudget(report, waterBudget(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page := result.Pages[0]; !result.Passed || !page.Inconclusive || page.Recovery != "webgpu-device-lost" {
+		t.Fatalf("retry on a replaced WebGPU device: %+v", result)
+	}
+
+	clean := &Report{Pages: []PageReport{recoveredWebGPUWaterPage()}}
+	retryRecoveredPages(s, clean, func(*Scenario) (*Report, error) {
+		slow := recoveredWaterPage("")
+		slow.LargestContentfulPaintMs = 2400
+		return &Report{Pages: []PageReport{slow}}, nil
+	})
+	if result, err = EvaluateBudget(clean, waterBudget(), ""); err != nil || result.Passed {
+		t.Fatalf("a retry that is slow without a recovery must fail: %v %+v", err, result)
+	}
+}
+
 func TestBudgetFailureDuringRecoveryIsInconclusive(t *testing.T) {
 	report := &Report{Pages: []PageReport{recoveredWaterPage("webgpu-device-lost")}}
 	result, err := EvaluateBudget(report, waterBudget(), "")
