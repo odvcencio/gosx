@@ -227,7 +227,7 @@ fn hash1(seed: u32) -> f32 {
 }
 
 fn hashCell(cx: u32, cz: u32) -> u32 {
-  var h = cx * 0x8da6b343u ^ cz * 0xd8163841u;
+  var h = (cx * 0x8da6b343u) ^ (cz * 0xd8163841u);
   h = (h ^ (h >> 16u)) * 0x7feb352du;
   h = (h ^ (h >> 15u)) * 0x846ca68bu;
   return h ^ (h >> 16u);

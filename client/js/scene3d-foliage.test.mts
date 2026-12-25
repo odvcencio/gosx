@@ -291,3 +291,21 @@ test("in-place terrain origin shifts refresh foliage uniforms without reallocati
   assert.equal(uniforms(h)[53], 1014, "foliage terrain minZ refreshed");
   assert.equal(uniforms(h)[56], 256, "foliage terrain baseY refreshed");
 });
+
+test("WGSL_FOLIAGE_SIM_COMPUTE parenthesizes multiplicative and bitwise-xor operands (WGSL §15.10)", () => {
+  const stripParens = (line: string): string => {
+    for (;;) {
+      const next = line.replace(/\([^()]*\)/g, "");
+      if (next === line) return line;
+      line = next;
+    }
+  };
+  const bad: string[] = [];
+  for (const raw of WGSL_FOLIAGE_SIM_COMPUTE.split("\n")) {
+    const line = raw.replace(/\/\/.*$/, "");
+    const top = stripParens(line);
+    if (top.includes("*") && top.includes("^")) bad.push(raw.trim());
+  }
+  assert.deepEqual(bad, [], "WGSL forbids mixing '*' and '^' without parentheses (rejected by Tint/Dawn)");
+  assert.match(WGSL_FOLIAGE_SIM_COMPUTE, /\(cx \* 0x8da6b343u\) \^ \(cz \* 0xd8163841u\)/);
+});
