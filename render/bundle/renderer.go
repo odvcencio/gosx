@@ -987,6 +987,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		fogParams:           fogParams(b.Environment),
 		displayParams:       r.displayParams(b),
 		imageProbes:         r.probeBlock(env, b.EnvironmentProbes),
+		wind:                windUniform(b.Environment.Wind, timeSeconds),
 		probes:              resolveProbeLight(b, env.levels != 0 || strings.TrimSpace(b.Environment.EnvMap) != ""),
 	}))
 	for i := 0; i < cascadeCount; i++ {
@@ -1642,17 +1643,19 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		cull := st.cull
 		transforms := b.InstancedMeshes[i].Transforms
 		colors := liveColors(b.InstancedMeshes[i].Colors, st.instanceCount)
+		wind := windLane(b.InstancedMeshes[i].Wind)
 		// sceneBounds compares the instances first when a light needs the box.
 		held := st.held
 		if !st.compared {
-			held = cull.holds(transforms, colors, st.instanceCount, st.pickBase)
+			held = cull.holds(transforms, colors, st.instanceCount, st.pickBase, wind)
 		}
 		if !held {
 			records := r.instanceScratch(st.instanceCount * instanceRecordStride)
 			instanceRecordInto(records, transforms, st.instanceCount, st.pickBase)
 			instanceColorsInto(records, colors, st.instanceCount, r.srgbColors)
+			instanceWindInto(records, wind, st.instanceCount)
 			r.device.Queue().WriteBuffer(cull.inputBuf, 0, records)
-			cull.remember(transforms, colors, st.instanceCount, st.pickBase)
+			cull.remember(transforms, colors, st.instanceCount, st.pickBase, wind)
 		}
 		if st.compared && !cull.haveBox {
 			cull.box, cull.boxRadius, cull.haveBox = r.local.meshes[i], st.radius, true
@@ -1663,7 +1666,7 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		// Omitting it writes 0xffffffff, which makes min() select arrayLength
 		// and lets the kernel compact zero-matrix records past the live count.
 		r.device.Queue().WriteBuffer(cull.cullUniform, 0,
-			r.cullUniformBytes(frustum, uint32(st.vertexCount), st.radius, uint32(st.instanceCount)))
+			r.cullUniformBytes(frustum, uint32(st.vertexCount), st.radius+windReach(b.Environment.Wind, b.InstancedMeshes[i].Wind), uint32(st.instanceCount)))
 		if !r.castsIntoCascades(st) {
 			// A mesh that stopped casting shadows keeps its caster buffers, but
 			// nothing reads them. Skip the writes and the dispatch. A static
@@ -2561,12 +2564,13 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 // plus the static shadow layer: a mat4 at 400 and a vec4 at 464 -> 480 bytes,
 // plus the fog vec4 at 480 and the display vec4 at 496 -> 512 bytes, plus the
 // seven vec4 of the light probes at 512 -> 624 bytes, plus the environment probes:
-// a vec4 at 624 and four volumes of five vec4 -> 960 bytes.
+// a vec4 at 624 and four volumes of five vec4 -> 960 bytes, plus the two vec4 of
+// the wind at 960 -> 992 bytes.
 //
 // lightParams was appended at 384, the static layer lanes at 400, fog at 480,
 // displayParams at 496 and the probes at 512. Every earlier offset stayed, so the CPU decode in render/gpu/headless/device.go
 // activeLighting needs one added read and no edit to an existing one.
-const sceneUniformSize = 960
+const sceneUniformSize = 992
 
 type sceneUniformBlock struct {
 	viewProj       mat4
@@ -2606,6 +2610,7 @@ type sceneUniformBlock struct {
 	displayParams [4]float32
 	probes        probeLight
 	imageProbes   environmentProbeBlock
+	wind          [2][4]float32
 }
 
 // sceneUniformBytes packs the scene uniform block into a Renderer-owned buffer
@@ -2634,6 +2639,8 @@ func (r *Renderer) sceneUniformBytes(s sceneUniformBlock) []byte {
 	putFloat32s(out[base+240:base+256], s.displayParams[:])
 	putFloat32s(out[base+256:base+368], s.probes[:])
 	s.imageProbes.pack(out[base+368:])
+	putFloat32s(out[base+704:base+720], s.wind[0][:])
+	putFloat32s(out[base+720:base+736], s.wind[1][:])
 	return out
 }
 

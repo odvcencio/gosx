@@ -8,8 +8,8 @@ import (
 
 // Wind is the scene's one wind field. Set it on Environment.Wind. Batches
 // that opt in (ScatterSpecies.Wind, which lowers to InstancedMeshIR.Wind)
-// sway under it in the vertex stage on WebGPU and WebGL2, and Sample answers
-// the same field on the CPU for gameplay: sails, flags, particles, smoke.
+// sway under it in the vertex stage on WebGPU, WebGL2 and the native renderer, and
+// Sample answers the same field on the CPU for gameplay: sails, flags, particles, smoke.
 //
 // The field blows along Direction at Speed. Gust fronts, Gust strong and
 // GustScale meters apart, roll downwind at GustSpeed, so neighbouring plants

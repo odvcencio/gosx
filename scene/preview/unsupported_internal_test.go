@@ -325,6 +325,8 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 		"SpecularAA " +
 		// TestGlassFollowsItsFields covers these.
 		"Thickness AttenuationDistance AttenuationColor Dispersion " +
+		// TestWindBendsAMesh and TestWindLeavesWhatDoesNotSway cover it.
+		"Wind " +
 		// TestOneLevelOfDetailDraws covers these.
 		"LODGroup LODLevel LODMinDistance LODMaxDistance LODCenter")
 	on, lineFields := true, strings.Fields("Points LineSegments LineWidth LineDash DashSize GapSize")

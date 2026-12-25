@@ -292,7 +292,7 @@ func (r *Renderer) sceneBounds(b engine.RenderBundle) (lo, hi [3]float32) {
 		if st.drawable {
 			mesh := &b.InstancedMeshes[i]
 			st.compared = true
-			st.held = st.cull.holds(mesh.Transforms, liveColors(mesh.Colors, st.instanceCount), st.instanceCount, st.pickBase)
+			st.held = st.cull.holds(mesh.Transforms, liveColors(mesh.Colors, st.instanceCount), st.instanceCount, st.pickBase, windLane(mesh.Wind))
 			if st.held && st.cull.haveBox && st.cull.boxRadius == st.radius {
 				box = st.cull.box
 			} else {

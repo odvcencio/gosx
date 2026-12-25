@@ -168,6 +168,29 @@ type RenderEnvironment struct {
 	Sky *RenderSky `json:"sky,omitempty"`
 	// Subsurface spreads the light under materials with a Subsurface strength.
 	Subsurface *RenderSubsurface `json:"subsurface,omitempty"`
+	// Wind bends the instanced meshes that have a Wind of their own.
+	Wind *RenderWind `json:"wind,omitempty"`
+}
+
+// RenderWind is the wind of a scene. It has no defaults: a Speed of zero is calm.
+// See scene.Wind.
+type RenderWind struct {
+	// DirectionX and DirectionZ are a unit vector that points where the wind blows.
+	DirectionX float64 `json:"directionX,omitempty"`
+	DirectionZ float64 `json:"directionZ,omitempty"`
+	Speed      float64 `json:"speed,omitempty"`
+	Gust       float64 `json:"gust,omitempty"`
+	GustScale  float64 `json:"gustScale,omitempty"` // at least 1
+	GustSpeed  float64 `json:"gustSpeed,omitempty"`
+	Frequency  float64 `json:"frequency,omitempty"`
+}
+
+// RenderInstancedWind says how much the wind of a scene bends a mesh. Sway goes from
+// 0 to 1. A vertex at Height above the origin of its instance bends the full way, and
+// one at the origin stays. The shadow stays too.
+type RenderInstancedWind struct {
+	Sway   float64 `json:"sway,omitempty"`
+	Height float64 `json:"height,omitempty"`
 }
 
 // RenderEnvironmentProbe is image light captured at Position, for the surfaces inside
@@ -601,6 +624,8 @@ type RenderInstancedMesh struct {
 	OverlayOrder int    `json:"overlayOrder,omitempty"`
 	// Vertices replaces the built-in shape that Kind and the sizes name.
 	Vertices *RenderMeshVertices `json:"vertices,omitempty"`
+	// Wind bends the mesh in the wind of RenderEnvironment. A skinned mesh ignores it.
+	Wind *RenderInstancedWind `json:"wind,omitempty"`
 }
 
 // RenderParticleEmitter describes an emitter for the render bundle particle system.

@@ -164,6 +164,8 @@ Budget your counts. A density of 0.5 per square meter over a 512 m terrain is ab
 - **WebGPU:** the renderer writes `wind = (dirX, dirZ, speed, time)` and `windGust = (gust, gustScale, gustSpeed, frequency)` as two `vec4f` at byte 160 of the frame uniform buffer (group 0, binding 0). Append `wind: vec4f, windGust: vec4f` to a custom shader's `FrameUniforms` struct.
 - **WebGL2:** any mesh or instanced mesh program that declares `uniform vec4 u_wind[3]` (standard, `CustomMaterial` or Selena) receives them, followed by `(sway, height, 0, 0)`; `sway` is zero outside a swaying batch.
 
+The native renderer sways the same batches in the same way, in a desktop window at the time of the frame and in a preview or poster at `preview.Options.Time`. It does not draw the terrain under them yet, and reports that.
+
 ## Shorelines
 
 Set `Ocean.Shoreline` with a terrain present and `Ocean.Bathymetry` nil. When the scene lowers, it bakes one texture over the terrain and installs it as the ocean's bathymetry: R holds the seabed height, G the signed distance to the waterline. The ocean then:

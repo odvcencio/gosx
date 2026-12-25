@@ -45,10 +45,10 @@ var sceneFields = fieldTable{
 }
 
 var environmentFields = fieldTable{
-	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity " +
+	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity Wind " +
 		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity AreaLights",
 	ignored: "Haze VolumetricFog StudioIBL ClusteredLighting LightModel " +
-		"Ocean WaterWakes Terrain Foliage Wind Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU " +
+		"Ocean WaterWakes Terrain Foliage Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
 	// environmentDiagnostic reports an IBL that lights nothing, hair strands and parts of
@@ -98,8 +98,8 @@ var objectFields = fieldTable{
 
 var instanceFields = fieldTable{
 	drawn: shapeDrawn + "Count Transforms CompressedTransforms TransformStride CastShadow ReceiveShadow Colors Vertices Points LineSegments " +
-		"X Y Z LODGroup LODLevel LODMinDistance LODMaxDistance Overlay OverlayOrder",
-	ignored: "Attributes Wind Detail " +
+		"X Y Z LODGroup LODLevel LODMinDistance LODMaxDistance Overlay OverlayOrder Wind",
+	ignored: "Attributes Detail " +
 		"Transition InState OutState Live CullKernelWGSL",
 	elsewhere: "VerticesURL",
 	// PreviewTransforms is an early copy of Transforms.

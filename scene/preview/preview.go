@@ -465,6 +465,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Transforms: append([]float64(nil), transforms...), Colors: instanceColors(mesh.Colors, count),
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
 			DepthWrite: mesh.DepthWrite, Overlay: mesh.Overlay, OverlayOrder: mesh.OverlayOrder,
+			Wind: renderInstancedWind(mesh.Wind),
 		})
 	}
 	for _, points := range ir.Points {
@@ -678,7 +679,22 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		SkyColor: env.SkyColor, SkyIntensity: env.SkyIntensity, GroundColor: env.GroundColor,
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
-		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Subsurface: renderSubsurface(env.HairSSS)}
+		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind)}
+}
+
+func renderWind(w *scene.WindIR) *engine.RenderWind {
+	if w == nil {
+		return nil
+	}
+	return &engine.RenderWind{DirectionX: w.DirectionX, DirectionZ: w.DirectionZ, Speed: w.Speed,
+		Gust: w.Gust, GustScale: w.GustScale, GustSpeed: w.GustSpeed, Frequency: w.Frequency}
+}
+
+func renderInstancedWind(w *scene.InstancedWindIR) *engine.RenderInstancedWind {
+	if w == nil {
+		return nil
+	}
+	return &engine.RenderInstancedWind{Sway: w.Sway, Height: w.Height}
 }
 
 // renderSubsurface follows scene.HairSSSConfig: with no effect set, all of them run.

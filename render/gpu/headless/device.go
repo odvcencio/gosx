@@ -1633,6 +1633,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	var tri [3]clipVertex
 	var clipScratch [4]clipVertex
 	var basis affineBasis
+	var sway instanceSway
 	batch := newTriangleBatch()
 	defer triangleBatches.Put(batch)
 	for inst := firstInstance; inst < firstInstance+instanceCount; inst++ {
@@ -1654,6 +1655,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 			shading.instanceColor = [4]float32{1, 1, 1, 1}
 			if isLit {
 				shading.instanceColor = readInstanceColor(instanceBuf, inst, instanceStride)
+				sway = newInstanceSway(&lighting, model, readInstanceWind(instanceBuf, inst, instanceStride))
 			}
 			if instanceBuf != nil {
 				basis = newAffineBasis(model)
@@ -1727,6 +1729,9 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 					hasSkinnedNormal = true
 				} else if instanceBuf != nil {
 					worldPos = transformPoint(model, pos)
+					if sway.amount != 0 {
+						worldPos = addVec3(worldPos, sway.offset(pos))
+					}
 				}
 				if hasClipPos {
 					tri[i].clip = clipPos
@@ -2834,6 +2839,8 @@ type sceneLighting struct {
 	// that the materials apply, or zero, the exposure, whether to encode sRGB, and
 	// a flag for textured surfaces.
 	displayParams [4]float32
+	// wind and windGust mirror the lanes at 960 and 976, see windOffset.
+	wind, windGust [4]float32
 }
 
 // sceneLight is one decoded record of the light storage buffer. Every field
@@ -2893,6 +2900,9 @@ const sceneUniformSizeWithProbes = 624
 // sceneUniformSizeWithVolumes adds the environment probes at 624: a vec4 and four
 // volumes of five vec4.
 const sceneUniformSizeWithVolumes = 960
+
+// sceneUniformSizeWithWind adds the two vec4 of the wind at 960.
+const sceneUniformSizeWithWind = 992
 
 // staticShadowLayer is the array layer of the shadow map that holds the static
 // layer. It follows the three cascade layers.
@@ -3000,6 +3010,9 @@ func (r *RenderPassEncoder) activeLighting() sceneLighting {
 				for i := range state.probeVolumes {
 					state.probeVolumes[i] = readProbeVolume(buf.data, offset+640+i*80)
 				}
+			}
+			if offset+sceneUniformSizeWithWind <= len(buf.data) {
+				state.wind, state.windGust = readVec4At(buf.data, offset+960), readVec4At(buf.data, offset+976)
 			}
 		case 5:
 			buf, ok := entry.Buffer.(*Buffer)

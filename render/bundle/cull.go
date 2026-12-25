@@ -27,7 +27,7 @@ type cullResources struct {
 	drawArgsBuf gpu.Buffer
 	bindGroup   gpu.BindGroup
 
-	// uploaded, uploadedColors, uploadedCount and uploadedPickBase are what
+	// uploaded, uploadedColors, uploadedCount, uploadedPickBase and uploadedWind are what
 	// inputBuf was last written from. recordCullPass skips the re-encode and the upload when they
 	// did not change. haveUpload guards the first frame, and a grown resource
 	// set starts with haveUpload false because ensureCullResources builds a
@@ -36,6 +36,7 @@ type cullResources struct {
 	uploadedColors   []float64
 	uploadedCount    int
 	uploadedPickBase uint32
+	uploadedWind     uint32
 	haveUpload       bool
 
 	// box surrounds the uploaded instances for a shape of radius boxRadius.

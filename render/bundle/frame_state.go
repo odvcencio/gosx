@@ -246,18 +246,19 @@ func instancedMeshKeyForParams(idx int, params primitiveParams) string {
 // and up to 32 more when it has a color. That is exact, it stops at the first
 // difference, and in a still scene with 10,000 instances a frame takes a third
 // less time than with bytesHash64.
-func (c *cullResources) holds(transforms, colors []float64, instanceCount int, pickBase uint32) bool {
-	return c.haveUpload && c.uploadedCount == instanceCount && c.uploadedPickBase == pickBase &&
+func (c *cullResources) holds(transforms, colors []float64, instanceCount int, pickBase, wind uint32) bool {
+	return c.haveUpload && c.uploadedWind == wind && c.uploadedCount == instanceCount && c.uploadedPickBase == pickBase &&
 		bytes.Equal(float64Bytes(c.uploaded), float64Bytes(liveTransforms(transforms, instanceCount))) &&
 		bytes.Equal(float64Bytes(c.uploadedColors), float64Bytes(colors))
 }
 
 // remember records what was just written into inputBuf.
-func (c *cullResources) remember(transforms, colors []float64, instanceCount int, pickBase uint32) {
+func (c *cullResources) remember(transforms, colors []float64, instanceCount int, pickBase, wind uint32) {
 	c.uploaded = append(c.uploaded[:0], liveTransforms(transforms, instanceCount)...)
 	c.uploadedColors = append(c.uploadedColors[:0], colors...)
 	c.uploadedCount = instanceCount
 	c.uploadedPickBase = pickBase
+	c.uploadedWind = wind
 	c.haveUpload = true
 	c.haveBox = false
 }
@@ -352,6 +353,16 @@ func instanceColorsInto(records []byte, colors []float64, instanceCount int, srg
 		record := records[inst*instanceRecordStride:]
 		binary.LittleEndian.PutUint32(record[68:], uint32(lanes[0])|uint32(lanes[1])<<16)
 		binary.LittleEndian.PutUint32(record[72:], uint32(lanes[2])|uint32(lanes[3])<<16)
+	}
+}
+
+// instanceWindInto writes what windLane packed into the last lane of the records.
+func instanceWindInto(records []byte, wind uint32, instanceCount int) {
+	if wind == 0 {
+		return
+	}
+	for inst := 0; inst < instanceCount; inst++ {
+		binary.LittleEndian.PutUint32(records[inst*instanceRecordStride+76:], wind)
 	}
 }
 

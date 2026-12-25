@@ -33,6 +33,8 @@ struct Scene {
   probeSH          : array<vec4<f32>, 7>, // spherical harmonics, see probeLight in probe_light.go
   probeInfo        : vec4<f32>, // x = how many environment probes, y = 1 when panoramaTexture holds their BRDF table
   probeVolumes     : array<ProbeVolume, 4>,
+  wind             : vec4<f32>, // xy = direction in XZ, z = speed, w = time
+  windGust         : vec4<f32>, // x = strength, y = distance between gusts, z = their speed, w = flutter rate
 };
 
 // ProbeVolume is an environment probe: light that was captured at one point, for the
@@ -188,6 +190,22 @@ fn unpackInstanceColor(packed : vec2<u32>) -> vec4<f32> {
   return vec4<f32>(unpack2x16float(packed.x ^ 0x3c003c00u), unpack2x16float(packed.y ^ 0x3c003c00u));
 }
 
+// windOffset is how far the wind moves a vertex. The last lane of an instance record
+// holds the sway of its mesh and the height at which it bends the full way, as half
+// floats. A gust reaches a whole instance at once.
+fn windOffset(model : mat4x4<f32>, pos : vec3<f32>, packed : u32) -> vec3<f32> {
+  let sway = unpack2x16float(packed);
+  if (sway.x <= 0.0) { return vec3<f32>(0.0); }
+  let origin = model[3].xz;
+  let along = dot(origin, scene.wind.xy) - scene.windGust.z * scene.wind.w;
+  let across = dot(origin, vec2<f32>(scene.wind.y, -scene.wind.x));
+  let phase = along * 6.2831853 / scene.windGust.y + 0.35 * sin(across * 6.2831853 / (scene.windGust.y * 1.7));
+  let flutter = 0.75 + 0.25 * sin(6.2831853 * scene.windGust.w * scene.wind.w + origin.x * 0.37 + origin.y * 0.53);
+  let up = clamp(pos.y / sway.y, 0.0, 1.0);
+  let bend = sway.x * scene.wind.z * 0.1 * (1.0 + scene.windGust.x * sin(phase)) * flutter * up * up * sway.y * length(model[1].xyz);
+  return vec3<f32>(scene.wind.x * bend, -0.3 * abs(bend) * up, scene.wind.y * bend);
+}
+
 struct FSOut {
   @location(0) color  : vec4<f32>,
   @location(1) pickId : u32,
@@ -206,7 +224,7 @@ fn vs_main(
   @location(8) pickData : vec4<u32>,
 ) -> VSOut {
   let model = mat4x4<f32>(m0, m1, m2, m3);
-  let world = model * vec4<f32>(pos, 1.0);
+  let world = model * vec4<f32>(pos, 1.0) + vec4<f32>(windOffset(model, pos, pickData.w), 0.0);
   let affine = affineNormal(model, normal);
   let worldNormal = affine.normal;
 

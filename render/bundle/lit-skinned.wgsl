@@ -69,6 +69,8 @@ struct Scene {
   probeSH          : array<vec4<f32>, 7>, // spherical harmonics, see probeLight in probe_light.go
   probeInfo        : vec4<f32>, // x = how many environment probes, y = 1 when panoramaTexture holds their BRDF table
   probeVolumes     : array<ProbeVolume, 4>,
+  wind             : vec4<f32>, // xy = direction in XZ, z = speed, w = time
+  windGust         : vec4<f32>, // x = strength, y = distance between gusts, z = their speed, w = flutter rate
 };
 
 // ProbeVolume is an environment probe: light that was captured at one point, for the

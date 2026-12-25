@@ -500,7 +500,16 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 		scene.InstancedMesh{ID: "wax", Count: 2, Geometry: scene.BoxGeometry{Width: 0.6, Height: 0.6, Depth: 0.6}, Material: scene.StandardMaterial{Color: "#ff6040", Subsurface: 0.8},
 			Positions: []scene.Vector3{{X: 1.6, Y: 0.8}, {X: 1.9, Y: -0.6, Z: -0.5}}})
 
-	return []nativeGPUFixture{{"rooms", rooms}, {"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	// Reeds that a gust bends by different amounts, and a rigid post among them.
+	windy, calm := base, &scene.Terrain{Heightmap: &scene.Heightmap{Columns: 2, Rows: 2, Data: []uint16{0, 0, 0, 0}}, Width: 5, Position: scene.Vec3(0, -1.2, 0)}
+	windy.Environment.Wind = &scene.Wind{Direction: 70, Speed: 9, Gust: 0.6, GustScale: 3}
+	plant := func(name, color string, sway float64) scene.ScatterSpecies {
+		return scene.ScatterSpecies{Name: name, Density: 0.6, MinScale: 0.7, MaxScale: 1.3, Wind: sway, WindHeight: 1, LODs: []scene.ScatterLOD{{Distance: 100,
+			Geometry: scene.BoxGeometry{Width: 0.15, Height: 2, Depth: 0.15}, Material: scene.StandardMaterial{Color: color}}}}
+	}
+	windy.Graph = scene.NewGraph(light, scene.Scatter{ID: "bank", Terrain: calm, Seed: 4, Species: []scene.ScatterSpecies{plant("reed", "#80b040", 0.9), plant("post", "#b0b0b0", 0)}})
+
+	return []nativeGPUFixture{{"windy", windy}, {"rooms", rooms}, {"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 // nativeGPUPaintedModel writes a square whose corners differ in color and opacity.
