@@ -97,7 +97,7 @@ func TestNearestMissesNoTriangle(t *testing.T) {
 		m.UVs[i] += r.Float32() / 20
 	}
 	point := weldPositions(m.Positions, m.Indices)
-	s := newOriginal(m, point, splitMesh(m, point, Options{}.normalized()), 30).surface
+	s := newOriginal(m, point, splitMesh(m, point, Options{}.normalized()), &materials{unit: []float64{30}}).surface
 	for n := range 2000 {
 		q := query{part: -1, texture: n%2 == 0, uv: [2]float64{r.Float64(), r.Float64()}}
 		for k := range q.p {

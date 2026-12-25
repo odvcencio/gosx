@@ -64,10 +64,12 @@ type DAGResult struct {
 	Groups     []ClusterGroup
 	LevelCount int
 	RootIDs    []uint32
-	Positions  []float32 // the mesh's vertices, which every level indexes
-	Normals    []float32
-	UVs        []float32
-	Tangents   []float32 // nil when the mesh has none
+	// Positions are the mesh's vertices, which every level indexes. A vertex
+	// between two materials has a twin at the end, so that each has its own.
+	Positions []float32
+	Normals   []float32
+	UVs       []float32
+	Tangents  []float32 // nil when the mesh has none
 }
 
 // BuildDAG builds a deterministic Nanite-style hierarchy of LOD clusters.
@@ -78,9 +80,13 @@ type DAGResult struct {
 // was kept once can go later, and a closed surface ends as a handful of
 // triangles. Every level reads the mesh's own vertices.
 //
+// A cluster has one material. The border between two materials holds as well as
+// the surface does, but a point where three or more of them meet never goes, so a
+// pattern of small patches in many materials should be a texture instead.
+//
 // LODError is a distance in the units of the mesh: how far the surface, or a
-// texture on it, is from its place on the mesh as it came. Where the normals
-// differ, so that the light does, a part of the triangle's size counts too. It is
+// material or texture on it, is from its place on the mesh as it came. Where the
+// normals differ, so that the light does, a part of the triangle's size counts too. It is
 // measured at the vertices, in the middle of the triangles and on the edges. A
 // cluster stands for its surface where the error of its own group is small enough
 // on screen and the error of its parent group is not. Both are measured on group
@@ -97,11 +103,7 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 	vCount := mesh.VertexCount()
 	pool := mesh
 	pool.Positions = append([]float32(nil), mesh.Positions...)
-	if len(mesh.Normals) < vCount*3 {
-		pool.Normals = computeSmoothNormals(pool.Positions, mesh.Indices, vCount)
-	} else {
-		pool.Normals = append([]float32(nil), mesh.Normals[:vCount*3]...)
-	}
+	pool.Normals = append([]float32(nil), mesh.normals()...)
 	pool.UVs = make([]float32, vCount*2)
 	if len(mesh.UVs) >= vCount*2 {
 		copy(pool.UVs, mesh.UVs[:vCount*2])
@@ -115,10 +117,11 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 	if len(mesh.Tangents) >= vCount*4 {
 		pool.Tangents = append(pool.Tangents, mesh.Tangents[:vCount*4]...)
 	}
-	point, unit := weldPositions(pool.Positions, mesh.Indices), uvUnit(pool)
+	pool, look := splitMaterials(pool)
+	point := weldPositions(pool.Positions, pool.Indices)
 
-	base := splitMesh(mesh, point, o.MeshletOptions)
-	from := newOriginal(pool, point, base, unit)
+	base := splitMesh(pool, point, o.MeshletOptions)
+	from := newOriginal(pool, point, base, look)
 	nodes := make([]ClusterNode, 0, len(base)*2)
 	frontier := make([]uint32, 0, len(base))
 	for _, m := range base {
@@ -144,7 +147,7 @@ func BuildDAG(mesh Mesh, opts DAGOptions) (DAGResult, error) {
 		simplified := make([]groupLevel, len(grouped))
 		if err := eachGroup(len(grouped), func(i int) error {
 			var err error
-			simplified[i], err = simplifyGroup(pool, nodes, grouped[i], point, shared, unit, from, o)
+			simplified[i], err = simplifyGroup(pool, nodes, grouped[i], point, shared, look, from, o)
 			return err
 		}); err != nil {
 			return DAGResult{}, err
@@ -277,12 +280,13 @@ func sharedPoints(nodes []ClusterNode, grouped [][]uint32, point []uint32) []boo
 
 // simplifyGroup merges a group's triangles, simplifies them and cuts the result
 // into clusters.
-func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []uint32, shared []bool, unit float64, from *original, o DAGOptions) (groupLevel, error) {
+func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []uint32, shared []bool, look *materials, from *original, o DAGOptions) (groupLevel, error) {
 	localVertex, localPoint := map[uint32]int32{}, map[uint32]int32{}
 	var global []uint32
-	s := &simplifier{uvUnit: unit}
+	s := &simplifier{uvUnit: look.unit}
 	bounds := make([]Bounds, 0, len(clusters))
 	var worst float32
+	var materialOf []uint32 // each triangle
 	for _, id := range clusters {
 		n := &nodes[id]
 		bounds = append(bounds, n.LODBounds)
@@ -307,10 +311,12 @@ func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []ui
 					s.vertPoint = append(s.vertPoint, at)
 					s.normal = append(s.normal, [3]float32{pool.Normals[v*3], pool.Normals[v*3+1], pool.Normals[v*3+2]})
 					s.uv = append(s.uv, [2]float64{float64(pool.UVs[v*2]), float64(pool.UVs[v*2+1])})
+					s.material = append(s.material, look.at(v))
 				}
 				tri[k] = local
 			}
 			s.tris = append(s.tris, tri)
+			materialOf = append(materialOf, n.Meshlet.MaterialID)
 		}
 	}
 	around := enclose(bounds)
@@ -335,6 +341,9 @@ func simplifyGroup(pool Mesh, nodes []ClusterNode, clusters []uint32, point []ui
 				used[v] = int32(len(kept))
 			}
 			out.Indices = append(out.Indices, uint32(used[v]-1))
+		}
+		if look.several() {
+			out.Materials = append(out.Materials, materialOf[t])
 		}
 	}
 	// Points are named by their first vertex, as weldPositions does.

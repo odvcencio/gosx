@@ -251,7 +251,7 @@ func (p *PackedHierarchy) cutPages(byLevel [][]hierarchyTree) ([]uint32, error) 
 			local, ok := at[v]
 			if !ok {
 				if len(page.Vertices) > math.MaxUint16 {
-					return nil, fmt.Errorf("meshlet: a group of %d clusters has too many vertices for a page", leaf.Count)
+					return nil, fmt.Errorf("meshlet: a group of %d clusters has too many vertices for a page; the mesh may have too many places where three or more materials or texture seams meet", leaf.Count)
 				}
 				local = uint16(len(page.Vertices))
 				at[v] = local
