@@ -18,7 +18,7 @@ type Pose = { x: number; z: number; heading?: number; speed?: number };
 type Track = { x: number; z: number; idle: number; directionX: number; directionZ: number; speed: number };
 type WakeField = { surfaceView: unknown; causticsView: unknown; originX: number; originZ: number; worldSize: number; active: boolean };
 type WaterWakesBridgeState = {
-  device: any; controller: any; key: string; field: WakeField | null;
+  device: any; controller: any; key: string; field: WakeField | null; lastOrigin: { x: number; z: number } | null;
   tracks: Map<string, Track>; phases: Map<number, number>; time: number | null; idle: number; idleLimit: number; placed: boolean; failed: boolean;
 };
 
@@ -46,7 +46,14 @@ function recordPose(record: any): Pose | null {
 /** Where the scene node is this frame, or null when the scene has no such node. */
 export function wakeNodePose(bundle: any, id: string): Pose | null {
   const registry = typeof window !== "undefined" ? (window as any).__gosx_scene3d_node_poses : null;
-  if (registry && registry[id]) return registry[id];
+  if (registry && registry[id]) {
+    const pose = registry[id];
+    const origin = bundle?.worldOrigin;
+    if (origin && Number.isFinite(origin.x) && Number.isFinite(origin.z)) {
+      return { ...pose, x: pose.x - origin.x, z: pose.z - origin.z };
+    }
+    return pose;
+  }
   let x = 0, z = 0, count = 0;
   const add = (pose: Pose | null): void => {
     if (pose && Number.isFinite(pose.x) && Number.isFinite(pose.z)) { x += pose.x; z += pose.z; count++; }
@@ -151,7 +158,7 @@ function renderWaterWakesFrame(ctx: any): any {
   if (!state || state.device !== ctx.device || state.key !== key) {
     if (state) release(state);
     state = owner._gosxWaterWakesState = {
-      device: ctx.device, key, controller: null, field: null, tracks: new Map(), phases: new Map(),
+      device: ctx.device, key, controller: null, field: null, lastOrigin: null, tracks: new Map(), phases: new Map(),
       time: null, idle: Infinity, idleLimit: Math.max(IDLE_SECONDS, 5 / Math.min(positive(config.damping, 0.65), positive(config.foamDecay, 1.2))), placed: false, failed: false,
     } as WaterWakesBridgeState;
     try {
@@ -174,6 +181,17 @@ function renderWaterWakesFrame(ctx: any): any {
     fields.set(ctx.device, field);
   }
   const result = { rendered: false, causticsView: field.causticsView };
+  const origin = ctx.bundle?.worldOrigin;
+  const prevOrigin = state.lastOrigin ?? { x: 0, z: 0 };
+  const nextOrigin = origin && Number.isFinite(origin.x) && Number.isFinite(origin.z) ? { x: origin.x, z: origin.z } : { x: 0, z: 0 };
+  if (nextOrigin.x !== prevOrigin.x || nextOrigin.z !== prevOrigin.z) {
+    const dx = nextOrigin.x - prevOrigin.x, dz = nextOrigin.z - prevOrigin.z;
+    for (const track of state.tracks.values()) { track.x -= dx; track.z -= dz; }
+    field.originX -= dx;
+    field.originZ -= dz;
+    controller.rebaseOrigin?.(-dx, -dz);
+  }
+  state.lastOrigin = nextOrigin;
   if (!(delta > 0)) return result; // paused: the water holds still
 
   const worldSize = controller.worldSize;

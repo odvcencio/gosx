@@ -347,13 +347,14 @@ function sceneTerrainUniforms(model: any, ranges: Float64Array, layerFlags: numb
     // before the boundary instead of a hair short of it.
     out[o] = morphStart; out[o + 1] = 1 / Math.max(1e-6, (end - morphStart) * 0.99);
   }
+  const heightOffset = sceneTerrainNumber(ir.heightOffset, 0);
   for (let i = 0; i < 4; i++) {
     const layer = layers[i] || layers[0] || {}, o = 64 + i * 16;
     const color = sceneTerrainColor(layer.color);
     const minSlope = sceneTerrainNumber(layer.minSlope, 0), maxSlope = sceneTerrainNumber(layer.maxSlope, 90);
     out.set([color[0], color[1], color[2], sceneTerrainNumber(layer.roughness, 0.9)], o);
     out.set([Math.max(0.01, sceneTerrainNumber(layer.scale, 4)), layerFlags[i] & 1 ? 1 : 0, layerFlags[i] & 2 ? 1 : 0, 0], o + 4);
-    out.set([sceneTerrainNumber(layer.minHeight, -1e6), sceneTerrainNumber(layer.maxHeight, 1e6), Math.max(1e-3, sceneTerrainNumber(layer.heightBlend, 2)), 0], o + 8);
+    out.set([sceneTerrainNumber(layer.minHeight, -1e6) + heightOffset, sceneTerrainNumber(layer.maxHeight, 1e6) + heightOffset, Math.max(1e-3, sceneTerrainNumber(layer.heightBlend, 2)), 0], o + 8);
     out.set([minSlope <= 0 ? -1e6 : minSlope, maxSlope >= 90 ? 1e6 : maxSlope, Math.max(1e-3, sceneTerrainNumber(layer.slopeBlend, 6)), 0], o + 12);
   }
   return out;

@@ -623,6 +623,10 @@ export function createFoliageController(device: object, config: Partial<FoliageC
     compute: { module: computeModule, entryPoint: "simulateFoliage" },
   });
   let terrain: FoliageTerrain | null = null;
+  let terrainHeights: Float32Array | null = null;
+  let terrainColumns = 0;
+  let terrainRows = 0;
+  let terrainUniformKey = "";
   let terrainBuffer = gpu.createBuffer({ label: `${label}-terrain-heights`, size: 16, usage: BUFFER_STORAGE | BUFFER_COPY_DST });
   let computeBindGroup: unknown = null;
   const renderPipelines = new Map<string, { pipeline: GPUPipelineLike; bound: unknown[]; bindGroup: unknown }>();
@@ -766,12 +770,30 @@ export function createFoliageController(device: object, config: Partial<FoliageC
     },
     setTerrain(next: FoliageTerrain | null): void {
       assertLive();
-      // A floating origin moves the terrain in place, so its place is read again every time.
-      const sameHeights = Boolean(terrain && next && next.heights === terrain.heights && next.columns === terrain.columns && next.rows === terrain.rows);
+      if (!next) {
+        if (terrain === null) return;
+        terrain = null;
+        terrainHeights = null;
+        terrainColumns = 0;
+        terrainRows = 0;
+        terrainUniformKey = "";
+        uniformData.fill(0, 52, 60);
+        return;
+      }
+      // A floating origin moves the terrain in place, so refresh uniforms without reallocating the storage buffer.
+      const uniformKey = [next.minX, next.minZ, next.sizeX, next.sizeZ, next.baseY, next.scale, next.columns, next.rows].join("|");
+      if (uniformKey !== terrainUniformKey) {
+        terrainUniformKey = uniformKey;
+        uniformData.set([next.minX, next.minZ, next.sizeX, next.sizeZ, next.baseY, next.scale, next.columns, next.rows], 52);
+      }
+      if (next.heights === terrainHeights && next.columns === terrainColumns && next.rows === terrainRows) {
+        terrain = next;
+        return;
+      }
       terrain = next;
-      if (!next) { uniformData.fill(0, 52, 60); return; }
-      uniformData.set([next.minX, next.minZ, next.sizeX, next.sizeZ, next.baseY, next.scale, next.columns, next.rows], 52);
-      if (sameHeights) return;
+      terrainHeights = next.heights;
+      terrainColumns = next.columns;
+      terrainRows = next.rows;
       terrainBuffer.destroy?.();
       terrainBuffer = gpu.createBuffer({ label: `${label}-terrain-heights`, size: Math.max(16, next.heights.byteLength), usage: BUFFER_STORAGE | BUFFER_COPY_DST });
       gpu.queue.writeBuffer(terrainBuffer, 0, next.heights);

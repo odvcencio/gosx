@@ -806,3 +806,115 @@ test("the world host runs until a turned-off setting has left nothing behind", (
   assert.equal(state._worldHosted, false);
   assert.deepEqual(removed, ["data-gosx-scene3d-floating-origin"]);
 });
+
+test("the world host rebases lodCenter arrays and objects without mutating records", () => {
+  const api = loadWorldHost();
+  const far = originFar;
+  const arrCenter = [far + 10, -2048, -far + 5];
+  const objCenter = { x: far + 20, y: -4096, z: -far + 8 };
+  const recArr = { id: "a", x: far + 10, y: -2048, z: -far + 5, lodCenter: arrCenter };
+  const recObj = { id: "b", x: far + 20, y: -4096, z: -far + 8, lodCenter: objCenter };
+  const placed = api.frame({}, rebasing, { x: far, y: -2048, z: -far }, { objects: [recArr, recObj as any] }, null);
+  if (!placed.origin) throw new Error("expected floating origin");
+  const dx = -placed.origin.x, dy = -placed.origin.y, dz = -placed.origin.z;
+
+  assert.deepEqual([...(placed.lists.objects[0].lodCenter as number[])], [arrCenter[0] + dx, arrCenter[1] + dy, arrCenter[2] + dz]);
+  assert.deepEqual({ ...placed.lists.objects[1].lodCenter }, { x: objCenter.x + dx, y: objCenter.y + dy, z: objCenter.z + dz });
+  assert.deepEqual(arrCenter, [far + 10, -2048, -far + 5], "source lodCenter array stays untouched");
+  assert.deepEqual(objCenter, { x: far + 20, y: -4096, z: -far + 8 }, "source lodCenter object stays untouched");
+});
+
+test("the world host shifts terrain, ocean, volumetric fog, and water-wake environment fields on all 3 axes", () => {
+  const api = loadWorldHost();
+  const farX = 4096, farY = -6144, farZ = 2048;
+  const env: any = {
+    floatingOrigin: { enabled: true },
+    selenaEffect: { center: { x: farX + 2, y: farY + 3, z: farZ + 4 } },
+    terrain: { sizeX: 512, sizeZ: 256, layers: [{ minHeight: -50, maxHeight: 120 }] },
+    ocean: {
+      level: 0,
+      bathymetry: { encoding: "linear", minX: farX - 256, maxX: farX + 256, minZ: farZ - 128, maxZ: farZ + 128, minHeight: -50, maxHeight: 20 },
+    },
+    volumetricFog: {
+      baseHeight: -50,
+      lights: [
+        { position: [farX + 10, farY + 5, farZ - 4], intensity: 2 },
+        { position: { x: 1, y: 2, z: 3 }, intensity: 1 },
+      ],
+    },
+    volumetrics: {
+      baseHeight: -80,
+      lights: [{ position: [farX, farY, farZ], intensity: 3 }],
+    },
+    waterWakes: {
+      enabled: true,
+      emitters: [
+        { x: farX + 12, z: farZ - 8, directionX: 1, speed: 5 },
+        { nodeId: "ship-1", x: 99, z: 88, speed: 4 },
+      ],
+    },
+  };
+  const placed = api.frame({}, env, { x: farX, y: farY, z: farZ }, {}, null);
+  if (!placed.origin) throw new Error("expected floating origin");
+  const dx = -placed.origin.x, dy = -placed.origin.y, dz = -placed.origin.z;
+  assert.ok(dx !== 0 && dy !== 0 && dz !== 0, "expected 3-axis rebase");
+
+  // Generic feature.center still works.
+  assert.deepEqual({ ...placed.environment.selenaEffect.center }, { x: farX + 2 + dx, y: farY + 3 + dy, z: farZ + 4 + dz });
+
+  // Terrain defaults minX/minZ to -size/2 and baseY to 0, and shifts layers once without adding heightOffset.
+  assert.deepEqual(
+    {
+      minX: placed.environment.terrain.minX,
+      minZ: placed.environment.terrain.minZ,
+      baseY: placed.environment.terrain.baseY,
+      layerMin: placed.environment.terrain.layers[0].minHeight,
+      layerMax: placed.environment.terrain.layers[0].maxHeight,
+    },
+    { minX: -256 + dx, minZ: -128 + dz, baseY: dy, layerMin: -50 + dy, layerMax: 120 + dy },
+  );
+  assert.equal("heightOffset" in placed.environment.terrain, false, "shiftTerrain must not double-shift layers via heightOffset");
+  assert.equal(env.terrain.layers[0].minHeight, -50, "caller terrain layers are untouched");
+  assert.equal("minX" in env.terrain, false, "caller terrain object is untouched");
+
+  // Ocean linear bathymetry.
+  assert.equal(placed.environment.ocean.level, dy);
+  assert.equal(placed.environment.ocean.bathymetry.minX, farX - 256 + dx);
+  assert.equal(placed.environment.ocean.bathymetry.maxX, farX + 256 + dx);
+  assert.equal(placed.environment.ocean.bathymetry.minZ, farZ - 128 + dz);
+  assert.equal(placed.environment.ocean.bathymetry.maxZ, farZ + 128 + dz);
+  assert.equal(placed.environment.ocean.bathymetry.minHeight, -50 + dy);
+  assert.equal(placed.environment.ocean.bathymetry.maxHeight, 20 + dy);
+  assert.equal(env.ocean.bathymetry.minHeight, -50, "caller ocean bathymetry is untouched");
+
+  // Volumetric fog & volumetrics.
+  for (const key of ["volumetricFog", "volumetrics"] as const) {
+    assert.equal(placed.environment[key].baseHeight, env[key].baseHeight + dy, key + ".baseHeight");
+    const p0 = env[key].lights[0].position;
+    assert.deepEqual([...placed.environment[key].lights[0].position], [p0[0] + dx, p0[1] + dy, p0[2] + dz], key + ".lights[0]");
+    assert.deepEqual(env[key].lights[0].position, p0, "caller light position is untouched");
+  }
+  assert.deepEqual({ ...placed.environment.volumetricFog.lights[1].position }, { x: 1, y: 2, z: 3 }, "non-array light position left alone");
+
+  // Water wakes: shift authored emitters only, not node-bound ones.
+  assert.equal(placed.environment.waterWakes.emitters[0].x, farX + 12 + dx);
+  assert.equal(placed.environment.waterWakes.emitters[0].z, farZ - 8 + dz);
+  assert.equal(placed.environment.waterWakes.emitters[1].x, 99);
+  assert.equal(placed.environment.waterWakes.emitters[1].z, 88);
+  assert.equal(env.waterWakes.emitters[0].x, farX + 12, "caller emitter is untouched");
+
+  // Ocean signed-sqrt bathymetry shifts heightOffset while preserving minHeight/maxHeight magnitude.
+  const sqrtEnv: any = {
+    floatingOrigin: { enabled: true },
+    ocean: {
+      level: 0,
+      bathymetry: { encoding: "signed-sqrt", minX: -100, maxX: 100, minZ: -100, maxZ: 100, minHeight: -120, maxHeight: 40 },
+    },
+  };
+  const sqrtPlaced = api.frame({}, sqrtEnv, { x: farX, y: farY, z: farZ }, {}, null);
+  if (!sqrtPlaced.origin) throw new Error("expected floating origin");
+  assert.equal(sqrtPlaced.environment.ocean.bathymetry.heightOffset, -sqrtPlaced.origin.y);
+  assert.equal(sqrtPlaced.environment.ocean.bathymetry.minHeight, -120);
+  assert.equal(sqrtPlaced.environment.ocean.bathymetry.maxHeight, 40);
+  assert.equal("heightOffset" in sqrtEnv.ocean.bathymetry, false);
+});

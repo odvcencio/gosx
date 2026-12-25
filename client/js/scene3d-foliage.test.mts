@@ -265,3 +265,29 @@ test("followCamera bridge centers trample on camera, rebases node poses, and shi
     delete globals.window.__gosx_scene3d_node_poses.distant;
   }
 });
+
+test("in-place terrain origin shifts refresh foliage uniforms without reallocating terrainBuffer", () => {
+  const h = harness();
+  const model: any = {
+    minX: -10, minZ: -10, sizeX: 20, sizeZ: 20, baseY: 0, scale: 5, columns: 2, rows: 2,
+    heights: new Float32Array([0, 0.2, 0.4, 0.6]),
+  };
+  const environment = { foliage: { enabled: true, bladeCount: 64, trampleEnabled: false }, terrain: { id: "ground", minX: -10, minZ: -10, baseY: 0, sizeX: 20, sizeZ: 20, heightScale: 5 } };
+  h.owner.terrainResources = { model };
+  h.frame(environment);
+  const initialBuffers = h.buffers.length;
+  assert.equal(uniforms(h)[52], -10);
+  assert.equal(uniforms(h)[53], -10);
+  assert.equal(uniforms(h)[56], 0);
+
+  environment.terrain = { ...environment.terrain, minX: -522, minZ: 1014, baseY: 256 };
+  model.minX = -522;
+  model.minZ = 1014;
+  model.baseY = 256;
+  h.frame(environment, { time: 1.05 });
+
+  assert.equal(h.buffers.length, initialBuffers, "terrainBuffer must not be reallocated on origin shift");
+  assert.equal(uniforms(h)[52], -522, "foliage terrain minX refreshed");
+  assert.equal(uniforms(h)[53], 1014, "foliage terrain minZ refreshed");
+  assert.equal(uniforms(h)[56], 256, "foliage terrain baseY refreshed");
+});

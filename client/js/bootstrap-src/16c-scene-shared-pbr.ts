@@ -229,7 +229,7 @@
     if (b && b.src) {
       out[20] = b.minX; out[21] = b.minZ; out[22] = b.maxX; out[23] = b.maxZ;
       if (b.encoding === "signed-sqrt") {
-        out[24] = 0; out[25] = Math.max(Math.abs(b.minHeight), Math.abs(b.maxHeight)); out[26] = 2;
+        out[24] = sceneNumber(b.heightOffset, 0); out[25] = Math.max(Math.abs(b.minHeight), Math.abs(b.maxHeight)); out[26] = 2;
       } else {
         out[24] = b.minHeight; out[25] = b.maxHeight; out[26] = 1;
       }

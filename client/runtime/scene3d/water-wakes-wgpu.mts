@@ -45,6 +45,8 @@ export interface WaterWakeWindow {
 export interface WaterWakeController {
   /** Emitter positions are relative to the window centre; origin is that centre. */
   step(encoder: object, dt: number, emitters?: readonly WaterWakeEmitter[], origin?: WaterWakeWindow): void;
+  /** Shifts the stored window centre when the caller rebases world coordinates. */
+  rebaseOrigin(dx: number, dz: number): void;
   causticsView(): unknown;
   /** rgba16float: height, dHeight/dx, dHeight/dz, foam. */
   surfaceView(): unknown;
@@ -477,6 +479,10 @@ export function createWaterWakeController(
   return {
     resolution,
     worldSize: settings.worldSize,
+    rebaseOrigin(dx: number, dz: number): void {
+      assertLive();
+      if (origin) origin = { x: origin.x + dx, z: origin.z + dz };
+    },
     step(encoder: object, dt: number, emitters: readonly WaterWakeEmitter[] = [], center: WaterWakeWindow = { x: 0, z: 0 }): void {
       assertLive();
       finiteRange(dt, "dt", 0);

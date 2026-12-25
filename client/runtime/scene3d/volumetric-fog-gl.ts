@@ -83,7 +83,7 @@ function sceneVolumetricFogUniforms(config: any, context: any, out: Float32Array
   out.set(atmosphere.subarray(0, 16), 0);
   out.set([camera.x || 0, camera.y || 0, camera.z || 0, 0], 16);
   out.set([near, far, num(config.depthDistribution || 2, 2, 0.5, 4), config.jitter === false ? 0 : 1], 20);
-  out.set([num(config.baseDensity || 0.015, 0.015, 0, 2), num(config.heightFalloff, 0.08, 0, 4), num(config.baseHeight, 0, -1e4, 1e4), num(config.extinctionScale || 1, 1, 0, 8)], 24);
+  out.set([num(config.baseDensity || 0.015, 0.015, 0, 2), num(config.heightFalloff, 0.08, 0, 4), num(config.baseHeight, 0, -1e6, 1e6), num(config.extinctionScale || 1, 1, 0, 8)], 24);
   out.set(triple(config.albedo, [0.85, 0.9, 0.98]), 28);
   out.set(triple(config.sunDirection || context.environment?.sky?.sunDirection, [0.42, 0.56, -0.71]), 32);
   const sunPower = num(config.sunIntensity || 2.5, 2.5, 0, 100) * num(config.godRaysIntensity || 1, 1, 0, 8);
