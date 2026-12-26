@@ -193,7 +193,8 @@
       const center = feature.center;
       if (center && typeof center === "object") patch({ center: moved(center, d) });
       if (key === "ocean") {
-        const fields: Item = { level: (Number.isFinite(feature.level) ? feature.level : 0) + d[1] };
+        // world is the ocean before the move, for what answers in world coordinates (SetProbe).
+        const fields: Item = { level: (Number.isFinite(feature.level) ? feature.level : 0) + d[1], world: feature };
         const b = feature.bathymetry;
         if (b && typeof b === "object") {
           const nextB: Item = Object.assign({}, b, {

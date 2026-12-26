@@ -879,6 +879,7 @@ test("the world host shifts terrain, ocean, volumetric fog, and water-wake envir
 
   // Ocean linear bathymetry.
   assert.equal(placed.environment.ocean.level, dy);
+  assert.equal(placed.environment.ocean.world, env.ocean, "the moved ocean names the caller's, for what answers in world coordinates");
   assert.equal(placed.environment.ocean.bathymetry.minX, farX - 256 + dx);
   assert.equal(placed.environment.ocean.bathymetry.maxX, farX + 256 + dx);
   assert.equal(placed.environment.ocean.bathymetry.minZ, farZ - 128 + dz);

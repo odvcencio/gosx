@@ -146,6 +146,13 @@ test('bathymetry signed-sqrt encoding applies finite heightOffset', () => {
   near(floor(0.75, 1), 1.0);
   near(floor(0, 2), -3.5);
 });
+test('probe answers in world heights while a floating origin moves the ocean', () => {
+  const host = new Float64Array(340), world = { level: 3, waveHeight: 0.9, waveLength: 20, choppiness: 0.5, speed: 1.2, surf: 0.25 };
+  const moved = { ...world, level: 3 - 512, world };
+  host[10] = 1; host[18] = 1250; host[19] = -40;
+  api.probe(host, moved, 2.5, 1, 'high');
+  near(host[146], api.sample(api.create(world, 'high', undefined, true), 1250, -40, 2.5).y, 1e-12);
+});
 test('probe evaluates Gerstner fallback for spectral oceans and create guards non-function floor', () => {
   const host = new Float64Array(340);
   host[10] = 1;

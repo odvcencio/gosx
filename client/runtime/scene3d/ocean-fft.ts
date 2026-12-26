@@ -177,6 +177,8 @@
   const HP = { COUNT: 10, SEQ: 11, GEN: 12, FLAGS: 13, N: 14, LAT: 15, AT: 16, TICK: 17, PTS: 18, OUT: 146, REQ: 338, ECHO: 339 }, F_VALID = 1, F_UNAVAILABLE = 4;
   const hostProbe: any = { arr: null, pending: null, ready: null, delivered: null, failed: "", reported: "", tick: 0 };
   let updateTick = 0; // counts ocean updates (one per frame the graph is asked to run), to tell this frame's probe from an older one
+  // Points and answers are in world coordinates, also while a floating origin moves the ocean that is drawn.
+  const worldLevel = function (ocean: any): number { return Number(ocean && (ocean.world || ocean).level) || 0; };
   function hostCount(): number { const a = hostProbe.arr; return a ? Math.max(0, Math.min(MAX_POINTS, Math.floor(a[HP.COUNT]) || 0)) : 0; }
   // unpack reads n records of (height, normal x, normal z, w) from a staging buffer's floats.
   function unpack(raw: Float32Array, n: number): any {
@@ -361,7 +363,7 @@
             return; // the pipeline is still being built; asks again next frame
           }
           if (!slot) { slot = { state: "free", buffer: device.createBuffer({ label: label + "probe-staging", size: MAX_POINTS * RECORD_BYTES, usage: MAP_READ | COPY_DST }) }; hg.slots.push(slot); }
-          const a = hostProbe.arr, wrapped = runner.exportParams(), f = hg.f32, level = Number(frame.ocean && frame.ocean.level) || 0, views: any[] = [];
+          const a = hostProbe.arr, wrapped = runner.exportParams(), f = hg.f32, level = worldLevel(frame.ocean), views: any[] = [];
           f.fill(0); new Uint32Array(f.buffer)[0] = n; f[1] = level;
           info.cascades.forEach(function (c: any, i: number) { f[4 + i * 4] = c.tile; f[5 + i * 4] = 1; waveOffset(f, 6 + i * 4, wrapped, c, i); });
           hg.ptsData.fill(0); for (let i = 0; i < n; i++) { hg.ptsData[i * 4] = a[HP.PTS + 2 * i]; hg.ptsData[i * 4 + 1] = a[HP.PTS + 2 * i + 1]; }
@@ -562,7 +564,7 @@
       if (!n || hostProbe.failed) return;
       const slot = pg.slots.find(function (x: any) { return x.state === "free"; }) || (pg.slots.length < RING ? null : undefined);
       if (slot === undefined) return; // all reads in flight
-      const saved = G.glState.save(gl), cascades = info.cascades, wrapped = runner.exportParams(), level = Number(frame.ocean && frame.ocean.level) || 0;
+      const saved = G.glState.save(gl), cascades = info.cascades, wrapped = runner.exportParams(), level = worldLevel(frame.ocean);
       try {
         if (!pg.program) {
           const shaders: any[] = [], compile = function (type: number, source: string): any { const sh = gl.createShader(type); shaders.push(sh); gl.shaderSource(sh, source); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error("probe-compile"); return sh; };
