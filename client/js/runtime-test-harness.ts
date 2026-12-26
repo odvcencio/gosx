@@ -41,6 +41,7 @@ const bootstrapFeatureTextLayoutSource: string = readBuilt("bootstrap-feature-te
 const bootstrapFeatureIslandsSource: string = readBuilt("bootstrap-feature-islands.js");
 const bootstrapFeatureVideoSource: string = readBuilt("bootstrap-feature-video.js");
 const bootstrapFeatureEnginesSource: string = readBuilt("bootstrap-feature-engines.js");
+const bootstrapFeatureEngineSurfacesSource: string = readBuilt("bootstrap-feature-engine-surfaces.js");
 const bootstrapFeatureHubsSource: string = readBuilt("bootstrap-feature-hubs.js");
 const bootstrapFeatureScene3DSource: string = readBuilt("bootstrap-feature-scene3d.js");
 const bootstrapFeatureScene3DCommandSource: string = readBuilt("bootstrap-feature-scene3d-command.js");
@@ -6702,7 +6703,7 @@ interface BoardRoutingOptions { flag?: boolean; webgpuUnavailable?: boolean; ren
 interface BoardFeature { runtimeReady(status: object): Promise<unknown>; disposePage(): void }
 
 // createCanvasBoardRoutingHarness loads runtime + scene3d + scene3d-webgpu +
-// engines into one context, wires a fake GPU device + 16z probe so the 16a
+// engine-surfaces into one context, wires a fake GPU device + 16z probe so the 16a
 // factory is live, fakes the four WASM canvas globals, installs manual RAF, and
 // returns handles to mount a canvas2d board and pump frames. The WASM
 // __gosx_render_canvas double returns a caller-supplied bundle JSON (so a test
@@ -6749,21 +6750,15 @@ async function createCanvasBoardRoutingHarness(options: BoardRoutingOptions = {}
     );
   }
 
-  // Register the engines feature factory (it calls __gosx_register_bootstrap_feature).
-  runScript(bootstrapFeatureEnginesSource, env.context, "bootstrap-feature-engines.js");
-  const enginesFactory = env.context.__gosx_bootstrap_features && env.context.__gosx_bootstrap_features.engines;
-  assert.equal(typeof enginesFactory, "function", "engines feature factory must be registered");
-
-  // The canvas2d/webgpu path uses none of the engine-mount api.* helpers, so a
-  // minimal stub API suffices to construct the feature (mountEngineSurface etc.
-  // are never reached in this flow). engineFactories is the one field read at
-  // construction time (assigned to a local), so provide an empty object.
-  const feature: BoardFeature = enginesFactory({
-    engineFactories: {},
-    sceneNumber: (v: unknown, d: number) => (typeof v === "number" ? v : d),
-    sceneBool: (v: unknown, d: boolean) => (typeof v === "boolean" ? v : d),
+  // Register the feature that mounts boards (it calls __gosx_register_bootstrap_feature).
+  runScript(bootstrapFeatureEngineSurfacesSource, env.context, "bootstrap-feature-engine-surfaces.js");
+  const surfacesFactory = env.context.__gosx_bootstrap_features && env.context.__gosx_bootstrap_features["engine-surfaces"];
+  assert.equal(typeof surfacesFactory, "function", "engine-surfaces feature factory must be registered");
+  const feature: BoardFeature = surfacesFactory({
+    engineFrame: (callback: FrameRequestCallback) => env.context.requestAnimationFrame(callback),
+    cancelEngineFrame: (handle: number) => env.context.cancelAnimationFrame(handle),
   });
-  assert.ok(feature && typeof feature.runtimeReady === "function", "engines feature must expose runtimeReady");
+  assert.ok(feature && typeof feature.runtimeReady === "function", "engine-surfaces feature must expose runtimeReady");
 
   // Fake the four WASM canvas globals. render returns the controllable bundle
   // JSON; tick/set_backend/dispose record calls.
@@ -7604,6 +7599,7 @@ const shared = module.exports = {
   bootstrapFeatureTextLayoutSource,
   bootstrapFeatureIslandsSource,
   bootstrapFeatureEnginesSource,
+  bootstrapFeatureEngineSurfacesSource,
   bootstrapFeatureHubsSource,
   bootstrapFeatureScene3DSource,
   bootstrapFeatureScene3DCommandSource,
@@ -7819,6 +7815,7 @@ declare module "./runtime-test-harness.ts" {
   export const FakeElement: Exports["FakeElement"];
   export type FakeElement = InstanceType<Exports["FakeElement"]>;
   export const appendManagedHead: Exports["appendManagedHead"];
+  export const bootstrapFeatureEngineSurfacesSource: Exports["bootstrapFeatureEngineSurfacesSource"];
   export const bootstrapFeatureEnginesSource: Exports["bootstrapFeatureEnginesSource"];
   export const bootstrapRuntimeSource: Exports["bootstrapRuntimeSource"];
   export const bootstrapSource: Exports["bootstrapSource"];

@@ -112,7 +112,7 @@
   // context so overlay layers with inset:0 cover the canvas.
   //
   // Host position: the canvas2d mount path (_ensureSurfaceCanvas in
-  // 26b-feature-engines-prefix.js) replaces a placeholder with a <canvas> in
+  // 26b3-feature-engine-surfaces.ts) replaces a placeholder with a <canvas> in
   // the same parent — it does NOT guarantee position:relative on the parent.
   // The marquee overlay uses canvas.offsetLeft/offsetTop relative to the
   // positioned ancestor, which could be any ancestor — not the direct parent.

@@ -369,6 +369,10 @@
   - Finding the islands of an app asks the Go tool once instead of once for each package.
   - Compressed copies of large assets are kept in the runtime cache and used again while the asset is the same. Text files are compressed in parallel.
   - The second `gosx dev` start of the documentation site takes 14 seconds instead of 77.
+- **Pages with a scene or an engine load less JavaScript (`client/js`, `island`):**
+  - The code of canvas boards and engine surfaces is a file of its own, `bootstrap-feature-engine-surfaces.js`. A page loads it only if it holds a board or a surface. Every other page with a scene or an engine downloads 5.8 KB less with Brotli.
+  - If you copy the runtime files into your site by hand, copy the new file too.
+  - If a visitor leaves a page while the first JavaScript files of that page still load, its engines and boards no longer start on the next page as well.
 - **`bootstrap.js` loads the open ocean on demand (`client/js`):**
   - It is 9 KB smaller (Brotli). An app that copies runtime files by hand needs `bootstrap-feature-scene3d-webgl-ocean.js` and `bootstrap-feature-scene3d-webgpu-ocean.js` beside it for scenes with `Environment.Ocean`.
 - **Faster releases (`.github/workflows`, `scripts`):**

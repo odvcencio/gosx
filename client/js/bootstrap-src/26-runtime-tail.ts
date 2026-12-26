@@ -365,6 +365,11 @@
     if (manifestNeedsTextLayoutFeature(names)) {
       names.push("textlayout");
     }
+    // The engines feature mounts boards and engine surfaces once the page has
+    // its runtime, and waits for their file then. This asks for it early.
+    if (names.includes("engines") && document.querySelector("[data-gosx-surface-kind],[data-gosx-engine-bytecode]")) {
+      ensureBootstrapFeature("engine-surfaces").catch(function() {});
+    }
     if (names.length === 0) {
       return Promise.resolve([]);
     }
@@ -414,8 +419,12 @@
       return;
     }
 
-    const manifest = pendingManifest;
-    await startFeatures(await pendingFeatureLoad, manifest, pendingEngineReuseIDs, pendingIsNavigationBootstrap);
+    // Every page has a load of its own, even if it has the manifest of the page
+    // before. A page that was left stops here, and the next one starts itself.
+    const manifest = pendingManifest, load = pendingFeatureLoad, features = await load;
+    if (load !== pendingFeatureLoad) return;
+    await startFeatures(features, manifest, pendingEngineReuseIDs, pendingIsNavigationBootstrap);
+    if (load !== pendingFeatureLoad) return;
     window.__gosx.ready = true;
     refreshGosxDocumentState("ready");
     document.dispatchEvent(new CustomEvent("gosx:ready"));
@@ -611,8 +620,9 @@
       return;
     }
 
-    await pendingFeatureLoad;
-    window.__gosx_runtime_ready();
+    const load = pendingFeatureLoad;
+    await load;
+    if (load === pendingFeatureLoad) window.__gosx_runtime_ready();
   }
 
   // --------------------------------------------------------------------------

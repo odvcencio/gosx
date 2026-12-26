@@ -108,13 +108,14 @@ test("a feature chunk with a script tag of its own is reported exactly if it doe
     const reported = plain.consoleLogs.error;
     if (!reported.length) continue;
     // A chunk may leave its factory in __gosx_bootstrap_features, but only a loader calls it.
+    // That of canvas boards also leaves their painter, which nothing calls then.
     const api = ({ context }: typeof env) => Object.keys(context).filter((key) => /^(__gosx_|goSX|OpenGame)/.test(key) && key !== "__gosx_bootstrap_features")
       .concat(Object.keys(context.__gosx), Object.keys(context.__gosx.motion));
-    const runs = api(env).some((key) => !api(plain).includes(key));
+    const runs = name !== "engine-surfaces" && api(env).some((key) => !api(plain).includes(key));
     if (!runs) idle.push(name);
     assert.deepEqual(env.consoleLogs.error, runs ? [] : reported, name);
   }
-  assert.deepEqual(idle, ["lit2d", "workbench", "hub-document"]);
+  assert.deepEqual(idle, ["lit2d", "engine-surfaces", "workbench", "hub-document"]);
 });
 
 test("a script tag whose chunk did nothing doesn't hide a missing feature", async () => {
