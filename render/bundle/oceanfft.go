@@ -178,7 +178,9 @@ type swell struct {
 	params   gpu.Buffer // a slot for each different block
 	surface  gpu.Buffer
 	sampler  gpu.Sampler
-	bound    gpu.BindGroup // group 1 of oceanWaves
+	shows    []gpu.BindGroupEntry // what a surface reads
+	bound    gpu.BindGroup        // group 1 of a surface, from shows
+	boundTo  *oceanSurface
 }
 
 // The slots of params: two for each cascade, then foam, assembly and the mip levels.
@@ -190,13 +192,24 @@ const (
 )
 
 // prepareSwell brings the waves to the time of the frame and writes what the shaders read.
-func (r *Renderer) prepareSwell(b *engine.RenderBundle, ocean *engine.RenderOcean, seconds float64) error {
+func (r *Renderer) prepareSwell(b *engine.RenderBundle, ocean *engine.RenderOcean, surface *oceanSurface, seconds float64) error {
 	s := &r.swell
-	if s.bound == nil {
+	if s.shows == nil {
 		if err := r.buildSwell(); err != nil {
 			r.destroySwell()
 			return err
 		}
+	}
+	if s.boundTo != surface {
+		if s.bound != nil {
+			s.bound.Destroy()
+		}
+		s.bound, s.boundTo = nil, nil
+		bound, err := r.device.CreateBindGroup(gpu.BindGroupDesc{Layout: surface.pipeline.GetBindGroupLayout(1), Entries: s.shows, Label: "bundle.ocean.waves.bindgroup"})
+		if err != nil {
+			return err
+		}
+		s.bound, s.boundTo = bound, surface
 	}
 	s.clock.advance(ocean, b.Camera.X, b.Camera.Z, seconds)
 	s.waiting = s.waiting || s.clock.changed
@@ -258,7 +271,7 @@ func (r *Renderer) writeSwell(ocean *engine.RenderOcean) {
 // and their inverse transform, the textures with their mip levels, and the foam.
 func (r *Renderer) recordSwell(enc gpu.CommandEncoder) {
 	s := &r.swell
-	if r.oceanDrawn != &r.oceanWaves {
+	if r.oceanDrawn == nil || !r.oceanDrawn.waves {
 		return
 	}
 	run := func(step swellStep) {
@@ -283,7 +296,7 @@ func (r *Renderer) recordSwell(enc gpu.CommandEncoder) {
 // keepSwell notes that the frame was submitted. A frame that fails, for example without a
 // surface to draw on, leaves its spectrum to the next one.
 func (r *Renderer) keepSwell() {
-	if r.oceanDrawn == &r.oceanWaves {
+	if r.oceanDrawn != nil && r.oceanDrawn.waves {
 		r.swell.waiting = false
 	}
 }
@@ -396,15 +409,15 @@ func (r *Renderer) buildSwell() error {
 			r.device.Queue().WriteBuffer(s.params, (mipSlot(n)+level-1)*swellSlot, block)
 		}
 	}
-	return r.bindSwell(displacements, slopes, foamTexture)
+	return r.showSwell(displacements, slopes, foamTexture)
 }
 
 func storage(binding int, buffer gpu.Buffer, size int) gpu.BindGroupEntry {
 	return gpu.BindGroupEntry{Binding: binding, Buffer: buffer, Size: size}
 }
 
-// bindSwell binds the simulation for the surface.
-func (r *Renderer) bindSwell(displacements, slopes [swellCascades]gpu.Texture, foam gpu.Texture) error {
+// showSwell lists what a surface reads of the simulation.
+func (r *Renderer) showSwell(displacements, slopes [swellCascades]gpu.Texture, foam gpu.Texture) error {
 	s := &r.swell
 	var err error
 	if s.sampler, err = r.device.CreateSampler(gpu.SamplerDesc{
@@ -422,8 +435,8 @@ func (r *Renderer) bindSwell(displacements, slopes [swellCascades]gpu.Texture, f
 		entries = append(entries, gpu.BindGroupEntry{Binding: 2 + i, TextureView: displacements[i].CreateView()},
 			gpu.BindGroupEntry{Binding: 6 + i, TextureView: slopes[i].CreateView()})
 	}
-	s.bound, err = r.device.CreateBindGroup(gpu.BindGroupDesc{Layout: r.oceanWaves.pipeline.GetBindGroupLayout(1), Entries: entries, Label: "bundle.ocean.waves.bindgroup"})
-	return err
+	s.shows = entries
+	return nil
 }
 
 // swellBuilder makes resources until the first error and keeps them for destroySwell.

@@ -24,8 +24,11 @@ function shaders(): Record<string, string> {
     vm.runInContext(transpileScene3DSource(file, fs.readFileSync(file, "utf8")), context, { filename: file });
   }
   const page = rendererSourceSet.readSceneRendererBackendSrc("webgpu");
-  const literal = /^const WGSL_SCENE_OCEAN = (\[[\s\S]*?^\]\.join\("\\n"\));$/m.exec(page);
-  assert.ok(literal, "the WebGPU renderer has no WGSL_SCENE_OCEAN");
+  const constant = (name: string): string => {
+    const literal = new RegExp(`^const ${name} = (\\[[\\s\\S]*?^\\]\\.join\\("\\\\n"\\));$`, "m").exec(page);
+    assert.ok(literal, `the WebGPU renderer has no ${name}`);
+    return vm.runInNewContext(literal[1]);
+  };
   const kernels = window.__gosx_scene3d_elio_ocean.kernels;
   return {
     "spectrum.wgsl": kernels.oceanSpectrum.wgsl,
@@ -35,7 +38,8 @@ function shaders(): Record<string, string> {
     "assemble.wgsl": kernels.oceanAssemble.wgsl,
     "mip.wgsl": kernels.oceanMip.wgsl,
     "foam.wgsl": kernels.oceanFoam.wgsl,
-    "surface.wgsl": window.__gosx_scene3d_ocean_fft_surface.wgsl(vm.runInNewContext(literal[1]), 1),
+    "surface.wgsl": window.__gosx_scene3d_ocean_fft_surface.wgsl(constant("WGSL_SCENE_OCEAN"), 1),
+    "reflect.wgsl": constant("WGSL_SCENE_OCEAN_REFLECT"),
   };
 }
 

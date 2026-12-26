@@ -161,6 +161,25 @@ var nativeColumn = map[capability.Feature]columnCase{
 			if same(renderProbe(t, windy), renderProbe(t, ir)) {
 				t.Error("a spectrum changes no pixel")
 			}
+			// The water reflects what is drawn before it, so not the glass of the probe scene.
+			wall, mirror := probeScene(), probeScene()
+			wall.Objects = []scene.ObjectIR{{ID: "wall", Kind: "box", Width: 2, Height: 2, Depth: 0.2, Color: "#ff0000"}}
+			wall.Environment.Ocean = &scene.Ocean{Level: -0.4}
+			mirror.Objects = wall.Objects
+			mirror.Environment.Ocean = &scene.Ocean{Level: -0.4, Reflections: &scene.OceanReflections{Mode: "ssr"}}
+			if same(renderProbe(t, mirror), renderProbe(t, wall)) {
+				t.Error("reflections change no pixel")
+			}
+			checkOcean := func(mode string, want bool) {
+				t.Helper()
+				ocean := scene.Ocean{Reflections: &scene.OceanReflections{Mode: mode}}
+				if got, found := environmentDiagnostic(scene.EnvironmentIR{Ocean: &ocean}); found != want || found && !strings.Contains(got.Message, "ocean.reflections.planar") {
+					t.Errorf("reflections %q are reported as %q", mode, got.Message)
+				}
+			}
+			checkOcean("ssr", false)
+			checkOcean("planar", true)
+			checkOcean("ssr+planar", true)
 		}},
 	capability.FeatureSkyEnvironment: {works: func(t *testing.T) {
 		ir := probeScene()

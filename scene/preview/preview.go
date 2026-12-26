@@ -726,6 +726,10 @@ func renderOcean(o *scene.Ocean) *engine.RenderOcean {
 		seabed := engine.RenderOceanBathymetry(*o.Bathymetry)
 		drawn.Bathymetry = &seabed
 	}
+	if o.Reflections != nil {
+		mirror := engine.RenderOceanReflections(*o.Reflections)
+		drawn.Reflections = &mirror
+	}
 	if s := o.Spectrum; s != nil {
 		waves := &engine.RenderOceanSpectrum{WindSpeed: s.WindSpeed, Fetch: s.Fetch, PeakEnhancement: s.PeakEnhancement, Spread: s.Spread,
 			Swell: s.Swell, SwellDirection: s.SwellDirection, Seed: s.Seed, FoamThreshold: o.GraphParams["foamThreshold"]}
