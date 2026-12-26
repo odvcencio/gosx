@@ -305,6 +305,19 @@ test("sampler: CPU swell waves are evaluated in the water frame at the graph's w
   assert.deepEqual(calls.pop(), [1, 2, 7], "after the graph is gone the query is plain again");
 });
 
+test("sampler: a boat rides the ordinary waves while no graph draws the spectrum", () => {
+  const s = standalone(), resources: OceanResources = {}, h = s.host();
+  const table = { data: [3] }, swell = { data: [3], table }, asked: object[] = [];
+  const query = { sample: (q: object, x: number, z: number) => { asked.push(q); return { x, y: 1, z }; } };
+  const ride = () => { s.api.sampler(query, swell, 42).sample(10, 20); return asked.pop(); };
+  assert.equal(ride(), table, "before the graph runs");
+  warm(s, resources, h, ocean(), { time: 100 });
+  frame(s, resources, h, ocean(), { time: 100.1 });
+  assert.equal(ride(), swell, "the spectrum is drawn");
+  frame(s, resources, h, { level: 0 });
+  assert.equal(ride(), table, "the graph is gone");
+});
+
 test("timing(): the WebGPU graph's compute time is reported separately, and absent without timestamp-query", async () => {
   const plain = standalone(), r1 = {}, h1 = plain.host();
   warm(plain, r1, h1, ocean());
