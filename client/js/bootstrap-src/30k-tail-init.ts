@@ -145,29 +145,38 @@
     return manifest.engines.some(engineUsesSharedRuntime);
   }
 
-  // The load that startKernelRuntime started last, and whether it still runs.
+  // The load that startKernelRuntime started last, its download, and whether it
+  // still runs.
   let kernelRuntime = null;
+  let kernelDownload;
   let kernelRuntimeStarts = false;
 
   // A "kernel" engine runs no program, but it can call helpers of the Go
   // runtime. Scene3D does for materials that move. It works without them as
   // well, and picks them up when they come. So the page doesn't wait.
   function startKernelRuntime(manifest) {
-    if (runtimeReady() || !manifest.runtime?.path || !manifest.engines?.some(entry => entry?.runtime === "kernel")) return;
+    // One that still runs from the page before serves this page as well.
+    if (kernelRuntimeStarts || runtimeReady() || !manifest.runtime?.path || !manifest.engines?.some(entry => entry?.runtime === "kernel")) return;
     // The loader of engine surfaces starts a runtime of its own on a page load, with these helpers.
     if (!pendingIsNavigationBootstrap && document.querySelector("[data-gosx-engine-bytecode]") && hasScript("/surface/runtime.js")) return;
     kernelRuntimeStarts = true;
-    kernelRuntime = gosxRuntime.loader.load(manifest.runtime, manifest)
+    kernelDownload = Object.assign(new AbortController(), { parts: 0 });
+    kernelRuntime = gosxRuntime.loader.load(manifest.runtime, manifest, kernelDownload)
       .catch(() => {}) // The loader reports the error.
       .then(() => { kernelRuntimeStarts = false; });
   }
 
   // Whether the page has the runtime that a manifest needs. The loader has one
   // load at a time, so a kernel runtime that is on its way comes first. It may
-  // lack features that this manifest needs, such as those for hubs.
+  // lack features that this manifest needs, such as those for hubs. A download
+  // that brings nothing for 20 seconds may never end: the page stops it and loads
+  // the runtime itself. A slow one goes on, because a new one would start over.
   async function hasRuntimeFor(manifest) {
-    const kernel = kernelRuntime;
+    const kernel = kernelRuntime, download = kernelDownload;
+    let parts = download?.parts;
+    const check = kernel && setInterval(() => { if (parts === (parts = download.parts)) download.abort(); }, 20000);
     await kernel;
+    clearInterval(check);
     return runtimeReady() && (!kernel || gosxRuntime.loader.supports(manifest.runtime.featureMask));
   }
 

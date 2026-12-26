@@ -1051,8 +1051,8 @@
     },
     {
       "path": "client/js/bootstrap-runtime.js",
-      "sha256": "98f449fe09143475f159f288ed5007b13bfd63ee38ed87f1757f5f8f7675bcd2",
-      "size": 203979,
+      "sha256": "4717c126dfa63e3c8c53876f0161116fca814798078a23de7a13c07461383357",
+      "size": 204197,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1066,8 +1066,8 @@
     },
     {
       "path": "client/js/bootstrap.js",
-      "sha256": "9c9185896ae89861d26834ff2630bfd1eb3716f96b7885806d8e1e069a7a4ee6",
-      "size": 2550582,
+      "sha256": "585c2b42cc22be666dcfd78e96b864ec969eccf442b57ab1cc6feb8760b50faf",
+      "size": 2550958,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1368,7 +1368,7 @@
     "client/js/bootstrap-src/30c2-tail-arcade-audio.ts": "6f505e645cdf0d94b153181b1df52f7782a58bb68f60877b5796b8fb5e32f06d",
     "client/js/bootstrap-src/30h-tail-capability-probe.ts": "d06287c7dec50bbefbd3cd4ec7ddbcd941ae5efff424d0a604e6db9994f956e9",
     "client/js/bootstrap-src/30j-tail-runtime-ready.ts": "5eb128d0bbd111abe099542a7e931b86f22101883a4f7defd50f7aee27a2fd0d",
-    "client/js/bootstrap-src/30k-tail-init.ts": "f1994d0e10057d6f41a4c34c9213bbd926dd4a083a17b8d02d4b27082f02d7ea",
+    "client/js/bootstrap-src/30k-tail-init.ts": "f7e8021e5e0bab49eff7186815ef0235028bf5af41f628e4abcce58cef9d3bb0",
     "client/js/bootstrap-src/deferred-engines-suffix.ts": "636628a0ed7b99c2a3c4588fca9009d6b5fa6cd4a3adfa22a1f2cac08ccbe0ee",
     "client/js/bootstrap-src/feature-registration-prefix.ts": "713363766d541cbdfd27b6b2d76ae04d038399666dd13c1d2207af595302ed34",
     "client/js/bootstrap-src/feature-registration-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
@@ -1793,7 +1793,7 @@
     "client/runtime/scene3d/xr-attach.ts": "8b0203a89cc9e55fc523d93f181bff812b6acdb24d223b9b8a34887bddc53789",
     "client/runtime/scene3d/xr-session.ts": "23ef6ae1cd4f10ab55a33d3417d91955f6fffc5e9cf1fb2008ec308dee63f823",
     "client/runtime/wasm/abi.ts": "99e2d2d22c4cf1c3e9b05c3fe42bc3ca707ca58e95a22a06f761054f70b32dfc",
-    "client/runtime/wasm/loader.ts": "f7ce4b17c366c03df56817cd702ec4625199802045dee4418c927c315c3bc695",
+    "client/runtime/wasm/loader.ts": "d753b45868a3ced2bd53acacc32b215c67b77e47e00d8b3bf7dcfe04631850c6",
     "client/runtime/wasm/mailbox.ts": "c421b65e68cf2da9a3e868fe9bfe88fb33c3975fe7143abe800208703840bd17"
   }
 }
