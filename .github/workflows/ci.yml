@@ -89,7 +89,7 @@ jobs:
             motion/ physics/ island/scene_preload.go dev/studio_ui/ \
             render/bundle/ cmd/buildbootstrap/ internal/runtimebundle/ scripts/scene3d-temporal-reference/
           emit_flag nested_mods netplay/ netplay/webrtc/ hub/webtransport/ editor/ build/ \
-            examples/native-webgpu/ render/gpu/native/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
+            examples/native-webgpu/ render/gpu/native/ desktop/nativegpu/ game/teamai/arbiterrules/ ':(glob)**/go.mod'
           emit_flag pr_gates scripts/provefix/ scripts/prtext/ \
             scripts/check-commits-build.sh scripts/check-commits-build-test.sh .github/scripts/
 
@@ -299,6 +299,13 @@ jobs:
         env:
           TINYGO_VERSION: 0.41.1
         run: scripts/install-ci-tinygo.sh
+      # It runs the changed tests, and those of desktop/nativegpu skip themselves
+      # without a Vulkan driver. Hosted runners have no graphics card.
+      - if: github.event_name == 'pull_request'
+        name: Install a software Vulkan driver and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers fonts-dejavu-core
       # The title and text are untrusted input: they stay in a file and are
       # never written into a `run:` line.
       - if: github.event_name == 'pull_request'
@@ -314,6 +321,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GOSX_E2E_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          GOSX_REQUIRE_GPU: '1'
         run: go run ./scripts/provefix -event "$RUNNER_TEMP/pull_request.json" -base "origin/$BASE_REF" -head "$HEAD_SHA"
 
   # go-tests: every root package except cmd/gosx, plus the editor, fuzz and
@@ -747,7 +755,18 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Hosted runners have no graphics card. Without a Vulkan driver, the drawing
+      # tests of desktop/nativegpu and render/gpu/native skip themselves.
+      # GOSX_REQUIRE_GPU makes those of desktop/nativegpu fail instead.
+      # Without the fonts, its font test skips itself in any case.
+      - name: Install a software Vulkan driver and fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers fonts-dejavu-core
+
       - name: Nested module tests
+        env:
+          GOSX_REQUIRE_GPU: '1'
         run: make test-nested-modules
 
       - name: Netplay WebRTC race tests

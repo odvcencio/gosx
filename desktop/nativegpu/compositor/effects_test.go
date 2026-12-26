@@ -19,7 +19,7 @@ func renderBoth(t *testing.T, frame displaylist.Frame, w, h int, scale float32) 
 	}
 	gpuComp, gerr := NewWGPU(Config{Width: w, Height: h, Scale: scale})
 	if gerr != nil {
-		t.Skipf("no hardware GPU available: %v", gerr)
+		skipWithoutGPU(t, gerr)
 	}
 	defer func() { _ = gpuComp.Close() }()
 	gpu, err = gpuComp.RenderToImage(frame)

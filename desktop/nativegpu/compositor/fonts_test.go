@@ -101,7 +101,7 @@ func TestRegisterFontMeasureAndRenderParity(t *testing.T) {
 
 	gpu, err := NewWGPU(Config{Width: 360, Height: 96, Scale: 1})
 	if err != nil {
-		t.Skipf("WGPU unavailable: %v", err)
+		skipWithoutGPU(t, err)
 	}
 	defer func() { _ = gpu.Close() }()
 	gpuImg, err := gpu.RenderToImage(frame)
