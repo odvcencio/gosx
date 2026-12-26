@@ -23,7 +23,7 @@ struct VSIn {
     @location(6) params: vec4<f32>,
     @location(7) clip_rect: vec4<f32>,
     @location(8) clip_radii: vec4<f32>,
-    @location(9) filter: vec4<f32>,
+    @location(9) filter_params: vec4<f32>,
 }
 
 struct VSOut {
@@ -37,7 +37,7 @@ struct VSOut {
     @location(6) params: vec4<f32>,
     @location(7) clip_rect: vec4<f32>,
     @location(8) clip_radii: vec4<f32>,
-    @location(9) filter: vec4<f32>,
+    @location(9) filter_params: vec4<f32>,
 }
 
 fn quad_corner(vid: u32) -> vec2<f32> {
@@ -68,7 +68,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, in: VSIn) -> VSOut {
     out.params = in.params;
     out.clip_rect = in.clip_rect;
     out.clip_radii = in.clip_radii;
-    out.filter = in.filter;
+    out.filter_params = in.filter_params;
     return out;
 }
 
@@ -144,7 +144,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     }
 
     let kind = in.params.x;
-    let fblur = max(in.filter.x, 0.0);
+    let fblur = max(in.filter_params.x, 0.0);
 
     // Kind 3: inset rounded box shadow
     // geom = outer (cx, cy, hw, hh), radii = outer radii
@@ -167,7 +167,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         if (cov <= 0.001) {
             discard;
         }
-        let rgb = apply_color_filter(in.fill_from.rgb, in.filter);
+        let rgb = apply_color_filter(in.fill_from.rgb, in.filter_params);
         return vec4<f32>(rgb, in.fill_from.a * cov);
     }
 
@@ -181,7 +181,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         if (cov <= 0.001) {
             discard;
         }
-        let rgb = apply_color_filter(in.fill_from.rgb, in.filter);
+        let rgb = apply_color_filter(in.fill_from.rgb, in.filter_params);
         return vec4<f32>(rgb, in.fill_from.a * cov);
     }
 
@@ -197,7 +197,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         if (cov <= 0.001) {
             discard;
         }
-        let rgb = apply_color_filter(in.fill_from.rgb, in.filter);
+        let rgb = apply_color_filter(in.fill_from.rgb, in.filter_params);
         return vec4<f32>(rgb, in.fill_from.a * cov);
     }
 
@@ -238,7 +238,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if (final_a <= 0.001) {
         discard;
     }
-    let rgb = apply_color_filter(out_col.rgb, in.filter);
+    let rgb = apply_color_filter(out_col.rgb, in.filter_params);
     return vec4<f32>(rgb, final_a);
 }
 `
@@ -267,7 +267,7 @@ struct VSIn {
     @location(3) clip_rect: vec4<f32>,
     @location(4) clip_radii: vec4<f32>,
     @location(5) opacity: f32,
-    @location(6) filter: vec4<f32>,
+    @location(6) filter_params: vec4<f32>,
 }
 
 struct VSOut {
@@ -279,7 +279,7 @@ struct VSOut {
     @location(4) clip_rect: vec4<f32>,
     @location(5) clip_radii: vec4<f32>,
     @location(6) opacity: f32,
-    @location(7) filter: vec4<f32>,
+    @location(7) filter_params: vec4<f32>,
 }
 
 fn quad_corner(vid: u32) -> vec2<f32> {
@@ -308,7 +308,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, in: VSIn) -> VSOut {
     out.clip_rect = in.clip_rect;
     out.clip_radii = in.clip_radii;
     out.opacity = in.opacity;
-    out.filter = in.filter;
+    out.filter_params = in.filter_params;
     return out;
 }
 
@@ -387,12 +387,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if (mask <= 0.001) {
         discard;
     }
-    let tex_col = sample_image_filtered(in.uv, max(in.filter.x, 0.0));
+    let tex_col = sample_image_filtered(in.uv, max(in.filter_params.x, 0.0));
     let a = tex_col.a * mask;
     if (a <= 0.001) {
         discard;
     }
-    let rgb = apply_color_filter(tex_col.rgb, in.filter);
+    let rgb = apply_color_filter(tex_col.rgb, in.filter_params);
     return vec4<f32>(rgb, a);
 }
 `
@@ -422,7 +422,7 @@ struct VSIn {
     @location(3) clip_rect: vec4<f32>,
     @location(4) clip_radii: vec4<f32>,
     @location(5) shear: f32,
-    @location(6) filter: vec4<f32>,
+    @location(6) filter_params: vec4<f32>,
 }
 
 struct VSOut {
@@ -432,7 +432,7 @@ struct VSOut {
     @location(2) color: vec4<f32>,
     @location(3) clip_rect: vec4<f32>,
     @location(4) clip_radii: vec4<f32>,
-    @location(5) filter: vec4<f32>,
+    @location(5) filter_params: vec4<f32>,
 }
 
 fn quad_corner(vid: u32) -> vec2<f32> {
@@ -460,7 +460,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, in: VSIn) -> VSOut {
     out.color = in.color;
     out.clip_rect = in.clip_rect;
     out.clip_radii = in.clip_radii;
-    out.filter = in.filter;
+    out.filter_params = in.filter_params;
     return out;
 }
 
@@ -504,7 +504,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         cm = clamp(0.5 - cd, 0.0, 1.0);
     }
     var cov = textureSample(glyph_tex, glyph_samp, in.uv).r;
-    let blur_px = max(in.filter.x, 0.0);
+    let blur_px = max(in.filter_params.x, 0.0);
     if (blur_px > 0.5) {
         let dims = max(vec2<f32>(textureDimensions(glyph_tex)), vec2<f32>(1.0));
         let sigma = max(blur_px * 0.5, 0.5);
@@ -528,7 +528,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if (a <= 0.001) {
         discard;
     }
-    let rgb = apply_color_filter(in.color.rgb, in.filter);
+    let rgb = apply_color_filter(in.color.rgb, in.filter_params);
     return vec4<f32>(rgb, a);
 }
 `
