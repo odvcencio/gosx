@@ -295,13 +295,13 @@
     // Submit the two measured cold-start programs on the final canvas/context
     // while the initial GLB hydration above continues. Do this before attaching
     // mount layers so a superseded factory has only private state to release.
-    const initialShaderPreparation = sceneWorkerRoute.ownsCanvas ? null : await prepareSceneInitialWebGLRenderer(
+    const initialShaderPreparation = sceneWorkerRoute.ownsCanvas ? null : (await sceneYieldForPosterPaint(mount, props, capability), scene3DFactoryOwned() ? await prepareSceneInitialWebGLRenderer(
       canvas,
       props,
       capability,
       sceneState,
       scene3DFactoryOwned,
-    );
+    ) : null);
     if (!scene3DFactoryOwned()) {
       discardSceneInitialWebGLRenderer(initialShaderPreparation);
       invalidateSceneModelHydration(sceneState);
