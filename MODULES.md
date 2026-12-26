@@ -14,6 +14,10 @@ This repository contains independently versioned Go modules:
 - `m31labs.dev/gosx/render/gpu/native`: the desktop GPU device (Direct3D 12,
   Vulkan and Metal) and a plain window to draw in. It keeps the GoGPU
   libraries out of the core module.
+- `m31labs.dev/gosx/desktop/nativegpu`: the zero-WebView, `CGO_ENABLED=0`
+  native desktop UI stack (`displaylist`, `input`, `window`, 2D/text
+  `compositor` with WOFF1/WOFF2 & GPU effects, and `app.Run`). It keeps the
+  GoGPU, goffi, and Brotli desktop UI dependencies out of the core module.
 - `build/` holds a `go.mod` that is a boundary marker, not an application
   module. It keeps generated build output out of `go test ./...` and
   `go list ./...` patterns. Keep it.
@@ -77,6 +81,7 @@ and `physics` with `GOOS=js GOARCH=wasm`.
 | `m31labs.dev/gosx/hub/webtransport` | [`hub/webtransport/`](hub/webtransport/go.mod) | WebTransport session abstraction (`Transport`, `Datagram`, `Stream`, `Dialer`, `Acceptor`) with automatic `FallbackWebSocket` multiplexing (`gorilla/websocket` + Go stdlib). |
 | `m31labs.dev/gosx/game/teamai/arbiterrules` | [`game/teamai/arbiterrules/`](game/teamai/arbiterrules/go.mod) | Build-time compiler for `.arb` team AI rules (`m31labs.dev/arbiter`, `protobuf`, `toml`). |
 | `m31labs.dev/gosx/render/gpu/native` | [`render/gpu/native/`](render/gpu/native/go.mod) | `render/gpu` device for desktop windows (`gogpu/wgpu`, `gogpu/naga`, `go-webgpu/goffi`). |
+| `m31labs.dev/gosx/desktop/nativegpu` | [`desktop/nativegpu/`](desktop/nativegpu/go.mod) | Zero-WebView `CGO_ENABLED=0` native desktop UI stack (`displaylist`, `input`, `window`, `compositor`, `app`; `gogpu/wgpu`, `go-webgpu/goffi`, `brotli`). |
 
 > [!NOTE]
 > [`build/go.mod`](build/go.mod) is a boundary marker rather than an
