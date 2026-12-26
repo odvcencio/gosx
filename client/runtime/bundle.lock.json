@@ -1019,16 +1019,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-workbench.js",
-      "sha256": "3ede9dd79d8b89e57925e89bd986b9ce19ce71b975f87d923a5e595f97622570",
-      "size": 13421,
+      "sha256": "ef24e96b00a7222bb3f6ff1cd0c12fd4600c984ddc371af4d03110fea44aafde",
+      "size": 13912,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-workbench.js.map",
-      "sha256": "53f69fda593e810ead27a0c53c754d6c67c643ec1757913d79d7f1ed2e6f11b1",
-      "size": 45815,
+      "sha256": "d5f590a2e2593ca39eeb007929fb9dcf46e38b702bf630559d44d880624fdcb8",
+      "size": 47671,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1409,7 +1409,7 @@
     "client/runtime/host/request.ts": "55bfceba890e81bd4be5f6baa3070525113a29faca76ff1d83c45f2bbc1cfe41",
     "client/runtime/host/stream.ts": "59929264560224d090654e53151e680dfd4146e053e58d2cedba31b53bab0c91",
     "client/runtime/host/stripe-bridge.ts": "5ece13f9bbfb03f15068b781f60fd066c95e810fcb7be65ff31a25e8e17da2c5",
-    "client/runtime/host/workbench.ts": "afe0b906d421447c7bb7f6bcb6401cc204b7b7be0ccf403fd2cbe320ad25939e",
+    "client/runtime/host/workbench.ts": "dc91ed8bd08a02c34a95d305e0c140ae37863373470a99b287aa29945a27ba2d",
     "client/runtime/lit2d/config.ts": "9adafc2f24852d553bc93f84169eb75efbfceafd1bca7970aa6f21717c8e352c",
     "client/runtime/lit2d/frame.ts": "9c69b38679e25ee48a11be2faef168e014981d8cc8d0ccc70dbc20de9549588a",
     "client/runtime/lit2d/gpu.ts": "2f4c40cc5f0d0cfed7e2099e9ff916bf04575cd372013d6485f7e1b478a4e528",

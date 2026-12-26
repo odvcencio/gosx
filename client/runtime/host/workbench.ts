@@ -342,6 +342,11 @@
     }
     function tabPanel(container: any, tab: any) {
       const id = tab.getAttribute("data-gosx-tab-panel");
+      if (!id) return;
+      // The document's index handles the common case without walking every
+      // panel. Keep the scoped fallback for duplicate IDs in nested tab sets.
+      const direct = document.getElementById(id);
+      if (direct?.closest("[data-gosx-tabs]") === container) return direct;
       return Array.from(container.querySelectorAll("[id]")).find((panel: any) => panel.id === id && panel.closest("[data-gosx-tabs]") === container);
     }
     function selectTab(container: any, tab: any, focus: any, publish: any = true) {
@@ -412,6 +417,20 @@
         if (value) setAttr(el, "open", ""); else el.removeAttribute("open");
       });
     }
+    // A text change or a syntax span is not a new set of controls. Inspect
+    // only changed subtrees, including detached controls we need to release.
+    // A panel can have just an id, and a tab list can be a plain nav.
+    const layoutSelector = "nav,[id],[data-gosx-tab],[data-gosx-tabs],[data-gosx-bind-style],[data-gosx-drag],[data-gosx-collapsible],[data-gosx-command]";
+    function touchesLayout(nodes: NodeList | undefined) {
+      if (!nodes) return false;
+      for (let i = 0; i < nodes.length; i++) {
+        if (nodes[i].nodeType !== 1) continue;
+        const el = nodes[i] as Element;
+        if (bindings.has(el) || el.matches(layoutSelector) ||
+            (el.firstElementChild && el.querySelector(layoutSelector))) return true;
+      }
+      return false;
+    }
     function refreshLayout() {
       for (const [el, state] of bindings) if (!connected(el)) releaseBinding(el, state);
       bindStyleBinds(document as Document | any);
@@ -444,8 +463,10 @@
         refreshLayout();
         let queued = false;
         const owner = generation;
-        const observer = new MutationObserver(() => {
-          if (queued) return;
+        const observer = new MutationObserver(records => {
+          if (queued || !records.some(record =>
+            (!record.addedNodes && !record.removedNodes) ||
+            touchesLayout(record.addedNodes) || touchesLayout(record.removedNodes))) return;
           queued = true;
           queueMicrotask(() => { queued = false; if (owner === generation) refreshLayout(); });
         });

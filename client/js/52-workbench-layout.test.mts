@@ -197,6 +197,59 @@ export function tabs(names = ["arrange", "session"]) {
   return { root, nav, links, panels };
 }
 
+test("typing and syntax coloring leave unrelated workbench tabs alone", async () => {
+  const t = tabs(), code = new FakeElement("code", null);
+  const env = bootWorkbench({ elements: [t.root, code] }); await flushAsyncWork();
+  const observer = env.mutationObservers.findLast(o => o.options.some(x => x.target === env.document.body && x.options.childList));
+  assert.ok(observer, "page observer");
+  const query = t.root.querySelectorAll.bind(t.root);
+  let scans = 0;
+  t.root.querySelectorAll = selector => { scans++; return query(selector); };
+  const span = new FakeElement("span", null);
+  span.setAttribute("class", "syntax-keyword");
+  span.textContent = "draft";
+  code.appendChild(span);
+  const added = {type: "childList", target: code, addedNodes: [span], removedNodes: []};
+  observer.trigger([added]); await flushAsyncWork();
+  const text = env.document.createTextNode("draft");
+  span.remove(); code.appendChild(text);
+  const edited = {type: "childList", target: code, addedNodes: [text], removedNodes: [span]};
+  observer.trigger([edited]); await flushAsyncWork();
+  assert.equal(scans, 0, "plain editor content triggered a page refresh");
+
+  // A late panel may carry only the id named by an existing tab.
+  const panel = t.panels[1], next = new FakeElement("section", null);
+  panel.remove(); next.id = panel.id; t.root.appendChild(next);
+  const swapped = {type: "childList", target: t.root, addedNodes: [next], removedNodes: [panel]};
+  observer.trigger([swapped]); await flushAsyncWork();
+  assert.equal(next.getAttribute("aria-labelledby"), t.links[1].id);
+  assert.equal(next.hidden, true);
+
+  const subscriptions = () => [...env.context.__gosx.sharedSignals.subscribers.values()].reduce((n, callbacks) => n + callbacks.size, 0);
+  const baseline = subscriptions();
+  const box = new FakeElement("div", null), bound = styled();
+  bound.setAttribute("data-gosx-bind-style", "--width:$layout.width:px");
+  box.appendChild(bound); code.appendChild(box);
+  const inserted = {type: "childList", target: code, addedNodes: [box], removedNodes: []};
+  observer.trigger([inserted]); await flushAsyncWork();
+  env.context.__gosx.workbench.debug.setSignal("$layout.width", 300);
+  assert.equal(bound.properties.get("--width"), "300px");
+  box.remove(); observer.trigger([{type: "childList", target: code, removedNodes: [box]}]); await flushAsyncWork();
+  assert.equal(subscriptions(), baseline);
+});
+
+test("switching tabs does not enumerate every id under a populated panel", async () => {
+  const t = tabs();
+  const env = bootWorkbench({ elements: [t.root] }); await flushAsyncWork();
+  const query = t.root.querySelectorAll.bind(t.root);
+  let scans = 0;
+  t.root.querySelectorAll = selector => { if (selector === "[id]") scans++; return query(selector); };
+  env.context.__gosx.workbench.debug.setSignal("$view", "session");
+  assert.equal(t.panels[0].hidden, true);
+  assert.equal(t.panels[1].hidden, false);
+  assert.equal(scans, 0);
+});
+
 test("tabs without workbench retain server links and selected panel", async () => {
   const t = tabs(), env = bootWorkbench({ elements: [t.root], manifest: { features: [] } }); await flushAsyncWork();
   assert.equal(t.nav.getAttribute("role"), null); assert.equal(t.links[0].getAttribute("role"), null);
