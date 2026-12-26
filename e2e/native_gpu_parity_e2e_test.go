@@ -334,6 +334,21 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	sea.Environment.Sky, moonSea.Environment.Sky = cloudy.Environment.Sky, &moonSky
 	sea.Environment.Ocean = &scene.Ocean{Level: -0.6, WindDirection: 30}
 	moonSea.Environment.Ocean = &scene.Ocean{Level: -0.6, WaveHeight: 2, WaveLength: 9, Choppiness: 1, Foam: 1}
+	heights, err := scene.HeightmapFromFunc(65, 65, func(u, v float64) float64 {
+		return 0.62 * math.Exp(-((u-0.5)*(u-0.5)+(v-0.42)*(v-0.42))*14)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seabed, err := scene.BakeShoreline(&scene.Terrain{Width: 60, HeightScale: 8, Position: scene.Vector3{Y: -4}, Heightmap: heights}, -0.6, scene.OceanShoreline{Distance: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shore := base
+	shore.Camera = scene.PerspectiveCamera{Position: scene.Vector3{Y: 7, Z: 16}, Rotation: scene.Euler{X: -0.35}, FOV: 55, Near: 0.1, Far: 5000}
+	shore.Environment.Sky = &scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0.3, 0.6, -0.7)}
+	shore.Environment.Ocean = &scene.Ocean{Level: -0.6, WindDirection: 30, WaveHeight: 0.4, Clarity: 6, Bathymetry: seabed}
+	shore.Graph = scene.NewGraph(light, scene.Mesh{ID: "ground", Geometry: scene.BoxGeometry{Width: 60, Height: 0.1, Depth: 60}, Position: scene.Vec3(0, -2.2, 0), Material: material})
 	panels := base
 	panels.Graph = reflected.Graph
 	panels.Graph.Nodes = append(slices.Clone(panels.Graph.Nodes),
@@ -557,7 +572,7 @@ func nativeGPUFixtures(t *testing.T) []nativeGPUFixture {
 	}
 	flatHall.Graph = scene.NewGraph(nodes...)
 
-	return []nativeGPUFixture{{"hall", hallNear}, {"swarm", hall}, {"flathall", flatHall}, {"windy", windy}, {"rooms", rooms}, {"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"cloudy", cloudy}, {"sea", sea}, {"moonsea", moonSea}, {"moonlit", moonlit}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
+	return []nativeGPUFixture{{"hall", hallNear}, {"swarm", hall}, {"flathall", flatHall}, {"windy", windy}, {"rooms", rooms}, {"waxen", waxen}, {"leaves", leaves}, {"painted", painted}, {"blinding", blinding}, {"layered", layered}, {"mapped", mapped}, {"overlays", overlays}, {"corners", corners}, {"graded", graded}, {"polished", polished}, {"moving", moving}, {"settled", settled}, {"strokes", strokes}, {"daylight", daylight}, {"flags", flags}, {"dust", dust}, {"lamps", lamps}, {"shapes", shapes}, {"night", night}, {"cloudy", cloudy}, {"sea", sea}, {"moonsea", moonSea}, {"shore", shore}, {"moonlit", moonlit}, {"panels", panels}, {"gradient", gradient}, {"backdrop", backdrop}, {"textured", textured}, {"reflected", reflected}, {"baked", baked}, {"probes", probes}, {"surfaces", surfaces}, {"looks", looks}, {"fog", fog}, {"tinted", tinted}, {"lit", lit}, {"shadowed", shadowed}, {"instanced", instanced}, {"orthographic", orthographic}}
 }
 
 // nativeGPUPaintedModel writes a square whose corners differ in color and opacity.

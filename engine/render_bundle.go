@@ -170,7 +170,7 @@ type RenderEnvironment struct {
 	IBL RenderIBL `json:"ibl,omitzero"`
 	// Sky replaces the background color.
 	Sky *RenderSky `json:"sky,omitempty"`
-	// Ocean draws an open sea.
+	// Ocean draws a sea.
 	Ocean *RenderOcean `json:"ocean,omitempty"`
 	// Subsurface spreads the light under materials with a Subsurface strength.
 	Subsurface *RenderSubsurface `json:"subsurface,omitempty"`
@@ -263,7 +263,7 @@ type RenderSky struct {
 	Clouds *RenderSkyClouds `json:"clouds,omitempty"`
 }
 
-// RenderOcean draws an open sea to the horizon. The fields, their units and their
+// RenderOcean draws a sea to the horizon. The fields, their units and their
 // defaults are those of scene.Ocean.
 type RenderOcean struct {
 	Level         float64 `json:"level,omitempty"`
@@ -279,7 +279,26 @@ type RenderOcean struct {
 	Clarity       float64 `json:"clarity,omitempty"`
 	Roughness     float64 `json:"roughness,omitempty"`
 	Foam          float64 `json:"foam,omitempty"`
+	Surf          float64 `json:"surf,omitempty"`
 	Extent        float64 `json:"extent,omitempty"`
+	// Bathymetry is the seabed. Without one the sea is deep everywhere.
+	Bathymetry *RenderOceanBathymetry `json:"bathymetry,omitempty"`
+}
+
+// RenderOceanBathymetry is an image of the seabed and the shore. The fields are those
+// of scene.OceanBathymetry.
+type RenderOceanBathymetry struct {
+	Src            string  `json:"src"`
+	MinX           float64 `json:"minX,omitempty"`
+	MinZ           float64 `json:"minZ,omitempty"`
+	MaxX           float64 `json:"maxX,omitempty"`
+	MaxZ           float64 `json:"maxZ,omitempty"`
+	MinHeight      float64 `json:"minHeight,omitempty"`
+	MaxHeight      float64 `json:"maxHeight,omitempty"`
+	Encoding       string  `json:"encoding,omitempty"`
+	ShoreDistance  float64 `json:"shoreDistance,omitempty"`
+	ShoreFoam      float64 `json:"shoreFoam,omitempty"`
+	ShoreTurbidity float64 `json:"shoreTurbidity,omitempty"`
 }
 
 // RenderSkyClouds draws a layer of clouds in a physical sky. The fields, their units
