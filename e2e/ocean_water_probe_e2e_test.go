@@ -186,7 +186,7 @@ func TestWaterProbeOnTheGPU(t *testing.T) {
           if (!a.length || !b.length) throw new Error("no displacement texture labelled dispTex" + i + " (see labels)");
           d = await fetchGPU(a[a.length - 1], c.n); sl = await fetchGPU(b[b.length - 1], c.n);
         }
-        cas.push({ tile: c.tile, n: c.n, d: d, s: sl, om: [w[2] - Math.floor(w[2] / c.tile) * c.tile, w[3] - Math.floor(w[3] / c.tile) * c.tile] });
+        cas.push({ tile: c.tile, n: c.n, d: d, s: sl, om: [2, 3].map((k) => w[k] - Math.floor(w[k] / c.tile) * c.tile - c.tile / c.n / 2) }); // texel j holds the water at j * tile / n
       }
       const bil = (d, n, u, v) => {
         const x = u * n - 0.5, y = v * n - 0.5, x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0, r = [0, 0, 0, 0];

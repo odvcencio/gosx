@@ -29,7 +29,7 @@
 
   // u_sp[i] = (tile size m, band centre rad/m, texels, enabled) for cascade i; u_sp[4] = (foam uv scale, persistent foam on,
   // J threshold, gain); u_sp[5] = (crest amplitude m, foam water offset x, foam water offset z, persistent radius m); u_sp[6 + i].xy = the
-  // water offset wrapped by cascade i's tile (the graph's waterMod<c> parameters).
+  // water offset wrapped by cascade i's tile less half a texel (waveOffset in ocean-fft.ts).
   // u_sp[4].y is the foam lambda over the authored lambda, as in the WGSL variant.
   function declarations(): string {
     let s = "uniform vec4 u_sp[12];\n";
