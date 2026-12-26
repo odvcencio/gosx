@@ -256,11 +256,16 @@ func (s *Skeleton) Lengthen(m *Mesh, joint string, scale, anchor float64, rigid 
 	delta := bone.Scale(scale - 1)
 	below := map[int]bool{}
 	for i := range s.Joints {
-		for k := i; k >= 0; k = s.Joints[k].Parent {
+		for k := i; k >= 0; {
 			if k == child {
 				below[i] = true
 				break
 			}
+			if source, follower := s.rotationFollowers[k]; follower {
+				k = source
+				continue
+			}
+			k = s.Joints[k].Parent
 		}
 	}
 	isRigid := make([]bool, len(m.P))
@@ -273,6 +278,9 @@ func (s *Skeleton) Lengthen(m *Mesh, joint string, scale, anchor float64, rigid 
 	}
 	for i, p := range m.P {
 		owner := m.Skin[i].Joint[0]
+		if source, follower := s.rotationFollowers[owner]; follower {
+			owner = source
+		}
 		switch {
 		case below[owner]:
 			m.P[i] = p.Add(delta)

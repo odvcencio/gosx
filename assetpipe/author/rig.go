@@ -1,7 +1,9 @@
 package author
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 
 	"m31labs.dev/gosx/assetpipe/gltfedit"
@@ -18,6 +20,8 @@ type Rig struct {
 	Skin    []Influence
 	Tri     [][3]int
 	Clips   []RigClip
+
+	rotationSource []int // source joint for each rotation follower, or -1
 }
 
 // TRSKey is a local transform.
@@ -116,7 +120,11 @@ func (r *Rig) World(local []TRSKey) []Mat4 {
 		if done[i] {
 			return
 		}
-		m := local[i].Matrix()
+		k := local[i]
+		if source := r.RotationSource(i); source >= 0 && source < len(local) && source != i {
+			k.R = Nlerp(Identity, local[source].R, .5)
+		}
+		m := k.Matrix()
 		if p := r.Parent[i]; p >= 0 {
 			visit(p)
 			m = out[p].Mul(m)
@@ -151,6 +159,14 @@ func (r *Rig) Joint(name string) int {
 		}
 	}
 	return -1
+}
+
+// RotationSource returns a joint's mapped rotation source, or -1 when it has none.
+func (r *Rig) RotationSource(joint int) int {
+	if r == nil || joint < 0 || joint >= len(r.rotationSource) {
+		return -1
+	}
+	return r.rotationSource[joint]
 }
 
 // ReadRig reads the first skinned primitive of a document, its skin and
@@ -237,6 +253,70 @@ func ReadRig(d *gltfedit.Document) (*Rig, error) {
 	for i, n := range d.Nodes {
 		for _, c := range n.Children {
 			parentOf[c] = i
+		}
+	}
+	// Parse node IDs separately so malformed metadata never makes rig reading fail.
+	var rotationSourceNode []int
+	for i := range d.Nodes {
+		var extras map[string]any
+		if len(d.Nodes[i].Extras) == 0 || json.Unmarshal(d.Nodes[i].Extras, &extras) != nil {
+			continue
+		}
+		source, ok := extras["gosxRotationSource"].(float64)
+		if !ok || math.IsNaN(source) || math.IsInf(source, 0) || source < 0 || source >= float64(len(d.Nodes)) || source > 2147483647 || math.Trunc(source) != source {
+			continue
+		}
+		if rotationSourceNode == nil {
+			rotationSourceNode = make([]int, len(d.Nodes))
+			for j := range rotationSourceNode {
+				rotationSourceNode[j] = -1
+			}
+		}
+		rotationSourceNode[i] = int(source)
+	}
+	if rotationSourceNode != nil {
+		r.rotationSource = make([]int, len(skin.Joints))
+		for i := range r.rotationSource {
+			r.rotationSource[i] = -1
+		}
+		for joint, nodeID := range skin.Joints {
+			sourceID := rotationSourceNode[nodeID]
+			if sourceID < 0 || sourceID >= len(d.Nodes) || sourceID == nodeID || rotationSourceNode[sourceID] >= 0 {
+				continue
+			}
+			parent, hasParent := parentOf[nodeID]
+			sourceParent, hasSourceParent := parentOf[sourceID]
+			if !hasParent || !hasSourceParent || sourceParent != parent {
+				continue
+			}
+			follower, source := d.Nodes[nodeID], d.Nodes[sourceID]
+			if len(follower.Children) != 0 || len(follower.Matrix) == 16 || len(source.Matrix) == 16 {
+				continue
+			}
+			translation := func(node gltfedit.Node) ([3]float64, bool) {
+				if len(node.Translation) == 0 {
+					return [3]float64{}, true
+				}
+				if len(node.Translation) != 3 {
+					return [3]float64{}, false
+				}
+				var t [3]float64
+				for i, v := range node.Translation {
+					if math.IsNaN(v) || math.IsInf(v, 0) {
+						return t, false
+					}
+					t[i] = v
+				}
+				return t, true
+			}
+			followerT, followerOK := translation(follower)
+			sourceT, sourceOK := translation(source)
+			if !followerOK || !sourceOK || followerT != sourceT {
+				continue
+			}
+			if sourceJoint, ok := nodeJoint[sourceID]; ok {
+				r.rotationSource[joint] = sourceJoint
+			}
 		}
 	}
 	var ibm []float64

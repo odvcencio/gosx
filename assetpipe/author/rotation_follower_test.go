@@ -111,6 +111,50 @@ func TestAddRotationFollowerRejectsInvalidInputs(t *testing.T) {
 	}
 }
 
+func TestLengthenKeepsRotationFollowerCoincident(t *testing.T) {
+	sk := &Skeleton{}
+	sk.Add("root", "", Vec3{})
+	arm := sk.Add("arm", "root", Vec3{0, 1, 0})
+	forearm := sk.Add("forearm", "arm", Vec3{0, 2, 0})
+	if sk.Joints[forearm].Parent != arm {
+		t.Fatalf("forearm parent = %d, want arm %d", sk.Joints[forearm].Parent, arm)
+	}
+	sk.Add("wrist", "forearm", Vec3{0, 3, 0})
+	follower := sk.AddRotationFollower("forearm-half", "forearm")
+
+	mesh := &Mesh{}
+	for _, joint := range []int{forearm, follower} {
+		start := mesh.Begin(sk.Joints[joint].Name, joint, 1, 1)
+		mesh.Vertex(Vec3{1, 2, 0}, joint, 0, 0, 0)
+		mesh.End()
+		mesh.KeepSplit(start)
+	}
+	if len(mesh.P) == 0 {
+		t.Fatal("test mesh has no vertices")
+	}
+	before := append([]Vec3(nil), mesh.P...)
+
+	// The arm's non-zero bone and the following forearm's non-zero bone
+	// ensure neither Lengthen call can hide a zero-length calculation.
+	sk.Lengthen(mesh, "arm", 1.5, 0, func(Shell) bool { return true })
+	if got, want := sk.Joints[forearm].Bind, sk.Joints[follower].Bind; got != want {
+		t.Errorf("after lengthening arm, forearm bind %v != follower bind %v", got, want)
+	}
+	if got, want := mesh.P[0], mesh.P[1]; got != want {
+		t.Errorf("rigid forearm vertex %v != follower vertex %v", got, want)
+	}
+
+	sk.Lengthen(mesh, "forearm", 1.5, 0, func(Shell) bool { return true })
+	if got, want := sk.Joints[forearm].Bind, sk.Joints[follower].Bind; got != want {
+		t.Errorf("after lengthening forearm, forearm bind %v != follower bind %v", got, want)
+	}
+	if got, want := mesh.P[0], mesh.P[1]; got != want {
+		t.Errorf("after lengthening forearm, rigid vertices %v != %v", got, want)
+	}
+	if mesh.P[0] == before[0] {
+		t.Errorf("lengthening did not move rigid forearm vertex: still %v", mesh.P[0])
+	}
+}
 func TestRotationFollowerIsExportedAsGLTFNodeAndAnimation(t *testing.T) {
 	sk := &Skeleton{}
 	sk.Add("root", "", Vec3{})
