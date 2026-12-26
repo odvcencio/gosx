@@ -135,7 +135,11 @@ func (m *Model) Document() (*gltfedit.Document, error) {
 		if j.Parent >= 0 {
 			t = j.Bind.Sub(sk.Joints[j.Parent].Bind)
 		}
-		d.AddNode(gltfedit.Node{Name: j.Name, Translation: []float64{t[0], t[1], t[2]}, Children: children})
+		var extras json.RawMessage
+		if source, follower := sk.rotationFollowers[i]; follower {
+			extras, _ = json.Marshal(map[string]int{"gosxRotationSource": source})
+		}
+		d.AddNode(gltfedit.Node{Name: j.Name, Translation: []float64{t[0], t[1], t[2]}, Children: children, Extras: extras})
 	}
 	var inv []float64
 	var jointList []int
@@ -277,13 +281,10 @@ func (m *Model) clip(d *gltfedit.Document, c Clip) (gltfedit.Animation, error) {
 		a.Channels = append(a.Channels, gltfedit.AnimationChannel{Sampler: len(a.Samplers) - 1, Target: gltfedit.AnimationTarget{Node: &n, Path: path}})
 		return nil
 	}
-	rot := func(name string) []float64 {
+	rot := func(joint int) []float64 {
 		var v []float64
 		for _, p := range poses {
-			q, ok := p.Rot[name]
-			if !ok {
-				q = Identity
-			}
+			q := m.Skeleton.localRotation(p, joint)
 			v = append(v, q[:]...)
 		}
 		return v
@@ -299,13 +300,13 @@ func (m *Model) clip(d *gltfedit.Document, c Clip) (gltfedit.Animation, error) {
 			}
 			continue
 		}
-		if err := channel(i, "rotation", rot(j.Name)); err != nil {
+		if err := channel(i, "rotation", rot(i)); err != nil {
 			return a, err
 		}
 	}
 	for i, j := range m.Skeleton.Joints {
 		if j.Parent < 0 {
-			if err := channel(i, "rotation", rot(j.Name)); err != nil {
+			if err := channel(i, "rotation", rot(i)); err != nil {
 				return a, err
 			}
 		}

@@ -671,21 +671,49 @@ type RagdollState struct {
 	Joints   []RagdollJointState
 }
 
-// CaptureState returns a value copy of the ragdoll's current state.
+// CaptureState returns an independent snapshot of the ragdoll. Its slices are
+// newly allocated and remain unchanged by later captures or ragdoll updates.
 func (r *ActiveRagdoll) CaptureState() RagdollState {
+	var st RagdollState
+	r.CaptureStateInto(&st)
+	return st
+}
+
+// CaptureStateInto writes a snapshot into dst, reusing its slice storage when
+// capacity permits. The caller owns dst and must not share it with concurrent
+// captures; subsequent calls may overwrite its contents. A nil destination is
+// ignored, and a nil ragdoll clears the destination.
+func (r *ActiveRagdoll) CaptureStateInto(dst *RagdollState) {
+	if dst == nil {
+		return
+	}
 	if r == nil {
-		return RagdollState{}
+		dst.Strength = 0
+		clear(dst.Bodies)
+		clear(dst.Joints)
+		dst.Bodies = dst.Bodies[:0]
+		dst.Joints = dst.Joints[:0]
+		return
 	}
-	st := RagdollState{
-		Strength: r.Strength,
-		Bodies:   make([]RagdollBodyState, len(r.Bones)),
-		Joints:   make([]RagdollJointState, len(r.Joints)),
+
+	dst.Strength = r.Strength
+	if cap(dst.Bodies) < len(r.Bones) {
+		dst.Bodies = make([]RagdollBodyState, len(r.Bones))
+	} else {
+		dst.Bodies = dst.Bodies[:len(r.Bones)]
 	}
+	if cap(dst.Joints) < len(r.Joints) {
+		dst.Joints = make([]RagdollJointState, len(r.Joints))
+	} else {
+		dst.Joints = dst.Joints[:len(r.Joints)]
+	}
+
 	for i, b := range r.Bones {
 		if b == nil {
+			dst.Bodies[i] = RagdollBodyState{}
 			continue
 		}
-		st.Bodies[i] = RagdollBodyState{
+		dst.Bodies[i] = RagdollBodyState{
 			Position:        b.Position,
 			Rotation:        b.Rotation,
 			Velocity:        b.Velocity,
@@ -697,7 +725,7 @@ func (r *ActiveRagdoll) CaptureState() RagdollState {
 		}
 	}
 	for i, j := range r.Joints {
-		st.Joints[i] = RagdollJointState{
+		dst.Joints[i] = RagdollJointState{
 			TargetLocal:      j.TargetLocal,
 			TargetAngularVel: j.TargetAngularVel,
 			Stiffness:        j.Stiffness,
@@ -707,7 +735,6 @@ func (r *ActiveRagdoll) CaptureState() RagdollState {
 			LastTorque:       j.LastTorque,
 		}
 	}
-	return st
 }
 
 // RestoreState restores the ragdoll to a previously captured RagdollState.

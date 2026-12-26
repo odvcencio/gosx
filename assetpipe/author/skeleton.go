@@ -17,6 +17,8 @@ type Joint struct {
 // Skeleton is a joint hierarchy, parents before children.
 type Skeleton struct {
 	Joints []Joint
+	// rotationFollowers maps follower joint indices to their source indices.
+	rotationFollowers map[int]int
 }
 
 // Add appends a joint under parent ("" for the root) and returns its index.
@@ -27,6 +29,34 @@ func (s *Skeleton) Add(name, parent string, bind Vec3) int {
 	}
 	s.Joints = append(s.Joints, Joint{name, p, bind})
 	return len(s.Joints) - 1
+}
+
+// AddRotationFollower appends a sibling of source whose local rotation is half
+// of source's rotation. It panics if source is missing, a root, or a follower,
+// or if name is empty or already used.
+func (s *Skeleton) AddRotationFollower(name, source string) int {
+	if name == "" || s.Index(name) >= 0 {
+		panic(fmt.Sprintf("author: invalid or duplicate rotation follower %q", name))
+	}
+	sourceIndex := s.Index(source)
+	if sourceIndex < 0 {
+		panic(fmt.Sprintf("author: no joint %q", source))
+	}
+	joint := s.Joints[sourceIndex]
+	if joint.Parent < 0 || joint.Parent >= len(s.Joints) {
+		panic(fmt.Sprintf("author: rotation follower source %q must have a parent", source))
+	}
+	if _, isFollower := s.rotationFollowers[sourceIndex]; isFollower {
+		panic(fmt.Sprintf("author: rotation follower source %q is itself a follower", source))
+	}
+
+	index := len(s.Joints)
+	s.Joints = append(s.Joints, Joint{name, joint.Parent, joint.Bind})
+	if s.rotationFollowers == nil {
+		s.rotationFollowers = make(map[int]int)
+	}
+	s.rotationFollowers[index] = sourceIndex
+	return index
 }
 
 // Index returns the named joint's index, or -1.
@@ -55,14 +85,29 @@ type Pose struct {
 	Root Vec3
 }
 
+// localRotation returns the pose rotation for one joint, applying any follower
+// source adjustment after the pose has supplied its source rotation.
+func (s *Skeleton) localRotation(p Pose, joint int) Quat {
+	if source, follower := s.rotationFollowers[joint]; follower {
+		q, ok := p.Rot[s.Joints[source].Name]
+		if !ok {
+			q = Identity
+		}
+		return Nlerp(Identity, q, .5)
+	}
+	j := s.Joints[joint]
+	r, ok := p.Rot[j.Name]
+	if !ok {
+		r = Identity
+	}
+	return r
+}
+
 // World returns every joint's model-space transform in the pose.
 func (s *Skeleton) World(p Pose) []Mat4 {
 	out := make([]Mat4, len(s.Joints))
 	for i, j := range s.Joints {
-		r, ok := p.Rot[j.Name]
-		if !ok {
-			r = Identity
-		}
+		r := s.localRotation(p, i)
 		m := r.Matrix()
 		t := p.Root
 		if j.Parent >= 0 {
