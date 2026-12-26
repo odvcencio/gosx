@@ -70,10 +70,8 @@ let origin = (eye + vec3<f32>(0.0, 6371000.0, 0.0));
 }
 `
 
-// cloudWGSL adds the light that thin cloud scatters around the sun, as the WebGL2
-// renderer of the browser does. Its WebGPU renderer marches a second layer instead.
-// That layer stays bright at night and ends in a hard line at the horizon, and its
-// pattern can differ between graphics cards.
+// cloudWGSL adds the light that thin cloud scatters around the sun, as the
+// browser does.
 const cloudWGSL = `
 fn skyClouds(ray : vec3<f32>) -> vec4<f32> {
   let level = normalize(vec3<f32>(ray.x, 0.025, ray.z));

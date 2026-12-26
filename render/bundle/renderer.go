@@ -1138,6 +1138,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.prepareOcean(&b, viewProj, display, width, height, timeSeconds); err != nil {
 		return err
 	}
+	r.recordSwell(enc)
 	if err := r.preparePoints(&b, viewProj, display, width, height); err != nil {
 		return err
 	}
@@ -1385,6 +1386,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.keepTemporal()
 	r.keepOcclusion()
 	r.keepClusters()
+	r.keepSwell()
 	// The submitted commands now own the transient pass buffers' last use;
 	// unkeyed passes are re-uploaded next frame, so release them here.
 	r.releaseTransientPassBuffers()

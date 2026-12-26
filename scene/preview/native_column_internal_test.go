@@ -134,9 +134,9 @@ var nativeColumn = map[capability.Feature]columnCase{
 		}},
 	capability.FeatureOcean: {
 		gap: func(ir *scene.SceneIR) {
-			ir.Environment.Ocean = &scene.Ocean{Spectrum: &scene.OceanSpectrum{}}
+			ir.Environment.Ocean = &scene.Ocean{Masks: []string{"hull"}}
 		},
-		report: "ocean.spectrum",
+		report: "ocean.masks",
 		works: func(t *testing.T) {
 			ir := probeScene()
 			ir.Environment.Ocean = &scene.Ocean{Level: -0.4}
@@ -155,6 +155,11 @@ var nativeColumn = map[capability.Feature]columnCase{
 			shore.Environment.Ocean = &scene.Ocean{Level: -0.4, Bathymetry: baked}
 			if same(renderProbe(t, shore), renderProbe(t, ir)) {
 				t.Error("a shore changes no pixel")
+			}
+			windy := probeScene()
+			windy.Environment.Ocean = &scene.Ocean{Level: -0.4, Spectrum: &scene.OceanSpectrum{WindSpeed: 15}}
+			if same(renderProbe(t, windy), renderProbe(t, ir)) {
+				t.Error("a spectrum changes no pixel")
 			}
 		}},
 	capability.FeatureSkyEnvironment: {works: func(t *testing.T) {
