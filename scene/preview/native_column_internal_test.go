@@ -133,7 +133,17 @@ var nativeColumn = map[capability.Feature]columnCase{
 			}
 		}},
 	capability.FeatureOcean: {
-		gap: func(ir *scene.SceneIR) { ir.Environment.Ocean = &scene.Ocean{} }, report: "ocean"},
+		gap: func(ir *scene.SceneIR) {
+			ir.Environment.Ocean = &scene.Ocean{Spectrum: &scene.OceanSpectrum{}}
+		},
+		report: "ocean.spectrum",
+		works: func(t *testing.T) {
+			ir := probeScene()
+			ir.Environment.Ocean = &scene.Ocean{Level: -0.4}
+			if same(renderProbe(t, ir), renderProbe(t, probeScene())) {
+				t.Error("an ocean changes no pixel")
+			}
+		}},
 	capability.FeatureSkyEnvironment: {works: func(t *testing.T) {
 		ir := probeScene()
 		ir.Environment.IBL = bakedGreen(t)
@@ -449,6 +459,13 @@ func TestNativeColumnMatchesTheRenderer(t *testing.T) {
 				base = func() scene.SceneIR {
 					ir := probeScene()
 					ir.Environment.Sky = &scene.Sky{Mode: "physical"}
+					return ir
+				}
+			}
+			if feature == capability.FeatureOcean {
+				base = func() scene.SceneIR {
+					ir := probeScene()
+					ir.Environment.Ocean = &scene.Ocean{}
 					return ir
 				}
 			}

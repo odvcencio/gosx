@@ -161,19 +161,21 @@ type RenderEnvironment struct {
 	// lights as unlit. Without it, the native renderer puts a soft sky and a lamp
 	// in their place.
 	NoDefaultLight bool `json:"noDefaultLight,omitempty"`
+	// ClusteredLighting shades a pixel only with the lights near it. It draws scenes
+	// of 16 to 256 lights faster and changes no picture. A light without a Range
+	// reaches every pixel.
+	ClusteredLighting bool `json:"clusteredLighting,omitempty"`
 	// IBL lights the scene in place of EnvMap and the ambient, sky and ground
 	// colors.
 	IBL RenderIBL `json:"ibl,omitzero"`
 	// Sky replaces the background color.
 	Sky *RenderSky `json:"sky,omitempty"`
+	// Ocean draws an open sea.
+	Ocean *RenderOcean `json:"ocean,omitempty"`
 	// Subsurface spreads the light under materials with a Subsurface strength.
 	Subsurface *RenderSubsurface `json:"subsurface,omitempty"`
 	// Wind bends the instanced meshes that have a Wind of their own.
 	Wind *RenderWind `json:"wind,omitempty"`
-	// ClusteredLighting shades a pixel only with the lights near it. It draws scenes
-	// of 16 to 256 lights faster and changes no picture. A light without a Range
-	// reaches every pixel.
-	ClusteredLighting bool `json:"clusteredLighting,omitempty"`
 }
 
 // RenderWind is the wind of a scene. It has no defaults: a Speed of zero is calm.
@@ -259,6 +261,25 @@ type RenderSky struct {
 	Night *RenderSkyNight `json:"night,omitempty"`
 
 	Clouds *RenderSkyClouds `json:"clouds,omitempty"`
+}
+
+// RenderOcean draws an open sea to the horizon. The fields, their units and their
+// defaults are those of scene.Ocean.
+type RenderOcean struct {
+	Level         float64 `json:"level,omitempty"`
+	WindDirection float64 `json:"windDirection,omitempty"` // degrees
+	WaveHeight    float64 `json:"waveHeight,omitempty"`
+	WaveLength    float64 `json:"waveLength,omitempty"`
+	Choppiness    float64 `json:"choppiness,omitempty"`
+	Speed         float64 `json:"speed,omitempty"`
+	DeepColor     string  `json:"deepColor,omitempty"`
+	ShallowColor  string  `json:"shallowColor,omitempty"`
+	ScatterColor  string  `json:"scatterColor,omitempty"`
+	FoamColor     string  `json:"foamColor,omitempty"`
+	Clarity       float64 `json:"clarity,omitempty"`
+	Roughness     float64 `json:"roughness,omitempty"`
+	Foam          float64 `json:"foam,omitempty"`
+	Extent        float64 `json:"extent,omitempty"`
 }
 
 // RenderSkyClouds draws a layer of clouds in a physical sky. The fields, their units

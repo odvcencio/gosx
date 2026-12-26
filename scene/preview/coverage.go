@@ -206,6 +206,19 @@ func environmentDiagnostic(env scene.EnvironmentIR) (engine.RenderDiagnostic, bo
 			used["sky.neuralIBL"] = 1
 		}
 	}
+	if ocean := env.Ocean; ocean != nil {
+		for _, part := range []struct {
+			name     string
+			authored bool
+		}{
+			{"ocean.bathymetry", ocean.Bathymetry != nil}, {"ocean.shoreline", ocean.Shoreline != nil}, {"ocean.reflections", ocean.Reflections != nil},
+			{"ocean.spectrum", ocean.Spectrum != nil}, {"ocean.masks", len(ocean.Masks) > 0}, {"ocean.wake", ocean.Wake != nil}, {"ocean.presentation", ocean.Presentation != nil},
+		} {
+			if part.authored {
+				used[part.name] = 1
+			}
+		}
+	}
 	notes := fieldNote("warning", "environment",
 		"native preview shades the ambient, sky, ground, environment-map and baked image light and runs the present pass; "+
 			"the following authored environment fields have no native CPU counterpart: ", used, false)

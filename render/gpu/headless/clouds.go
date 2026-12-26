@@ -44,14 +44,36 @@ func (c *cloudLayer) at(ray [3]float32) (place [2]float64, distance float64) {
 	return place, distance
 }
 
-// color returns the light of the clouds, already multiplied by the alpha. footprint is
-// how much of the noise the pixel covers, which hides detail that is too fine for it.
-func (c *cloudLayer) color(ray [3]float32, place [2]float64, distance, footprint float64) ([3]float64, float64) {
+// color adds the light that thin cloud scatters around the sun to the surface.
+func (c *cloudLayer) color(ray, side, below [3]float32) ([3]float64, float64) {
+	out, alpha := c.surface(ray, side, below)
+	if alpha == 0 {
+		return out, 0
+	}
+	facing := math.Max(dot64([3]float64{float64(ray[0]), float64(ray[1]), float64(ray[2])}, c.sun), 0)
+	phase := 0.42 / det.Pow(math.Max(1.5625-float64(1.5*facing), 0.01), 1.5)
+	glow := float64(alpha * (1 - alpha) * phase * 0.28 * smoothstep64(-0.04, 0.05, c.sun[1]))
+	for i := range out {
+		out[i] += float64(c.sunLight[i] * glow)
+	}
+	return out, alpha
+}
+
+// surface returns the light of the clouds, already multiplied by the alpha. side and
+// below are the rays of the other pixels in the block of four. How much of the noise
+// lies between them hides detail that is too fine for the picture.
+func (c *cloudLayer) surface(ray, side, below [3]float32) ([3]float64, float64) {
 	direction := [3]float64{float64(ray[0]), float64(ray[1]), float64(ray[2])}
 	fade := smoothstep64(-0.005, 0.025, direction[1])
 	if fade == 0 {
 		return [3]float64{}, 0
 	}
+	place, distance := c.at(ray)
+	placeSide, _ := c.at(side)
+	placeBelow, _ := c.at(below)
+	width := math.Abs(placeSide[0]-place[0]) + math.Abs(placeBelow[0]-place[0])
+	height := math.Abs(placeSide[1]-place[1]) + math.Abs(placeBelow[1]-place[1])
+	footprint := math.Sqrt(float64(width*width) + float64(height*height))
 	density, weight, total := 0.0, 0.52, 0.0
 	for range c.octaves {
 		value := 0.5
@@ -75,8 +97,6 @@ func (c *cloudLayer) color(ray [3]float32, place [2]float64, distance, footprint
 	silver := float64(det.Pow(facing, 32) * det.Exp(float64(-tau*0.7)) * (1 - beer) * 2.2)
 	direct := float64((float64(0.35*(1-det.Exp(float64(-tau*2)))) + silver) * smoothstep64(-0.04, 0.03, c.sun[1]))
 	alpha := float64((1 - beer) * c.opacity * fade)
-	phase := 0.42 / det.Pow(math.Max(1.5625-float64(1.5*facing), 0.01), 1.5)
-	glow := float64(alpha * (1 - alpha) * phase * 0.28 * smoothstep64(-0.04, 0.05, c.sun[1]))
 	haze := 1 - det.Exp(-distance/65000)
 	norm := math.Sqrt(float64(direction[0]*direction[0]) + 0.025*0.025 + float64(direction[2]*direction[2]))
 	horizon := c.sky.Radiance([3]float64{direction[0] / norm, 0.025 / norm, direction[2] / norm})
@@ -84,7 +104,7 @@ func (c *cloudLayer) color(ray [3]float32, place [2]float64, distance, footprint
 	for i := range out {
 		light := float64(c.ambient[i]*(0.45+float64(0.4*beer))) + float64(c.sunLight[i]*direct)
 		light = float64(light*(1-haze)) + float64(horizon[i]*c.intensity*haze)
-		out[i] = float64(light*alpha) + float64(c.sunLight[i]*glow)
+		out[i] = float64(light * alpha)
 	}
 	return out, alpha
 }

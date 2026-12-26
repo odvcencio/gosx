@@ -1501,6 +1501,10 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		r.drawSky()
 		return
 	}
+	if label == "bundle.ocean" {
+		r.drawOcean()
+		return
+	}
 	if label == "bundle.sprites" {
 		r.rasterizeSprite(instanceCount, firstInstance)
 		return

@@ -91,14 +91,7 @@ func (r *RenderPassEncoder) drawSky() {
 				}
 			}
 			if clouds.coverage > 0 {
-				place, distance := clouds.at(ray)
-				var spread [2]float64
-				for _, pair := range [2][2][3]float32{{rayAt(x&^1, ndcY), rayAt(x|1, ndcY)}, {rayAt(x, heightAt(y&^1)), rayAt(x, heightAt(y|1))}} {
-					from, _ := clouds.at(pair[0])
-					to, _ := clouds.at(pair[1])
-					spread[0], spread[1] = spread[0]+math.Abs(to[0]-from[0]), spread[1]+math.Abs(to[1]-from[1])
-				}
-				light, alpha := clouds.color(ray, place, distance, math.Sqrt(float64(spread[0]*spread[0])+float64(spread[1]*spread[1])))
+				light, alpha := clouds.color(ray, rayAt(x^1, ndcY), rayAt(x, heightAt(y^1)))
 				for i, v := range light {
 					if sky[6][0] > 0.5 && alpha > 0 {
 						v = float64(float64(encodeSRGBChannel(float32(v/alpha))) * alpha)

@@ -75,6 +75,7 @@ type Renderer struct {
 	motionBlurLayer
 	finishLayer
 	skyLayer
+	oceanLayer
 	pointLayer
 	spriteLayer
 	labelLayer
@@ -815,6 +816,7 @@ func (r *Renderer) Destroy() {
 	r.destroyWideLines()
 	r.destroyTemporal()
 	r.destroySky()
+	r.destroyOcean()
 	r.destroyPoints()
 	r.destroySprites()
 	if r.worldLineBindGrp != nil {
@@ -1122,6 +1124,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.prepareSky(b, env, display, width, height, timeSeconds); err != nil {
 		return err
 	}
+	if err := r.prepareOcean(b, viewProj, display, width, height, timeSeconds); err != nil {
+		return err
+	}
 	if err := r.preparePoints(b, viewProj, display, width, height); err != nil {
 		return err
 	}
@@ -1248,6 +1253,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.End()
 		return err
 	}
+	r.drawOcean(mainPass)
 	if glassLevels > 0 {
 		mainPass.End()
 		mainPass = r.recordGlass(enc, depthView)
