@@ -302,10 +302,10 @@ jobs:
       # It runs the changed tests, and those of desktop/nativegpu skip themselves
       # without a Vulkan driver. Hosted runners have no graphics card.
       - if: github.event_name == 'pull_request'
-        name: Install a software Vulkan driver
+        name: Install a software Vulkan driver and fonts
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers fonts-dejavu-core
       # The title and text are untrusted input: they stay in a file and are
       # never written into a `run:` line.
       - if: github.event_name == 'pull_request'
@@ -758,10 +758,11 @@ jobs:
       # Hosted runners have no graphics card. Without a Vulkan driver, the drawing
       # tests of desktop/nativegpu and render/gpu/native skip themselves.
       # GOSX_REQUIRE_GPU makes those of desktop/nativegpu fail instead.
-      - name: Install a software Vulkan driver
+      # Without the fonts, its font test skips itself in any case.
+      - name: Install a software Vulkan driver and fonts
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers
+          sudo apt-get install --yes --no-install-recommends mesa-vulkan-drivers fonts-dejavu-core
 
       - name: Nested module tests
         env:
