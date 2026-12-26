@@ -938,10 +938,16 @@ func (s *Server) watchEvents(stop <-chan struct{}, watcher *fsnotify.Watcher, ta
 	defer stopWatchTimer(repairTimer)
 
 	for {
+		events, repair := watcher.Events, repairTimer.C
+		if coalescer.overdue(time.Now()) {
+			// The flush is due. select picks any ready case, and more edits or a
+			// slow dependency check would keep it waiting.
+			events, repair = nil, nil
+		}
 		select {
 		case <-stop:
 			return nil
-		case <-repairTimer.C:
+		case <-repair:
 			previousRefreshFailed := refreshFailed
 			nextTargets, refreshErr := s.reconcileDependencyWatchTargetsWithError(watcher, targets)
 			targets = nextTargets
@@ -965,7 +971,7 @@ func (s *Server) watchEvents(stop <-chan struct{}, watcher *fsnotify.Watcher, ta
 				return nil
 			}
 			s.logf("watcher error: %v", err)
-		case event, ok := <-watcher.Events:
+		case event, ok := <-events:
 			if !ok {
 				return nil
 			}

@@ -2279,6 +2279,77 @@ func TestWatchEventsDebounceTiming(t *testing.T) {
 	}
 }
 
+// TestWatchEventsFlushesOverdueBatchFirst changes a dependency's Go file without
+// a pause. Every dependency check takes longer than MaxWatchDebounce, so when a
+// flush is due, another edit and the periodic check are ready as well.
+func TestWatchEventsFlushesOverdueBatchFirst(t *testing.T) {
+	const check = 300 * time.Millisecond
+	root, dep := resolvedTempDir(t), resolvedTempDir(t)
+	file := filepath.Join(dep, "dep.go")
+	writeTestFile(t, file, []byte("package dep\n"))
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Close()
+	// Watch dep now: on Windows, Add waits for a goroutine that is not on
+	// synctest's clock.
+	if err := watcher.Add(dep); err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		events := make(chan fsnotify.Event)
+		watcher.Events, watcher.Errors = events, make(chan error)
+		start, checks := time.Now(), 0
+		var got, want []time.Duration
+		s := &Server{
+			Dir:              root,
+			PollInterval:     10 * time.Millisecond,
+			WatchDebounce:    25 * time.Millisecond,
+			MaxWatchDebounce: 80 * time.Millisecond,
+			Logf:             t.Logf,
+			RefreshWatchTargets: func() ([]string, []string, []string, error) {
+				time.Sleep(check)
+				checks++
+				writeTestFile(t, file, []byte("package dep\n//"+strings.Repeat("x", checks%50)+"\n"))
+				return []string{dep}, nil, []string{file}, nil
+			},
+			PreflightChange: func([]string) error {
+				got = append(got, time.Since(start))
+				// One check finds the first change, one more edit is ready
+				// before the flush is due, and the flush checks again itself.
+				want = append(want, time.Duration(len(got))*3*check)
+				return nil
+			},
+			OnChange: func() error { return nil },
+		}
+		targets, err := normalizeDependencyWatchTargets(root, []string{dep}, nil, []string{file})
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := dependencySourceSnapshotForTargets(targets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop, done := make(chan struct{}), make(chan error, 1)
+		go func() { done <- s.watchEvents(stop, watcher, targets, snapshot) }()
+		for time.Since(start) < 20*3*check {
+			select {
+			case events <- fsnotify.Event{Name: file, Op: fsnotify.Write}:
+			case <-time.After(time.Minute):
+				t.Error("the loop does not take edits")
+			}
+		}
+		close(stop)
+		if err := <-done; err != nil {
+			t.Errorf("watchEvents: %v", err)
+		}
+		if len(got) < 19 || !slices.Equal(got, want) {
+			t.Errorf("batches came after %v, want %v", got, want)
+		}
+	})
+}
+
 // TestFSNotifyFlushesContinuousEdits edits real files without a pause until
 // both have arrived. It sets no time limit that a busy machine could miss:
 // TestWatchEventsDebounceTiming checks the times.
