@@ -2,9 +2,12 @@ package bundle
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
+	"sync"
 
 	"m31labs.dev/gosx/engine"
 	"m31labs.dev/gosx/render/gpu"
@@ -149,16 +152,18 @@ fn od(n: vec3f, xz: vec2f, t: f32, wind: vec2f) -> vec3f {
   return vec4f(color, alpha);
 }`
 
-// oceanWGSL is the shader of the ocean. The first 35 vectors of its uniform are those of
+// oceanWGSL completes a shader of the ocean: oceanBrowserWGSL, or oceanfft/surface.wgsl for
+// a sea with a spectrum. The first 35 vectors of its uniform are those of
 // the browser. The next three hold the clouds that the water reflects. drawOcean in
 // render/gpu/headless/ocean.go is the CPU copy.
-func oceanWGSL() string {
+func oceanWGSL(browser string) string {
 	source := strings.NewReplacer(
 		"array<vec4f, 35>", "array<vec4f, 38>",
 		"//GOSX_CLOUD_REFLECT", "if (ocean.p[35].x > 0.0) { base = oceanClouds(d, base); }",
 		"  out.position = clip;", "  clip.z = (clip.z + clip.w) * 0.5;\n  out.position = clip;", // the matrix puts the depth between -1 and 1
+		"=.4", "=0.4", "(.4", "(0.4", ">.02", ">0.02", ">.001", ">0.001", // the native compiler wants the zero
 		"@fragment fn fragmentMain(in: OceanVertex) -> @location(0) vec4f {", "fn oceanColor(in: OceanVertex) -> vec4f {",
-	).Replace(oceanBrowserWGSL)
+	).Replace(browser)
 	return physicalSkyWGSL + cloudLibraryWGSL + source + `
 fn gosxEncodeSRGB(radiance : vec3f) -> vec3f {
   return vec3f(oceanEncode(radiance.r), oceanEncode(radiance.g), oceanEncode(radiance.b));
@@ -188,24 +193,33 @@ const (
 )
 
 type oceanLayer struct {
-	oceanPipeline gpu.RenderPipeline
-	oceanBuffer   gpu.Buffer
-	oceanSampler  gpu.Sampler
-	oceanBindGrp  gpu.BindGroup
-	// oceanSeabed is the view that oceanBindGrp binds.
-	oceanSeabed gpu.TextureView
+	oceanBuffer  gpu.Buffer
+	oceanSampler gpu.Sampler
+	oceanPlain   oceanSurface // six waves
+	oceanWaves   oceanSurface // the waves of a spectrum
+	oceanDrawn   *oceanSurface
+	swell        swell
 	// oceanImage is the source of the seabed that seabedTexture looked up last. A baked
 	// shore is a data URL of 50 KB or more, too long to look up in every frame.
 	oceanImage    string
 	oceanImageTex *textureResources
-	oceanDrawn    bool
+}
+
+type oceanSurface struct {
+	pipeline gpu.RenderPipeline
+	group    gpu.BindGroup
+	seabed   gpu.TextureView // what group binds
 }
 
 func (r *Renderer) prepareOcean(b *engine.RenderBundle, viewProj mat4, display [4]float32, width, height int, seconds float64) error {
 	ocean := worldOf(b.Environment.World).Ocean
-	r.oceanDrawn = ocean != nil
-	if !r.oceanDrawn {
+	r.oceanDrawn = nil
+	if ocean == nil {
 		return nil
+	}
+	surface := &r.oceanPlain
+	if ocean.Spectrum != nil {
+		surface = &r.oceanWaves
 	}
 	seabed, err := r.seabedTexture(ocean.Bathymetry)
 	if err == nil {
@@ -213,7 +227,10 @@ func (r *Renderer) prepareOcean(b *engine.RenderBundle, viewProj mat4, display [
 		if seabed != nil {
 			view = seabed.view
 		}
-		err = r.buildOcean(view)
+		err = r.buildOcean(surface, view)
+	}
+	if err == nil && ocean.Spectrum != nil {
+		err = r.prepareSwell(b, ocean, seconds)
 	}
 	if err != nil {
 		return fmt.Errorf("bundle.ocean: %w", err)
@@ -227,6 +244,7 @@ func (r *Renderer) prepareOcean(b *engine.RenderBundle, viewProj mat4, display [
 	data := make([]byte, oceanUniformSize)
 	putFloat32s(data, block[:])
 	r.device.Queue().WriteBuffer(r.oceanBuffer, 0, data)
+	r.oceanDrawn = surface
 	return nil
 }
 
@@ -274,7 +292,8 @@ func (r *Renderer) readableTexture(url string, linear bool, message string) (*te
 	return tex, nil
 }
 
-func (r *Renderer) buildOcean(seabed gpu.TextureView) error {
+// buildOcean makes what a surface needs to draw, and binds the seabed.
+func (r *Renderer) buildOcean(surface *oceanSurface, seabed gpu.TextureView) error {
 	var err error
 	if r.oceanBuffer == nil {
 		if r.oceanBuffer, err = r.device.CreateBuffer(gpu.BufferDesc{Size: oceanUniformSize, Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst, Label: "bundle.ocean.uniform"}); err != nil {
@@ -289,35 +308,25 @@ func (r *Renderer) buildOcean(seabed gpu.TextureView) error {
 			return err
 		}
 	}
-	if r.oceanPipeline == nil {
-		shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: oceanWGSL(), Label: "bundle.ocean"})
-		if err != nil {
-			return err
+	if surface.pipeline == nil || surface == &r.oceanWaves && slices.Contains(r.swell.kernels[:], nil) {
+		var build []func() error
+		if surface.pipeline == nil {
+			build = append(build, func() error { return r.buildOceanSurface(surface) })
 		}
-		over := gpu.BlendComponent{SrcFactor: gpu.BlendOne, DstFactor: gpu.BlendOneMinusSrcAlpha, Operation: gpu.BlendOpAdd}
-		if r.oceanPipeline, err = r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
-			Vertex: gpu.VertexStageDesc{Module: shader, EntryPoint: "vertexMain"},
-			Fragment: gpu.FragmentStageDesc{Module: shader, EntryPoint: "fragmentMain", Targets: []gpu.ColorTargetState{
-				{Format: r.hdrFormat, Blend: &gpu.BlendState{Color: over, Alpha: over}, WriteMask: gpu.ColorWriteAll},
-				// The target has only red, so green writes nothing. A click goes through the
-				// water to what lies below, as in the browser.
-				{Format: gpu.FormatR32Uint, WriteMask: gpu.ColorWriteGreen},
-			}},
-			Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, CullMode: gpu.CullNone, FrontFace: gpu.FrontFaceCCW},
-			DepthStencil: &gpu.DepthStencilState{Format: r.depthFormat, DepthWriteEnabled: true, DepthCompare: gpu.CompareLessEqual},
-			AutoLayout:   true,
-			Label:        "bundle.ocean",
-		}); err != nil {
+		if surface == &r.oceanWaves {
+			build = append(build, r.swell.kernelBuilds(r.device)...)
+		}
+		if err := buildTogether(r.device, build); err != nil {
 			return err
 		}
 	}
-	if r.oceanBindGrp == nil || r.oceanSeabed != seabed {
-		if r.oceanBindGrp != nil {
-			r.oceanBindGrp.Destroy()
+	if surface.group == nil || surface.seabed != seabed {
+		if surface.group != nil {
+			surface.group.Destroy()
 		}
-		r.oceanSeabed = seabed
-		r.oceanBindGrp, err = r.device.CreateBindGroup(gpu.BindGroupDesc{
-			Layout: r.oceanPipeline.GetBindGroupLayout(0),
+		surface.seabed = seabed
+		surface.group, err = r.device.CreateBindGroup(gpu.BindGroupDesc{
+			Layout: surface.pipeline.GetBindGroupLayout(0),
 			Entries: []gpu.BindGroupEntry{
 				{Binding: 0, Buffer: r.oceanBuffer, Size: oceanUniformSize},
 				{Binding: 1, Sampler: r.oceanSampler},
@@ -329,20 +338,88 @@ func (r *Renderer) buildOcean(seabed gpu.TextureView) error {
 	return err
 }
 
-func (r *Renderer) drawOcean(pass gpu.RenderPassEncoder) {
-	if r.oceanDrawn {
-		pass.SetPipeline(r.oceanPipeline)
-		pass.SetBindGroup(0, r.oceanBindGrp)
-		pass.Draw(oceanRings*oceanSegments*6, 1, 0, 0)
+func (r *Renderer) buildOceanSurface(surface *oceanSurface) error {
+	label, source := "bundle.ocean", oceanBrowserWGSL
+	if surface == &r.oceanWaves {
+		file, err := oceanFFT.ReadFile("oceanfft/surface.wgsl")
+		if err != nil {
+			return err
+		}
+		label, source = "bundle.ocean.waves", string(file)
 	}
+	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: oceanWGSL(source), Label: label})
+	if err != nil {
+		return err
+	}
+	over := gpu.BlendComponent{SrcFactor: gpu.BlendOne, DstFactor: gpu.BlendOneMinusSrcAlpha, Operation: gpu.BlendOpAdd}
+	pipeline, err := r.device.CreateRenderPipeline(gpu.RenderPipelineDesc{
+		Vertex: gpu.VertexStageDesc{Module: shader, EntryPoint: "vertexMain"},
+		Fragment: gpu.FragmentStageDesc{Module: shader, EntryPoint: "fragmentMain", Targets: []gpu.ColorTargetState{
+			{Format: r.hdrFormat, Blend: &gpu.BlendState{Color: over, Alpha: over}, WriteMask: gpu.ColorWriteAll},
+			// The target has only red, so green writes nothing. A click goes through the
+			// water to what lies below, as in the browser.
+			{Format: gpu.FormatR32Uint, WriteMask: gpu.ColorWriteGreen},
+		}},
+		Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, CullMode: gpu.CullNone, FrontFace: gpu.FrontFaceCCW},
+		DepthStencil: &gpu.DepthStencilState{Format: r.depthFormat, DepthWriteEnabled: true, DepthCompare: gpu.CompareLessEqual},
+		AutoLayout:   true,
+		Label:        label,
+	})
+	if err == nil {
+		surface.pipeline = pipeline
+	}
+	return err
+}
+
+// buildTogether runs the builds beside each other where the device can, and waits. The
+// shaders of a sea with a spectrum take Direct3D 12 seconds one after the other.
+func buildTogether(device gpu.Device, builds []func() error) error {
+	errs := make([]error, len(builds))
+	background, ok := device.(gpu.BackgroundDevice)
+	if !ok || len(builds) == 1 {
+		for i, build := range builds {
+			errs[i] = build()
+		}
+		return errors.Join(errs...)
+	}
+	var wait sync.WaitGroup
+	wait.Add(len(builds))
+	for i, build := range builds {
+		background.Background(func() {
+			defer wait.Done()
+			errs[i] = build()
+		})
+	}
+	wait.Wait()
+	return errors.Join(errs...)
+}
+
+func (r *Renderer) drawOcean(pass gpu.RenderPassEncoder) {
+	if r.oceanDrawn == nil {
+		return
+	}
+	pass.SetPipeline(r.oceanDrawn.pipeline)
+	pass.SetBindGroup(0, r.oceanDrawn.group)
+	if r.oceanDrawn == &r.oceanWaves {
+		pass.SetBindGroup(1, r.swell.bound)
+	}
+	pass.Draw(oceanRings*oceanSegments*6, 1, 0, 0)
 }
 
 func (r *Renderer) destroyOcean() {
-	if r.oceanBindGrp != nil {
-		r.oceanBindGrp.Destroy()
+	r.destroySwell()
+	for _, kernel := range r.swell.kernels {
+		if kernel != nil {
+			kernel.Destroy()
+		}
 	}
-	if r.oceanPipeline != nil {
-		r.oceanPipeline.Destroy()
+	for _, surface := range [...]oceanSurface{r.oceanPlain, r.oceanWaves} {
+		if surface.group != nil {
+			surface.group.Destroy()
+		}
+		if surface.pipeline != nil {
+			surface.pipeline.Destroy()
+		}
 	}
 	if r.oceanSampler != nil {
 		r.oceanSampler.Destroy()

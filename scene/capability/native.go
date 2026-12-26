@@ -41,7 +41,7 @@ var Native = map[Feature]NativeNote{
 	FeatureLineDashed:                {NativeSupported, ""},
 	FeatureManyLights:                {NativeSupported, ""},
 	FeatureMipStreaming:              {NativeUnsupported, "surface textures of custom materials are not loaded"},
-	FeatureOcean:                     {NativePartial, "spectral waves, mirrored objects, masks and wakes are not drawn"},
+	FeatureOcean:                     {NativePartial, "mirrored objects, masks and wakes are not drawn"},
 	FeaturePathTracing:               {NativeUnsupported, "the scene is always rasterized"},
 	FeatureRectAreaLight:             {NativeSupported, ""},
 	FeatureRectAreaSpecular:          {NativeSupported, ""},

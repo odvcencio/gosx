@@ -305,6 +305,7 @@ type Buffer struct {
 	lightCache      []sceneLight
 	lightCacheGen   uint64
 	lightCacheAt    int
+	lanes           []float32 // of a buffer that only the kernels of oceanfft.go use
 }
 
 func (b *Buffer) Size() int              { return b.size }
@@ -339,6 +340,7 @@ type Texture struct {
 	rgba              []byte
 	mipRGBA           [][]byte
 	depth             []float32
+	waves             []waveLevel // of a texture that only the kernels of oceanfft.go write
 }
 
 func (t *Texture) Width() int                  { return t.width }
@@ -764,6 +766,10 @@ func (c *ComputePassEncoder) DispatchWorkgroups(x, y, z int) {
 	}
 	bg := c.bindGroups[0]
 	if bg == nil {
+		return
+	}
+	if kernel, ok := strings.CutPrefix(c.pipeline.desc.Label, "bundle.ocean."); ok {
+		runOceanKernel(kernel, bg, x)
 		return
 	}
 	switch c.pipeline.desc.Label {
@@ -1501,7 +1507,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		r.drawSky()
 		return
 	}
-	if label == "bundle.ocean" {
+	if label == "bundle.ocean" || label == "bundle.ocean.waves" {
 		r.drawOcean()
 		return
 	}

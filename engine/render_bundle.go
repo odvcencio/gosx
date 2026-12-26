@@ -295,6 +295,29 @@ type RenderOcean struct {
 	Extent        float64 `json:"extent,omitempty"`
 	// Bathymetry is the seabed. Without one the sea is deep everywhere.
 	Bathymetry *RenderOceanBathymetry `json:"bathymetry,omitempty"`
+	// Spectrum draws the waves of a wind sea instead of the six waves that WaveHeight,
+	// WaveLength and Speed describe.
+	Spectrum *RenderOceanSpectrum `json:"spectrum,omitempty"`
+}
+
+// RenderOceanSpectrum is the state of a wind sea. The fields are those of
+// scene.OceanSpectrum and scene.OceanPresentation, and zero means the same default. The
+// wind blows along WindDirection of RenderOcean, and Choppiness sharpens the crests.
+type RenderOceanSpectrum struct {
+	WindSpeed       float64 `json:"windSpeed,omitempty"` // m/s
+	Fetch           float64 `json:"fetch,omitempty"`     // km
+	PeakEnhancement float64 `json:"peakEnhancement,omitempty"`
+	Spread          float64 `json:"spread,omitempty"`
+	Swell           float64 `json:"swell,omitempty"`
+	SwellDirection  float64 `json:"swellDirection,omitempty"` // degrees
+	Seed            uint32  `json:"seed,omitempty"`
+	// FoamThreshold is how far a crest is pressed together before it breaks: 1 is not at
+	// all. Zero draws no foam at sea.
+	FoamThreshold     float64 `json:"foamThreshold,omitempty"`
+	TimeScale         float64 `json:"timeScale,omitempty"`
+	DriftX            float64 `json:"driftX,omitempty"` // m/s of the water
+	DriftZ            float64 `json:"driftZ,omitempty"`
+	TransitionSeconds float64 `json:"transitionSeconds,omitempty"`
 }
 
 // RenderOceanBathymetry is an image of the seabed and the shore. The fields are those
