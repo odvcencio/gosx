@@ -428,26 +428,24 @@ interface PerfBrowserEntry extends PerformanceEntry {
   // The WASM bridge sets this via js.Global().Set() before calling
   // __gosx_runtime_ready. But just in case the order varies, we also
   // trap the assignment so wrapping happens regardless of timing.
-  var _origHydrate: Function | null = null;
-  var _hydrateWrapped = false;
+  // Every read gives the same wrapper, because the page compares this function to
+  // see whether another runtime took over.
+  var _hydrate: Function | undefined;
   Object.defineProperty(window, "__gosx_hydrate", {
-    set: function(fn: Function) { _origHydrate = fn; _hydrateWrapped = false; },
-    get: function() {
-      if (!_origHydrate) return undefined;
-      if (_hydrateWrapped) return _origHydrate;
-      // Return instrumented version
-      return function(this: unknown, islandID: string) {
+    set: function(fn: Function) {
+      _hydrate = fn && function(this: unknown, islandID: string) {
         var startMark = "gosx:island:hydrate:start:" + islandID;
         var endMark = "gosx:island:hydrate:end:" + islandID;
         var measureName = "gosx:island:hydrate:" + islandID;
         performance.mark(startMark);
-        var result = _origHydrate!.apply(this, arguments);
+        var result = fn.apply(this, arguments);
         performance.mark(endMark);
         var m = performance.measure(measureName, startMark, endMark);
         perf.hydrationLog.push({ id: String(islandID), ms: m.duration });
         return result;
       };
     },
+    get: function() { return _hydrate; },
     configurable: true
   });
 
