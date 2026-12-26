@@ -818,6 +818,118 @@ browserTest('gallery filenames with quotes survive DOM construction and insert v
   assert.equal(await textarea.inputValue(), '![draft "final".png](/x.png)note');
 });
 
+browserTest('small edits to a large document keep bounded local undo and redo storage', async t => {
+  const base = 'Text edited without replacing this section. '.repeat(3) + '\n';
+  const source = base.repeat(1024);
+  const {page, textarea} = await mount(t, source);
+  const cdp = await page.context().newCDPSession(page);
+  const retained = async () => {
+    await cdp.send('HeapProfiler.collectGarbage');
+    const usage = await cdp.send('Runtime.getHeapUsage');
+    return usage.usedSize + (usage.backingStorageSize || 0);
+  };
+  const before = await retained();
+  const edits = 128;
+  // One task isolates the JS history from the browser's own edit grouping.
+  await textarea.evaluate((node, count) => {
+    node.setSelectionRange(node.value.length, node.value.length);
+    for (let i = 0; i < count; i++) {
+      const init = {bubbles: true, data: 'x', inputType: 'insertText'};
+      node.dispatchEvent(new InputEvent('beforeinput', init));
+      node.setRangeText('x', node.selectionStart, node.selectionEnd, 'end');
+      node.dispatchEvent(new InputEvent('input', init));
+    }
+  }, edits);
+  assert.equal(await page.locator('form').getAttribute('data-undo-depth'), String(edits));
+  const growth = await retained() - before;
+  t.diagnostic('retained heap after ' + edits + ' edits: ' + growth + ' bytes for ' + source.length + ' characters');
+  // Leave room for DOM, layout and GC noise. Keeping a complete string per
+  // edit exceeds this by at least a factor of two, even with ASCII text.
+  assert.ok(growth < source.length * edits / 2, 'each undo step retained the document');
+  const traverse = async (key, expected) => {
+    await textarea.evaluate((node, args) => {
+      for (let i = 0; i < args.count; i++) {
+        node.dispatchEvent(new KeyboardEvent('keydown', {key: args.key, ctrlKey: true, bubbles: true}));
+      }
+    }, {key, count: edits});
+    assert.equal(await textarea.inputValue(), expected);
+  };
+  await traverse('z', source);
+  const undone = await retained() - before;
+  t.diagnostic('retained heap after undo: ' + undone + ' bytes');
+  assert.ok(undone < source.length * edits / 2, 'each redo step retained the document');
+  await traverse('y', source + 'x'.repeat(edits));
+});
+
+browserTest('large undo preserves replacements, selection direction and branching redo', async t => {
+  const prefix = 'α'.repeat(40000);
+  const middle = '🎧 accented e\u0301 \t selection';
+  const source = prefix + middle + '\n' + 'z'.repeat(40000);
+  const {page, textarea} = await mount(t, source);
+  await select(textarea, prefix.length, prefix.length + middle.length, 'backward');
+  const first = await snapshot(textarea);
+  await page.keyboard.insertText('🪕');
+  const second = await snapshot(textarea);
+  await page.keyboard.press('Backspace');
+  const third = await snapshot(textarea);
+  assert.equal(third.value, prefix + '\n' + 'z'.repeat(40000));
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await snapshot(textarea), second);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await snapshot(textarea), first);
+  await page.keyboard.press('Control+y');
+  assert.deepEqual(await snapshot(textarea), second);
+  await page.keyboard.press('Control+y');
+  assert.deepEqual(await snapshot(textarea), third);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.type('b');
+  const branched = await snapshot(textarea);
+  await page.keyboard.press('Control+y');
+  assert.deepEqual(await snapshot(textarea), branched);
+  assert.equal(await page.locator('form').getAttribute('data-redo-depth'), '0');
+});
+
+browserTest('large local history survives 512 mixed steps and resets for remote input', async t => {
+  const {textarea} = await mount(t, 'αβ🎧'.repeat(2400));
+  const result = await textarea.evaluate(node => {
+    const states = [];
+    const save = () => [node.value, node.selectionStart, node.selectionEnd, node.selectionDirection];
+    const key = name => node.dispatchEvent(new KeyboardEvent('keydown', {key: name, ctrlKey: true, bubbles: true}));
+    const same = index => save().every((field, i) => field === states[index][i]);
+    const depth = () => [node.form.dataset.undoDepth, node.form.dataset.redoDepth];
+    for (let i = 0; i < 520; i++) {
+      // Moving between edits means the next selection cannot be used as
+      // the end of the previous change. Include split UTF-16 pairs.
+      const start = (i * 101) % (node.value.length - 10);
+      node.setSelectionRange(start, start + i % 5, i % 2 ? 'forward' : 'backward');
+      states.push(save());
+      node.dispatchEvent(new InputEvent('beforeinput', {bubbles: true, inputType: 'insertText'}));
+      if (i === 100) node.value = 'short';
+      else if (i === 101) node.value = 'next'.repeat(2300);
+      else node.setRangeText(i % 3 ? '🎵' : 'abc', node.selectionStart, node.selectionEnd, 'end');
+      node.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText'}));
+    }
+    states.push(save());
+    const limit = depth();
+    for (let i = 519; i >= 8; i--) {
+      key('z');
+      if (!same(i)) return 'undo mismatch at ' + i;
+    }
+    const undone = depth();
+    for (let i = 9; i <= 520; i++) {
+      key('y');
+      if (!same(i)) return 'redo mismatch at ' + i;
+    }
+    key('z');
+    node.value = 'remote';
+    node.dispatchEvent(new Event('gosx:remote-input', {bubbles: true}));
+    key('z');
+    key('y');
+    return {limit, undone, cleared: depth(), value: node.value};
+  });
+  assert.deepEqual(result, {limit: ['512', '0'], undone: ['0', '512'], cleared: ['0', '0'], value: 'remote'});
+});
+
 browserTest('remote input refreshes the visible highlight and invalidates local undo history', async t => {
   const {page, textarea} = await mount(t, 'one');
   await page.keyboard.type('!');
@@ -840,6 +952,7 @@ browserTest('external-undo mode emits no local whole-buffer rollback', async t =
   await select(textarea, 1);
   await page.keyboard.type('B');
   assert.equal(await textarea.inputValue(), 'AB');
+  assert.equal(await page.locator('form').getAttribute('data-undo-depth'), '0');
   await page.keyboard.press('Control+z');
   assert.equal(await textarea.inputValue(), 'AB');
 });

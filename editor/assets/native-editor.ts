@@ -1025,11 +1025,56 @@
       }
     };
 
-    const historySnapshot = () => ({
-      value: textarea.value,
-      start: textarea.selectionStart || 0,
-      end: textarea.selectionEnd || textarea.selectionStart || 0,
-    });
+    // Keep the newest snapshot in each stack self-contained. Encode a
+    // small edit in the preceding snapshot relative to its new neighbor.
+    // Neither stack depends on the live textarea, which may be replaced
+    // by an autosave or changed without a matching beforeinput event.
+    // Bound the copied text and the argument count of fromCharCode.
+    const changeLimit = 4096;
+    const pushHistory = (stack) => {
+      const next = {
+        value: textarea.value,
+        start: textarea.selectionStart,
+        end: textarea.selectionEnd,
+        direction: textarea.selectionDirection,
+      };
+      const previous = stack[stack.length - 1];
+      if (previous && previous.value.length >= 2 * changeLimit && previous.value.length - next.value.length <= changeLimit) {
+        const a = previous.value, b = next.value;
+        // The selection usually bounds the edit. Verify both sides, since
+        // a command, multi-cursor edit or caret jump may change that.
+        let from = Math.min(previous.start, next.start);
+        let tail = Math.min(a.length - previous.end, b.length - next.end);
+        if (a.length - from - tail > changeLimit || !b.startsWith(a.slice(0, from)) || !b.endsWith(a.slice(a.length - tail))) {
+          const limit = Math.min(a.length, b.length);
+          from = 0;
+          while (from < limit && a.charCodeAt(from) === b.charCodeAt(from)) from++;
+          tail = 0;
+          while (tail < limit - from && a.charCodeAt(a.length - 1 - tail) === b.charCodeAt(b.length - 1 - tail)) tail++;
+        }
+        const size = a.length - from - tail;
+        if (size <= changeLimit) {
+          // A sliced string can retain the whole document. Copy just the
+          // removed UTF-16 units, including any unmatched surrogates.
+          const units = new Uint16Array(size);
+          for (let i = 0; i < size; i++) units[i] = a.charCodeAt(from + i);
+          previous.change = {from, to: b.length - tail, units};
+          previous.value = null;
+        }
+      }
+      stack.push(next);
+    };
+
+    const popHistory = (stack) => {
+      const snapshot = stack.pop();
+      const previous = stack[stack.length - 1];
+      if (previous?.change) {
+        const {from, to, units} = previous.change;
+        previous.value = snapshot.value.slice(0, from) + String.fromCharCode(...units) + snapshot.value.slice(to);
+        previous.change = null;
+      }
+      return snapshot;
+    };
 
     const updateHistoryStatus = () => {
       if (form.dataset.undoDepth !== String(localUndo.length)) form.dataset.undoDepth = String(localUndo.length);
@@ -1037,8 +1082,8 @@
     };
 
     const rememberLocalEdit = () => {
-      if (historyApplying) return;
-      localUndo.push(historySnapshot());
+      if (historyApplying || externalUndo || readOnly) return;
+      pushHistory(localUndo);
       if (localUndo.length > 512) localUndo.shift();
       localRedo.length = 0;
       updateHistoryStatus();
@@ -1048,12 +1093,12 @@
       if (externalUndo || readOnly) return false;
       const source = undo ? localUndo : localRedo;
       const destination = undo ? localRedo : localUndo;
-      const snapshot = source.pop();
+      const snapshot = popHistory(source);
       if (!snapshot) return false;
-      destination.push(historySnapshot());
+      pushHistory(destination);
       historyApplying = true;
       textarea.value = snapshot.value;
-      textarea.setSelectionRange(snapshot.start, snapshot.end);
+      textarea.setSelectionRange(snapshot.start, snapshot.end, snapshot.direction);
       dispatchEditorInput({ preserveWhitespaceOnlyLines: true });
       historyApplying = false;
       updateHistoryStatus();
