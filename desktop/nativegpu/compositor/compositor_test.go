@@ -1,6 +1,7 @@
 package compositor
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -293,13 +294,61 @@ func TestMeasureText(t *testing.T) {
 	t.Logf("Text metrics (16px): sans=%.1fx%.1f bold=%.1fx%.1f mono=%.1f serif=%.1f", wReg, hReg, wBold, hBold, wMono, wSerif)
 }
 
+func shouldSkipWithoutGPU(err error) bool {
+	if os.Getenv("GOSX_REQUIRE_GPU") == "1" || err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "no hardware adapter available") || strings.Contains(msg, "no GPU adapter available")
+}
+
+func skipWithoutGPU(t *testing.T, err error) {
+	t.Helper()
+	if shouldSkipWithoutGPU(err) {
+		t.Skipf("no hardware GPU adapter available (set GOSX_REQUIRE_GPU=1 to require): %v", err)
+	}
+	t.Fatalf("NewWGPU failed: %v", err)
+}
+
+func TestCompositorShadersAvoidReservedFilterField(t *testing.T) {
+	for name, src := range map[string]string{
+		"sdfWGSL":   sdfWGSL,
+		"imageWGSL": imageWGSL,
+		"textWGSL":  textWGSL,
+	} {
+		if strings.Contains(src, " filter:") || strings.Contains(src, "in.filter") || strings.Contains(src, "out.filter") {
+			t.Fatalf("%s uses WGSL reserved word \"filter\" as a struct field", name)
+		}
+		if !strings.Contains(src, "css_filter: vec4<f32>") {
+			t.Fatalf("%s missing renamed css_filter field", name)
+		}
+	}
+}
+
+func TestShouldSkipWithoutGPU(t *testing.T) {
+	t.Setenv("GOSX_REQUIRE_GPU", "")
+	if !shouldSkipWithoutGPU(errors.New("nativegpu: no hardware adapter available")) {
+		t.Fatal("expected skip for no hardware adapter available")
+	}
+	if !shouldSkipWithoutGPU(errors.New("nativegpu: no GPU adapter available")) {
+		t.Fatal("expected skip for no GPU adapter available")
+	}
+	if shouldSkipWithoutGPU(errors.New("nativegpu: shader compile failed")) {
+		t.Fatal("must not skip unrelated error")
+	}
+	t.Setenv("GOSX_REQUIRE_GPU", "1")
+	if shouldSkipWithoutGPU(errors.New("nativegpu: no GPU adapter available")) {
+		t.Fatal("must not skip when GOSX_REQUIRE_GPU=1")
+	}
+}
+
 func TestWGPUAndSoftwareParityAndProof(t *testing.T) {
 	const W, H = 800, 500
 	frame := buildShowcaseFrame(W, H)
 
 	gpu, err := NewWGPU(Config{Width: W, Height: H, Scale: 1})
 	if err != nil {
-		t.Fatalf("NewWGPU failed (real Vulkan GPU required): %v", err)
+		skipWithoutGPU(t, err)
 	}
 	defer func() { _ = gpu.Close() }()
 
@@ -530,7 +579,7 @@ func TestWGPUInstancingStress(t *testing.T) {
 	frame := b.Frame()
 	comp, err := NewWGPU(Config{Width: W, Height: H, Scale: 1})
 	if err != nil {
-		t.Fatalf("NewWGPU: %v", err)
+		skipWithoutGPU(t, err)
 	}
 	defer func() { _ = comp.Close() }()
 	wc := comp.(*WGPUCompositor)
