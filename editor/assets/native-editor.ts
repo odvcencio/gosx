@@ -1882,8 +1882,21 @@
     });
     listen(textarea, "beforeinput", (event) => {
       if (composing || event.isComposing || event.inputType === "insertCompositionText") return;
-      if (event.inputType === "historyUndo" || event.inputType === "historyRedo") return;
+      if (event.defaultPrevented || event.inputType === "historyUndo" || event.inputType === "historyRedo") return;
       rememberLocalEdit();
+      // Chromium can emit two input events per newline for one multiline
+      // insertText request. Every listener then processes the same buffer.
+      // Apply the single replacement in Code's existing undo transaction.
+      // Leave clipboard, composition, constrained and multi-cursor edits alone.
+      if (!codeSurface || readOnly || externalUndo || secondaryCursors.length || textarea.readOnly ||
+          textarea.disabled || textarea.maxLength >= 0 || !event.isTrusted || !event.cancelable ||
+          event.inputType !== "insertText" || !event.data?.includes("\n") || event.data.length === 1) return;
+      event.preventDefault();
+      textarea.setRangeText(event.data, textarea.selectionStart, textarea.selectionEnd, "end");
+      textarea.dispatchEvent(new InputEvent("input", {
+        inputType: event.inputType, data: event.data, bubbles: true, composed: true,
+      }));
+      revealSelection(false);
     });
     listen(textarea, "keydown", (event) => {
       if (composing || event.isComposing || event.keyCode === 229) return;

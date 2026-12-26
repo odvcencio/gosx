@@ -217,6 +217,49 @@ browserTest('a hidden external layer leaves native text visible without rewritin
   assert.deepEqual(await ink(), clear);
 });
 
+browserTest('multiline insertText updates Code once and keeps the replacement in view', async t => {
+  const {page, textarea} = await mount(t, 'head\nchange\ntail');
+  const block = ('// 🎛 one\n   \n'.repeat(160)) + 'final';
+  await select(textarea, 5, 11);
+  const events = await textarea.evaluateHandle(node => {
+    const edits = [];
+    node.addEventListener('input', e => edits.push([e.inputType, e.data?.length, e.bubbles]));
+    return edits;
+  });
+  await page.keyboard.insertText(block);
+  await settleRows(page);
+  const inserted = 'head\n' + block + '\ntail';
+  assert.equal(await textarea.inputValue(), inserted);
+  const observed = await events.jsonValue();
+  assert.equal(observed.length, 1, 'one replacement generated duplicate input events');
+  assert.deepEqual(observed[0], ['insertText', block.length, true]);
+  const end = 5 + block.length;
+  assert.deepEqual(await textarea.evaluate(n => [n.selectionStart, n.selectionEnd, n.form.dataset.undoDepth]), [end, end, '1']);
+  assert.equal(await caretVisible(textarea), true);
+  await page.keyboard.press('Control+z');
+  assert.equal(await textarea.inputValue(), 'head\nchange\ntail');
+  assert.deepEqual(await textarea.evaluate(n => [n.selectionStart, n.selectionEnd]), [5, 11]);
+  await page.keyboard.press('Control+Shift+z');
+  assert.equal(await textarea.inputValue(), inserted);
+  await events.dispose();
+});
+
+browserTest('multiline input respects native length limits and a cancelled beforeinput', async t => {
+  const {page, textarea} = await mount(t, 'first');
+  await textarea.evaluate(node => { node.maxLength = 9; });
+  await select(textarea, 5);
+  await page.keyboard.insertText('\nabc\ndef\nxyz');
+  assert.equal(await textarea.inputValue(), 'first\nabc');
+  await textarea.evaluate(node => {
+    node.removeAttribute('maxlength');
+    node.addEventListener('beforeinput', e => e.preventDefault(), {capture: true, once: true});
+  });
+  await page.keyboard.insertText('\nsecond\nthird');
+  assert.equal(await textarea.inputValue(), 'first\nabc');
+  await page.keyboard.press('Control+z');
+  assert.equal(await textarea.inputValue(), 'first');
+});
+
 browserTest('Code Tab follows spaces or tabs settings and ShiftTab is its inverse', async t => {
   const {page, textarea} = await mount(t, 'note');
   await select(textarea, 0);
