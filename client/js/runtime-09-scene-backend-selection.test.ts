@@ -2404,3 +2404,68 @@ test("Scene3D WebGPU device loss counts once (not twice) against the probe's rep
   assert.equal(rendererDiagAfterRecovery.deviceLostInfo.reason, "destroyed");
   assert.equal(probeAfterLoss.lostProbeCount, 1, "still one -- the reprobe/recovery cycle itself must not add another count");
 });
+
+test("Scene3D WebGL-first mount inside a poster stage yields for a paint frame before WebGL init", async () => {
+  const createMountEnv = (withPosterStage: boolean) => {
+    const stage = withPosterStage ? new FakeElement("div", null) : null;
+    if (stage) stage.setAttribute("data-gosx-scene3d-poster-stage", "true");
+    const mount = new FakeElement("div", null);
+    mount.id = withPosterStage ? "scene-webgl-poster" : "scene-webgl-bare";
+    if (stage) stage.appendChild(mount);
+    const env = createContext({
+      elements: [stage || mount],
+      enableWebGL2: true,
+      fetchRoutes: {
+        "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource },
+        "/gosx/bootstrap-feature-scene3d-webgl.js": {
+          text: `
+            window.__webglCreates = 0;
+            ${bootstrapFeatureScene3DWebGLSource}
+            for (var _k of ["prepareScenePBRInitialRenderer", "createScenePBRRendererOrFallback", "createSceneWaterRendererWebGL"]) {
+              (function(name) {
+                var orig = window.__gosx_scene3d_webgl_api[name];
+                if (typeof orig !== "function") return;
+                window.__gosx_scene3d_webgl_api[name] = function() {
+                  window.__webglCreates += 1;
+                  return orig.apply(this, arguments);
+                };
+              })(_k);
+            }
+          `,
+        },
+      },
+      manifest: scene3dWebGLSplitManifest(mount.id, { forceWebGL: true }),
+    });
+    const raf = installManualRAF(env.context);
+    const timers = installManualTimers(env.context);
+    runScript(bootstrapRuntimeSource, env.context, "bootstrap-runtime.js");
+    runScript(bootstrapFeatureScene3DSource, env.context, "bootstrap-feature-scene3d.js");
+    return { mount, env, raf, timers };
+  };
+
+  // 1. Poster stage: waits for requestAnimationFrame -> setTimeout(0) before WebGL init.
+  const poster = createMountEnv(true);
+  await flushAsyncWork();
+  assert.equal(poster.env.context.__webglCreates || 0, 0, "poster-stage WebGL mount must yield before WebGL init");
+  assert.ok(poster.raf.count() >= 1, "poster-stage WebGL mount must schedule requestAnimationFrame before init");
+  poster.raf.flush();
+  poster.timers.runDelay(0);
+  await flushAsyncWork();
+  assert.equal(poster.env.context.__webglCreates, 1, "poster-stage WebGL mount must initialize after paint yield");
+
+  // 2. Bare mount without poster stage: initializes immediately without waiting on rAF.
+  const bare = createMountEnv(false);
+  await flushAsyncWork();
+  assert.equal(bare.env.context.__webglCreates, 1, "bare WebGL mount must not wait on requestAnimationFrame before init");
+
+  // 3. Superseded before paint frame settles: WebGL init is skipped.
+  const superseded = createMountEnv(true);
+  await flushAsyncWork();
+  assert.equal(superseded.env.context.__webglCreates || 0, 0);
+  assert.ok(superseded.raf.count() >= 1);
+  superseded.mount.__gosxScene3DOwner = {};
+  superseded.raf.flush();
+  superseded.timers.runDelay(0);
+  await flushAsyncWork();
+  assert.equal(superseded.env.context.__webglCreates || 0, 0, "superseded mount must skip WebGL init after paint yield");
+});

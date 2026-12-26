@@ -1,13 +1,7 @@
   // Device capability, the renderer choice it allows, and the state shown on the mount.
   function normalizeSceneCapabilityTier(value: any) {
-    switch (String(value || "").trim().toLowerCase()) {
-      case "constrained":
-      case "balanced":
-      case "full":
-        return String(value).trim().toLowerCase();
-      default:
-        return "";
-    }
+    const v = String(value || "").trim().toLowerCase();
+    return v === "constrained" || v === "balanced" || v === "full" ? v : "";
   }
 
   function sceneMediaQueryMatches(query: any) {
@@ -171,39 +165,12 @@
   }
 
   function sceneCapabilityChanged(prev: any, next: any) {
-    if (!prev || !next) {
-      return true;
-    }
-    return prev.tier !== next.tier
-      || prev.coarsePointer !== next.coarsePointer
-      || prev.hover !== next.hover
-      || prev.reducedData !== next.reducedData
-      || prev.lowPower !== next.lowPower
-      || prev.softwareWebGL !== next.softwareWebGL
-      || prev.visualViewportActive !== next.visualViewportActive
-      || prev.deviceMemory !== next.deviceMemory
-      || prev.hardwareConcurrency !== next.hardwareConcurrency;
+    return !prev || !next || ["tier", "coarsePointer", "hover", "reducedData", "lowPower", "softwareWebGL", "visualViewportActive", "deviceMemory", "hardwareConcurrency"].some((k) => prev[k] !== next[k]);
   }
 
   function defaultSceneMaxDevicePixelRatio(capability: any) {
-    if (capability && (capability.reducedData || capability.lowPower)) {
-      switch (capability.tier) {
-        case "constrained":
-          return 1.25;
-        case "balanced":
-          return 1.5;
-        default:
-          return 1.75;
-      }
-    }
-    switch (capability && capability.tier) {
-      case "constrained":
-        return 1.5;
-      case "balanced":
-        return 1.75;
-      default:
-        return 2;
-    }
+    const base = capability?.tier === "constrained" ? 1.5 : capability?.tier === "balanced" ? 1.75 : 2;
+    return capability && (capability.reducedData || capability.lowPower) ? base - 0.25 : base;
   }
 
   function applySceneCapabilityState(mount: any, props: any, capability: any) {
@@ -370,18 +337,8 @@
     }
     return window.__gosx.environment.observe(function() {
       const next = sceneCapabilityProfile(props);
-      if (!sceneCapabilityChanged(capability, next)) {
-        return;
-      }
-      capability.tier = next.tier;
-      capability.coarsePointer = next.coarsePointer;
-      capability.hover = next.hover;
-      capability.reducedData = next.reducedData;
-      capability.lowPower = next.lowPower;
-      capability.softwareWebGL = next.softwareWebGL;
-      capability.visualViewportActive = next.visualViewportActive;
-      capability.deviceMemory = next.deviceMemory;
-      capability.hardwareConcurrency = next.hardwareConcurrency;
+      if (!sceneCapabilityChanged(capability, next)) return;
+      Object.assign(capability, next);
       applySceneCapabilityState(mount, props, capability);
       onChange("capability");
     }, { immediate: false });
@@ -485,34 +442,33 @@
     for (let i = 0; i < bindings.length; i++) {
       const output = bindings[i];
       const kind = output.getAttribute("data-gosx-scene3d-status") || "";
-      let value = "";
+      let value = "", state = "", hidden = false;
       if (kind === "renderer") {
         value = backend === "starting" ? "starting…" : sceneStatusBindingLabel(backend);
-        output.hidden = false;
-        setAttrValue(output, "data-state", backend);
+        state = backend;
       } else if (kind === "adapter") {
         const truth = mount.__gosxScene3DRenderBackendTruth;
         if (!truth) continue;
         const info = truth.adapterInfo || {};
         const adapter = truth.adapter || [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(" ");
         value = adapter || "adapter details unavailable";
-        output.hidden = false;
-        setAttrValue(output, "data-state", adapter ? "ready" : "unavailable");
+        state = adapter ? "ready" : "unavailable";
       } else if (kind === "fallback") {
         value = fallback ? "· fallback: " + sceneStatusBindingLabel(fallback) : "";
-        output.hidden = !fallback;
-        setAttrValue(output, "data-state", fallback ? "active" : "none");
+        hidden = !fallback;
+        state = fallback ? "active" : "none";
       } else if (kind === "quality") {
         value = quality === "measuring" ? "measuring…" : sceneStatusBindingLabel(quality);
-        output.hidden = false;
-        setAttrValue(output, "data-state", quality);
+        state = quality;
       } else if (kind === "frame-p95") {
-        value = Number.isFinite(frameP95) && frameP95 > 0 ? frameP95.toFixed(1) + " ms" : "measuring…";
-        output.hidden = false;
-        setAttrValue(output, "data-state", value === "measuring…" ? "measuring" : "ready");
+        const ok = Number.isFinite(frameP95) && frameP95 > 0;
+        value = ok ? frameP95.toFixed(1) + " ms" : "measuring…";
+        state = ok ? "ready" : "measuring";
       } else {
         continue;
       }
+      output.hidden = hidden;
+      setAttrValue(output, "data-state", state);
       if (output.textContent !== value) {
         output.textContent = value;
         // A texture-mode HTML surface holds a raster of this DOM mirror.
@@ -528,4 +484,16 @@
         }
       }
     }
+  }
+
+  async function sceneYieldForPosterPaint(mount: any, props: any, capability: any) {
+    if (!sceneMountWantsWebGLFirst(props, capability)) return;
+    if (!(mount.getAttribute?.("data-gosx-scene3d-poster") || mount.closest?.("[data-gosx-scene3d-poster-stage]"))) return;
+    if ((typeof document !== "undefined" && document.visibilityState === "hidden") || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return;
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => { if (done) return; done = true; clearTimeout(guard); resolve(); };
+      const guard = setTimeout(finish, 80);
+      window.requestAnimationFrame(() => { setTimeout(finish, 0); });
+    });
   }
