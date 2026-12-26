@@ -211,7 +211,7 @@ interface DomScopeLike {
     if (gosxGlobal && typeof gosxGlobal.reportIssue === "function") {
       return gosxGlobal.reportIssue(Object.assign({ error }, metadata) as unknown as Record<string, unknown>);
     }
-    console.error("[gosx] runtime DOM operation failed:", error);
+    console.error("[gosx] DOM op:", error);
     return null;
   }
 

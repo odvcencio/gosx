@@ -203,7 +203,7 @@
       }
       const hydrateFn = window.__gosx_hydrate_engine_surface;
       if (typeof hydrateFn !== "function") {
-        console.error("[gosx] __gosx_hydrate_engine_surface not available — shared WASM not loaded");
+        console.error("[gosx] missing WASM hydrate_engine_surface");
         paintEngineSurfaceMissing(placeholder, component);
         return;
       }
@@ -223,7 +223,7 @@
         try {
           propsJSON = _decodeBase64Props(propsB64);
         } catch (e) {
-          console.warn("[gosx] failed to decode props for engine surface " + component + ":", e);
+          console.warn("[gosx] props decode " + component + ":", e);
           propsJSON = "{}";
         }
       }
@@ -242,7 +242,7 @@
         const buf = await resp.arrayBuffer();
         programData = new Uint8Array(buf);
       } catch (e) {
-        console.error("[gosx] failed to fetch engine surface bytecode " + component + " from " + bytecodeURL + ":", e);
+        console.error("[gosx] bytecode " + component + " " + bytecodeURL + ":", e);
         surfaceInstances.delete(id);
         paintEngineSurfaceMissing(canvas, component);
         return;
@@ -258,13 +258,13 @@
       try {
         const result = hydrateFn(id, component, propsJSON, programData, "json", canvas);
         if (typeof result === "string" && result !== "") {
-          console.error("[gosx] hydrate engine surface " + component + " failed: " + result);
+          console.error("[gosx] hydrate " + component + ": " + result);
           surfaceInstances.delete(id);
           paintEngineSurfaceMissing(canvas, component);
           return;
         }
       } catch (e) {
-        console.error("[gosx] hydrate engine surface " + component + " threw:", e);
+        console.error("[gosx] hydrate " + component + ":", e);
         surfaceInstances.delete(id);
         paintEngineSurfaceMissing(canvas, component);
         return;
@@ -356,7 +356,7 @@
         } catch (e) {
           // Surface owns its errors — log once and keep ticking; a buggy
           // surface shouldn't break the rest of the page.
-          console.error("[gosx] engine surface tick threw for " + id + ":", e);
+          console.error("[gosx] tick " + id + ":", e);
         }
         instance.raf = engineFrame(tick);
       }
@@ -573,7 +573,7 @@
       if (!placeholders.length) return;
       const promises = Array.from(placeholders).map(function(el) {
         return mountEngineSurface(el).catch(function(e) {
-          console.error("[gosx] unexpected error mounting engine surface:", e);
+          console.error("[gosx] engine mount:", e);
         });
       });
       await Promise.all(promises);
@@ -613,7 +613,7 @@
         JSON.parse(decoded);
         return decoded;
       } catch (e) {
-        console.warn("[gosx] failed to decode props for surface " + (component || "") + ":", e);
+        console.warn("[gosx] props decode " + (component || "") + ":", e);
         return "{}";
       }
     }
@@ -635,7 +635,7 @@
       }
       const hydrateFn = window.__gosx_hydrate;
       if (typeof hydrateFn !== "function") {
-        console.error("[gosx] __gosx_hydrate not available — shared WASM not loaded");
+        console.error("[gosx] missing WASM hydrate");
         paintEngineSurfaceMissing(placeholder, component);
         return;
       }
@@ -654,13 +654,13 @@
       try {
         const result = hydrateFn(surfaceKind, id, component, propsJSON, "{}", "json");
         if (typeof result === "string" && result !== "") {
-          console.error("[gosx] hydrate surface " + component + " (" + surfaceKind + ") failed: " + result);
+          console.error("[gosx] hydrate " + component + " (" + surfaceKind + "): " + result);
           surfaceInstances.delete(id);
           paintEngineSurfaceMissing(canvas, component);
           return;
         }
       } catch (e) {
-        console.error("[gosx] hydrate surface " + component + " (" + surfaceKind + ") threw:", e);
+        console.error("[gosx] hydrate " + component + " (" + surfaceKind + "):", e);
         surfaceInstances.delete(id);
         paintEngineSurfaceMissing(canvas, component);
         return;
@@ -763,7 +763,7 @@
           // A buggy board shouldn't break the rest of the page — log once a
           // frame and keep going. (The render-loop owns its errors, mirroring
           // _startEngineSurfaceRAF.)
-          console.error("[gosx] canvas2d paint loop threw for " + id + ":", e);
+          console.error("[gosx] canvas2d " + id + ":", e);
         }
         instance.raf = engineFrame(frame);
       }
@@ -1021,7 +1021,7 @@
           // and keep going (mirrors the painter loop). NOT a backend fallback: by
           // here the GPU path is live; a transient render error is not a reason to
           // tear down and re-mount on the painter.
-          console.error("[gosx] canvas2d WebGPU paint loop threw for " + id + ":", e);
+          console.error("[gosx] canvas2d WebGPU " + id + ":", e);
         }
         instance.raf = engineFrame(frame);
       }
@@ -1089,7 +1089,7 @@
         try {
           fn(id, kind, new Float64Array(floats), "");
         } catch (e) {
-          console.error("[gosx] __gosx_canvas_event threw for " + id + ":", e);
+          console.error("[gosx] canvas_event " + id + ":", e);
         }
       }
 
@@ -1344,7 +1344,7 @@
       if (!placeholders.length) return;
       const promises = Array.from(placeholders).map(function(el) {
         return mountSurfaceKind(el).catch(function(e) {
-          console.error("[gosx] unexpected error mounting surface-kind placeholder:", e);
+          console.error("[gosx] surface mount:", e);
         });
       });
       await Promise.all(promises);

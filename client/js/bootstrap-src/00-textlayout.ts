@@ -29,7 +29,7 @@
   window.__gosx_engine_factories = engineFactories;
   window.__gosx_register_engine_factory = function(name, factory) {
     if (!name || typeof factory !== "function") {
-      console.error("[gosx] invalid engine factory registration");
+      console.error("[gosx] invalid engine factory");
       return;
     }
     engineFactories[name] = factory;
@@ -46,11 +46,11 @@
   document.addEventListener("DOMContentLoaded", function() {
     window.__gosx_register_engine_factory = function(name, factory) {
       if (!name || typeof factory !== "function") {
-        console.error("[gosx] invalid engine factory registration");
+        console.error("[gosx] invalid engine factory");
         return;
       }
       if (Object.prototype.hasOwnProperty.call(engineFactories, name)) {
-        console.error("[gosx] engine factory already registered; late override rejected:", name);
+        console.error("[gosx] duplicate engine factory:", name);
         return;
       }
       engineFactories[name] = factory;
@@ -293,7 +293,7 @@
         }
         entry(value, signalName, valueJSON);
       } catch (error) {
-        console.error("[gosx] shared signal subscriber failed:", error);
+        console.error("[gosx] signal listener:", error);
       }
     }
   }
@@ -447,7 +447,7 @@
       try {
         listener(detail);
       } catch (error) {
-        console.error("[gosx] diagnostics subscriber failed:", error);
+        console.error("[gosx] diagnostics listener:", error);
       }
     }
     if (document && typeof document.dispatchEvent === "function" && typeof CustomEvent === "function") {
@@ -745,7 +745,7 @@
     try {
       return fn.apply(null, args);
     } catch (error) {
-      console.error("[gosx] text layout engine call failed (" + method + "):", error);
+      console.error("[gosx] textlayout " + method + ":", error);
       return undefined;
     }
   }
@@ -837,14 +837,14 @@
       try {
         listener(revision);
       } catch (error) {
-        console.error("[gosx] text layout invalidation listener failed:", error);
+        console.error("[gosx] textlayout listener:", error);
       }
     }
   }
 
   window.__gosx_register_text_layout_engine = function(impl) {
     if (!impl || typeof impl !== "object") {
-      console.error("[gosx] invalid text layout engine registration");
+      console.error("[gosx] invalid textlayout engine");
       return;
     }
     textLayoutEngineImpl = impl;
@@ -1116,7 +1116,7 @@
       resolveOnError: true,
       failure() {
         // Keep progressive-enhancement failure and retry on the error event.
-        console.warn("[gosx] failed to load the text layout engine chunk: " + src);
+        console.warn("[gosx] textlayout load failed: " + src);
         textLayoutEngineLoad = null;
         return false;
       },

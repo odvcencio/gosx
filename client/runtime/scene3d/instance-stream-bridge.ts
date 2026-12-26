@@ -112,7 +112,7 @@
   function reportChunkLoadFailure(mount: any, batchId: any) {
     var reason = "instance-stream chunk failed to load";
     try {
-      console.error("[gosx] scene3d instance-stream: " + reason + (batchId ? " (batch " + batchId + ")" : ""));
+      console.error("[gosx] instance-stream: " + reason + (batchId ? " " + batchId : ""));
     } catch (_e) {}
     if (mount && typeof mount.dispatchEvent === "function") {
       var detail = { reason: reason, batchId: batchId || "" };
@@ -143,7 +143,7 @@
         var fn = window.__gosx_scene3d_instance_stream_apply;
         if (typeof fn !== "function") {
           loadPromise = null;
-          throw new Error("instance-stream chunk loaded but did not publish its apply function");
+          throw new Error("instance-stream missing apply");
         }
         return fn;
       },

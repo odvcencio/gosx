@@ -37,7 +37,7 @@ function sceneChunkAddress(key: string): Promise<{ url: string; integrity: strin
     })
     .catch(function(error: any) {
       sceneChunkIndexLoads[index] = null;
-      throw new Error("failed to load the chunk index for scene3d-" + key + ": " + (error?.message || error));
+      throw new Error("chunk index for scene3d-" + key + ": " + (error?.message || error));
     }));
   return load.then(function(entries: any) {
     const folder = index.slice(0, index.lastIndexOf("/") + 1);
@@ -102,7 +102,7 @@ function loadSceneGatedFeature(kind: string, url: string, integrity: string, req
     nonce: typeof gosxApplyCurrentScriptNonce === "function" ? gosxApplyCurrentScriptNonce : undefined,
     ready() {
       const loaded = sceneGatedFeatureAPI(kind);
-      if (!loaded) throw new Error(name + " chunk loaded but did not publish API");
+      if (!loaded) throw new Error(name + " missing API");
       return loaded;
     },
     failure(error: any) { return error?.message ? error : new Error("failed to load " + name + " chunk"); },

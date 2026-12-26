@@ -358,7 +358,7 @@
       const list = Array.from(set);
       for (const callback of list) {
         try { callback.apply(null, args); } catch (error) {
-          if (window.console && typeof window.console.error === "function") window.console.error("[gosx] motion phase failed:", error);
+          console?.error?.("[gosx] motion phase:", error);
         }
       }
     }
@@ -370,7 +370,7 @@
         writes = new Map();
         for (const callback of pending.values()) {
           try { callback(currentFrameMS); } catch (error) {
-            if (window.console && typeof window.console.error === "function") window.console.error("[gosx] motion write failed:", error);
+            console?.error?.("[gosx] motion write:", error);
           }
         }
       }
@@ -391,7 +391,7 @@
         for (const [id, callback] of callbacks) {
           if (!callbacks.delete(id)) continue;
           try { callback(currentFrameMS); } catch (error) {
-            if (window.console && typeof window.console.error === "function") window.console.error("[gosx] scheduled frame failed:", error);
+            console?.error?.("[gosx] frame:", error);
           }
         }
         activeFrameCallbacks = null;
@@ -410,7 +410,7 @@
           if (callback(currentFrameMS, deltaSeconds) === false) continuous.delete(callback);
         } catch (error) {
           continuous.delete(callback);
-          if (window.console && typeof window.console.error === "function") window.console.error("[gosx] motion animation stopped:", error);
+          console?.error?.("[gosx] motion stopped:", error);
         }
       }
       metrics.maxEvaluateMS = Math.max(metrics.maxEvaluateMS, motionNow() - phaseStart);
@@ -432,7 +432,7 @@
         }
         try { record.callback(currentFrameMS, deltaSeconds); } catch (error) {
           record.active = false;
-          if (window.console && typeof window.console.error === "function") window.console.error("[gosx] scene frame failed:", error);
+          console?.error?.("[gosx] scene frame:", error);
         }
       }
       metrics.maxRenderMS = Math.max(metrics.maxRenderMS, motionNow() - phaseStart);

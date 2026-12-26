@@ -201,7 +201,7 @@
       try {
         listener(textLayoutRevision);
       } catch (error) {
-        console.error("[gosx] text layout invalidation listener failed:", error);
+        console.error("[gosx] textlayout listener:", error);
       }
     }
   }
@@ -247,7 +247,7 @@
       try {
         texts = JSON.parse(textsJSON);
       } catch (e) {
-        console.error("[gosx] invalid text measurement payload:", e);
+        console.error("[gosx] text measure:", e);
         return JSON.stringify([]);
       }
     }
@@ -1724,7 +1724,7 @@
       try {
         result = impl(text, font, maxWidth, whiteSpace, lineHeight, normalizedOptions);
       } catch (error) {
-        console.error("[gosx] text layout implementation failed:", error);
+        console.error("[gosx] textlayout:", error);
       }
     }
     if (!result || !Array.isArray(result.lines)) {
@@ -1754,7 +1754,7 @@
       try {
         result = textLayoutMetricsExternalImpl(text, font, maxWidth, whiteSpace, lineHeight, normalizedOptions);
       } catch (error) {
-        console.error("[gosx] text layout metrics implementation failed:", error);
+        console.error("[gosx] text metrics:", error);
       }
     }
     if (!result || typeof result !== "object") {
@@ -1809,7 +1809,7 @@
       try {
         result = textLayoutRangesExternalImpl(text, font, maxWidth, whiteSpace, lineHeight, normalizedOptions);
       } catch (error) {
-        console.error("[gosx] text layout ranges implementation failed:", error);
+        console.error("[gosx] text ranges:", error);
       }
     }
     if (!result || !Array.isArray(result.lines)) {
@@ -2446,7 +2446,7 @@
       try {
         record.onUpdate(result, config);
       } catch (error) {
-        console.error("[gosx] text layout onUpdate failed:", error);
+        console.error("[gosx] text onUpdate:", error);
       }
     }
 

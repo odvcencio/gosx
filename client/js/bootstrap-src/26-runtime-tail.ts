@@ -18,7 +18,7 @@
   window.__gosx_register_bootstrap_feature = function(name, factory) {
     const featureName = String(name || "").trim();
     if (!featureName || typeof factory !== "function") {
-      console.error("[gosx] invalid bootstrap feature registration");
+      console.error("[gosx] invalid feature");
       return;
     }
     bootstrapFeatureFactories[featureName] = factory;
@@ -195,7 +195,7 @@
       activeBootstrapFeatures.set(name, feature);
       return feature;
     } catch (error) {
-      console.error("[gosx] failed to initialize bootstrap feature " + name + ":", error);
+      console.error("[gosx] feature init " + name + ":", error);
       return null;
     }
   }
@@ -270,7 +270,7 @@
         clearTimeout(timer);
         if (message) reject(new Error(message + (src ? " (" + src + ")" : ""))); else resolve();
       };
-      const timer = setTimeout(function() { settle("Scene3D chunk did not signal readiness within " + timeoutMS + " ms"); }, timeoutMS);
+      const timer = setTimeout(function() { settle("did not signal readiness within " + timeoutMS + " ms"); }, timeoutMS);
       const prev = window.__gosx_scene3d_loaded;
       window.__gosx_scene3d_loaded = function() {
         if (typeof prev === "function") prev();
@@ -279,7 +279,7 @@
         window.__gosx_mount_late_engine_factory?.("GoSXScene3D");
       };
       script?.addEventListener?.("error", function() { settle("Scene3D chunk failed to load"); });
-      script?.addEventListener?.("load", function() { if (!window.__gosx_scene3d_available) settle("Scene3D chunk ran but did not signal readiness"); });
+      script?.addEventListener?.("load", function() { if (!window.__gosx_scene3d_available) settle("ran but did not signal readiness"); });
     });
   }
 

@@ -17,7 +17,7 @@
 
   const contract: any = (window as any).__gosx_runtime_contract;
   if (!contract) {
-    console.error("[gosx] generated runtime ABI contract is missing");
+    console.error("[gosx] runtime ABI missing");
     return;
   }
 

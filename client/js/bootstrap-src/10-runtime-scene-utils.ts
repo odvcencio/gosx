@@ -69,7 +69,7 @@
       }
       return value;
     } catch (e) {
-      console.error("[gosx] failed to parse manifest:", e);
+      console.error("[gosx] manifest:", e);
       if (window.__gosx && typeof window.__gosx.reportIssue === "function") {
         window.__gosx.reportIssue({
           scope: "bootstrap",
@@ -295,7 +295,7 @@
   async function fetchRuntimeResponse(runtimeRef) {
     const response = await fetch(runtimeRef.path);
     if (!response.ok) {
-      throw new Error("runtime fetch failed with status " + response.status);
+      throw new Error("HTTP " + response.status);
     }
     return response;
   }
