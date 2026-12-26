@@ -808,27 +808,32 @@ browserTest('multi-cursor deletion removes whole supplementary characters', asyn
   }
 });
 
-browserTest('undo during an in-flight autosave queues the undone text', async t => {
-  const {page, textarea} = await mount(t, 'A', {formAttrs: 'data-autosave-url="/save"'});
-  await page.evaluate(() => {
-    window.__saveRequests = [];
-    window.fetch = (url, options) => new Promise(resolve => {
-      window.__saveRequests.push({body: String(options.body), resolve});
+for (const [action, start, expected] of [['replace', 0, 'B'], ['append', 1, 'AB']]) {
+  browserTest('undo during an in-flight autosave queues the undone text after ' + action, async t => {
+    const {page, textarea} = await mount(t, 'A', {formAttrs: 'data-autosave-url="/save"'});
+    await page.evaluate(() => {
+      window.__saveRequests = [];
+      window.fetch = (url, options) => new Promise(resolve => {
+        window.__saveRequests.push({body: String(options.body), resolve});
+      });
     });
+    await select(textarea, start, 1);
+    await page.keyboard.type('B');
+    await page.waitForFunction(() => window.__saveRequests.length === 1, null, {timeout: 10000});
+    assert.equal(await textarea.inputValue(), expected);
+    const savedContent = index => page.evaluate(index =>
+      new URLSearchParams(window.__saveRequests[index].body).getAll('content'), index);
+    assert.deepEqual(await savedContent(0), [expected]);
+    await page.keyboard.press('Control+z');
+    assert.equal(await textarea.inputValue(), 'A');
+    await page.evaluate(() => window.__saveRequests[0].resolve(new Response('{}', {status: 200})));
+    await page.waitForFunction(() => window.__saveRequests.length === 2, null, {timeout: 10000});
+    assert.deepEqual(await savedContent(1), ['A']);
+    assert.notEqual(await page.locator('#editor-save-status').textContent(), 'Saved');
+    await page.evaluate(() => window.__saveRequests[1].resolve(new Response('{}', {status: 200})));
+    await page.waitForFunction(() => document.querySelector('#editor-save-status').textContent === 'Saved', null, {timeout: 10000});
   });
-  await select(textarea, 1);
-  await page.keyboard.type('B');
-  await page.waitForFunction(() => window.__saveRequests.length === 1, null, {timeout: 10000});
-  assert.match(await page.evaluate(() => window.__saveRequests[0].body), /content=B/);
-  await page.keyboard.press('Control+z');
-  assert.equal(await textarea.inputValue(), 'A');
-  await page.evaluate(() => window.__saveRequests[0].resolve(new Response('{}', {status: 200})));
-  await page.waitForFunction(() => window.__saveRequests.length === 2, null, {timeout: 10000});
-  assert.match(await page.evaluate(() => window.__saveRequests[1].body), /content=A/);
-  assert.notEqual(await page.locator('#editor-save-status').textContent(), 'Saved');
-  await page.evaluate(() => window.__saveRequests[1].resolve(new Response('{}', {status: 200})));
-  await page.waitForFunction(() => document.querySelector('#editor-save-status').textContent === 'Saved', null, {timeout: 10000});
-});
+}
 
 browserTest('online event retries a failed autosave of the same draft', async t => {
   const {page, textarea} = await mount(t, 'A', {formAttrs: 'data-autosave-url="/save"'});
