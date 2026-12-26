@@ -135,7 +135,7 @@ const probeFramesScript = `(async () => {
   out.capErr = window.__capErr;
   const level = 2;
 ` + probeRefJS + `
-  const frameFor = (key, tiles) => { const f = window.__frames[key]; if (!f || !f.cas.length) return null; const cas = f.cas.map((c, i) => ({ tile: tiles[i].tile, n: c.n, d: c.d, s: c.s, om: [f.x - Math.floor(f.x / tiles[i].tile) * tiles[i].tile, f.z - Math.floor(f.z / tiles[i].tile) * tiles[i].tile] })); return { cas, gen: f.gen }; };
+  const frameFor = (key, tiles) => { const f = window.__frames[key]; if (!f || !f.cas.length) return null; const cas = f.cas.map((c, i) => ({ tile: tiles[i].tile, n: c.n, d: c.d, s: c.s, om: [f.x, f.z].map((v) => v - Math.floor(v / tiles[i].tile) * tiles[i].tile - tiles[i].tile / c.n / 2) })); return { cas, gen: f.gen }; };
   const tilesOf = (cas) => (cas.length === 3 ? info.low : info.high);
   const errAgainst = (reading, key) => {
     const f = window.__frames[key]; if (!f || !f.cas.length) return null;

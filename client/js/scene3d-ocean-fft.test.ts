@@ -125,6 +125,26 @@ test("graphParams reach the graph's uniforms; graphTween overrides the graph's t
   assert.equal(runner.value("windSpeed"), 5);
 });
 
+// Reads the lookup of the probe kernel that the device was given as JavaScript: which texel a place falls in, and how far into it.
+function probeLookup(code: string): (px: number, ox: number, lc: number, nc: number) => { x0: number; rx: number } {
+  const from = code.indexOf("let u = "), to = code.indexOf("let x1 = ", from);
+  assert.ok(from > 0 && to > from, "the kernel still looks its texels up in this block");
+  const body = code.slice(from, to).replace(/\blet /g, "const ").replace(/\bfloor\(/g, "Math.floor(").replace(/\bu32\(/g, "Math.trunc(").replace(/\bf32\(/g, "(");
+  return new Function("px", "ox", "lc", "nc", "const pz = px, oz = ox;\n" + body + "\nreturn { x0, rx };") as ReturnType<typeof probeLookup>;
+}
+
+test("the kernel that answers a boat finds texel j at j * tile / n, where the drawn sea has it", () => {
+  const s = standalone(), resources: OceanResources = {}, h = s.host();
+  frame(s, resources, h, ocean());
+  const code = s.fake.state.shaderModules.map((m) => m.code!).find((c) => /let u = \(\(px \+ ox\) \/ lc\);/.test(c));
+  assert.ok(code, "the device got the probe kernel");
+  const lookup = probeLookup(code!), n = 64, tile = 1600;
+  for (const j of [0, 1, 31, 63]) assert.deepEqual({ ...lookup(j * tile / n, 0, tile, n) }, { x0: j, rx: 0 }, "texel " + j);
+  assert.deepEqual({ ...lookup(12.5, 0, tile, n) }, { x0: 0, rx: 0.5 }, "half way to the next texel");
+  assert.deepEqual({ ...lookup(tile, 0, tile, n) }, { x0: 0, rx: 0 }, "the texture repeats");
+  assert.deepEqual({ ...lookup(-25, 0, tile, n) }, { x0: 63, rx: 0 }, "also below zero");
+});
+
 test("the low tier draws three cascades; the surface uniform carries tile, band centre, wrapped water offsets and the foam window", () => {
   const s = standalone(), resources: OceanResources = {}, h = s.host({ tier: "low" });
   const env = ocean({ graphParams: { windSpeed: 12, driftX: 3.3, driftZ: -1.7, foamThreshold: 0.4 }, graphTween: 0 });
@@ -137,12 +157,14 @@ test("the low tier draws three cascades; the surface uniform carries tile, band 
   assert.deepEqual([d[0], d[4], d[8]], Array.from(info.cascades, (c) => c.tile));
   assert.ok(Math.abs(d[1] - Math.sqrt(info.cascades[0].kMin * info.cascades[0].kMax)) < 1e-6);
   // One second of drift at 3.3 and -1.7 m/s: the offsets wrapped by each tile (floored), in float64 until the upload.
+  // Texel j holds the water at j * tile / n and is sampled at j + 0.5, so half a texel comes off.
   const wx = 3.3 * 1, wz = -1.7 * 1, wrap = (v: number, m: number) => v - Math.floor(v / m) * m;
   info.cascades.forEach((c, i) => {
-    assert.ok(Math.abs(d[24 + i * 4] - wrap(wx, c.tile)) < 1e-4, `cascade ${i} x: ${d[24 + i * 4]} vs ${wrap(wx, c.tile)}`);
-    assert.ok(Math.abs(d[25 + i * 4] - wrap(wz, c.tile)) < 1e-4);
+    const half = c.tile / c.n / 2;
+    assert.ok(Math.abs(d[24 + i * 4] - (wrap(wx, c.tile) - half)) < 1e-4, `cascade ${i} x: ${d[24 + i * 4]} vs ${wrap(wx, c.tile) - half}`);
+    assert.ok(Math.abs(d[25 + i * 4] - (wrap(wz, c.tile) - half)) < 1e-4);
   });
-  assert.ok(d[25] >= 0 && d[25] < info.cascades[0].tile, "wrapped offsets are never negative");
+  assert.ok(d[25] >= -info.cascades[0].tile / info.cascades[0].n / 2 && d[25] < info.cascades[0].tile, "wrapped offsets start half a texel below zero");
   assert.ok(Math.abs(d[16] - 1 / (info.foam.cell * info.foam.width)) < 1e-9);
   assert.equal(Math.fround(d[18]), Math.fround(0.4), "the foam threshold is the graph parameter, not a JS constant");
   const water = s.api.water()!;
