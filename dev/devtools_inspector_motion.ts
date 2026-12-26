@@ -73,6 +73,8 @@ interface MotionEntry {
   draft?: MotionDraft; read?: Promise<void> | null;
   /** The place of the program, as in its draft. Its line on the page tells it only before the first save. */
   place?: [number, number]; settled?: boolean; saved?: boolean;
+  /** The signals that got a save which was made for other keys than the ones that this page runs. */
+  moved?: Set<string>;
 }
 interface MotionTransportHandle {
   state(): { paused: boolean; time: number; duration: number }; restore(saved: unknown): void; pause(): void; seek(ms: number): void;
@@ -118,7 +120,7 @@ interface Window {
 (() => {
   "use strict";
   const slots = ["v1", "v2", "v3"];
-  const unfit = "An edit in this slot does not fit the program, so the preview shows the source. ";
+  const unfit = "An edit in this slot does not fit the program, so the preview leaves out the edits of the slot. ";
   // A reload can be enough when the page is older than its source.
   const unfitNote = (p: MotionPreview) => unfit+(p.sourceError || "Discard the slot to go on.");
   const reloadNote = "Source revision changed. Reload before saving.";
@@ -492,6 +494,44 @@ interface Window {
   }
   const specPath = (field: string) => ["axis","selector"].includes(field) ? "source." + field : field;
   function signal(program: MotionProgram, id: string) { return program.signals.find(s => s.id === id); }
+  // Go writes a float32 with fewer digits than its literal, a scene.Vector3 as an object, and
+  // an array with the zeros that its literal leaves out.
+  const keyNumbers = (value: unknown) => (Array.isArray(value) ? value : value && typeof value === "object" ?
+    axes.map(axis => (value as Record<string, number>)[axis] || 0) : [value]).map(n => Math.fround(n)).join().replace(/(^|,)0(,0)*$/,"");
+  const sameKeys = (a: MotionFrame[] = [], b: MotionFrame[] = []) => a.length === b.length &&
+    a.every((key,i) => key.at === b[i].at && keyNumbers(key.value) === keyNumbers(b[i].value));
+  const sourceKeys = (entry: MotionEntry, id: string) => entry.metadata.get(siteKey(id,fieldOrigin(entry,id,"frames")))?.fields.frames;
+  // Other code can change a list of keys that the source declares, for example while the app
+  // starts. Then a key can have another number in the program than in the source.
+  function otherKeys(entry: MotionEntry, id: string) {
+    const frames = sourceKeys(entry,id);
+    return Boolean(entry.moved?.has(id)) || Array.isArray(frames) && !sameKeys(frames,signal(entry.program,id)?.frames);
+  }
+  // After a reload the page can hold a later source or another branch without a place for this edit.
+  function onSite(entry: MotionEntry, e: MotionEdit) {
+    const site = e.motion && fieldOrigin(entry,e.motion.signalId,e.field);
+    return !site || site.line === e.line && site.column === e.column;
+  }
+  // The second try of a save can come from a page whose program has other keys by now. A page
+  // that is older than its source can tell that only by the old value of each edit.
+  function movedKeys(entry: MotionEntry, edits: MotionEdit[]) {
+    const moved = new Set<string>();
+    for (const e of edits) {
+      const {motion:owner,field,file,expected,baseSha256} = e;
+      if (!owner || !field.startsWith("frames") || field.endsWith(".ease") || !onSite(entry,e)) continue;
+      const id = owner.signalId, frames = signal(entry.program,id)?.frames;
+      const own = [entry.base[file],entry.next?.[file]].includes(baseSha256);
+      if (!own && sourceKeys(entry,id) || (field === "frames" ? !sameKeys(expected as MotionFrame[],frames) :
+          keyNumbers(expected) !== keyNumbers(getField({frames},field)))) {
+        moved.add(id);
+        if (own) (entry.moved ||= new Set()).add(id);
+      }
+    }
+    return moved;
+  }
+  // A key that is only in the preview also moves the numbers of the keys behind it.
+  const previewKeys = (p: MotionPreview, id: string) =>
+    p.local[p.d.active].some(e => e.motion?.signalId === id && e.field.startsWith("frames"));
   function motionEdit(p: MotionPreview, id: string, field: string, value: unknown, op: string = "set") {
     const e = p.entry;
     const origin = fieldOrigin(e,id,field);
@@ -502,7 +542,7 @@ interface Window {
       expected = parts.reduce((v,k) => (v as MotionFields | undefined)?.[k], meta.fields[parent!]) ?? missing;
     }
     const editable = origin?.editable && expected !== undefined &&
-      (parent !== "frames" || Array.isArray(meta?.fields.frames));
+      (parent !== "frames" || Array.isArray(meta?.fields.frames) && !otherKeys(e,id) && !previewKeys(p,id));
     if (!editable) expected = getField(signal(e.program, id), specPath(field)) ?? missing;
     return {file: editable ? origin!.file : "", line: origin?.line, column: origin?.column,
       baseSha256: editable ? e.next?.[origin!.file] ?? e.base[origin!.file] : undefined, motion: {programId:e.program.id, signalId:id},
@@ -517,22 +557,31 @@ interface Window {
     }
   }
   function put(p: MotionPreview, edit: MotionEdit) {
+    const id = edit.motion?.signalId, frames = edit.field.startsWith("frames");
+    const known = p.entry.metadata.has(siteKey(id,fieldOrigin(p.entry,id!,edit.field)));
+    const why = id && !known && p.sourceError || (frames && otherKeys(p.entry,id!) ? "these keys are not the keys in the source." :
+      frames && sourceKeys(p.entry,id!) && previewKeys(p,id!) ? "the slot already has key edits that are not in the source. Discard the slot to save new ones." :
+      "no editable source literal.");
     if (edit.file && edit.baseSha256) p.d.base[edit.file] ||= edit.baseSha256;
     const edits = edit.file ? p.d.slots[p.d.active].edits : p.local[p.d.active];
     checkKeys(p,edits,edit);
-    const whole = edits.findIndex(e => e.field === "frames" && e.motion?.signalId === edit.motion?.signalId);
-    if (whole >= 0 && edit.field.startsWith("frames[")) {
+    const whole = edits.findIndex(e => e.field === "frames" && e.motion?.signalId === id);
+    if (!edit.file && frames) {
+      // These have the numbers of the keys on screen, so each one needs the ones before it.
+      if (edits.length && edit.op === "set" && patchId(edits.at(-1)!) === patchId(edit)) edits.pop();
+      edits.push(edit);
+    } else if (whole >= 0 && edit.field.startsWith("frames[")) {
       const prior=edits[whole], frames=editedFrames(prior);
       setField({frames},edit.field,edit.value);
       edits[whole]=spliceEdit(prior,prior.expected as MotionFrame[],frames);
-      persist(p);return;
+    } else {
+      const index = edits.findIndex(e => patchId(e) === patchId(edit));
+      if (index >= 0) {
+        if (edits[index].baseSha256 === edit.baseSha256) edit.expected = edits[index].expected;
+        edits[index] = edit;
+      } else edits.push(edit);
     }
-    const index = edits.findIndex(e => patchId(e) === patchId(edit));
-    if (index >= 0) {
-      if (edits[index].baseSha256 === edit.baseSha256) edit.expected = edits[index].expected;
-      edits[index] = edit;
-    } else edits.push(edit);
-    if (!edit.file) note("Preview only — no editable source literal.");
+    if (!edit.file) note("Preview only — "+why);
     persist(p);
   }
   // Keep a change only if the program still runs with it.
@@ -599,11 +648,11 @@ interface Window {
   }
   const nativeKinds = new Set(["curve","track","map","clamp","mix"]);
   // A saved draft can hold an edit that the program cannot take, such as a new
-  // key for a signal that has no keys any more. Show the source then, so that
+  // key for a signal that has no keys any more. Leave out the slot then, so that
   // the program still opens and the slot can be discarded. Its keys are not the
   // keys on screen then, so change() refuses edits until that happens.
   function rebuild(p: MotionPreview) {
-    p.unfit = false;
+    p.unfit = p.d.slots[p.d.active].edits.some(e => e.field.startsWith("frames") && otherKeys(p.entry,e.motion!.signalId));
     try { build(p,slotEdits(p)); }
     catch {
       p.unfit = true;
@@ -956,16 +1005,17 @@ interface Window {
     const at = (s.input ? p.values.get(s.input)!.get() : p.d.playheadMs/1000) as number;
     const i = s.frames!.findIndex(f => Math.abs(f.at-at) < 1e-9);
     if (i >= 0) return stage(p,motionEdit(p,s.id,"frames["+i+"].value",value));
-    const edit = motionEdit(p,s.id,"frames",[],"splice");
+    const edit = motionEdit(p,s.id,"frames",[],"splice"), place = s.frames!.filter(f => f.at < at).length;
+    if (!edit.file) return stage(p,{...edit,index:place,deleteCount:0,value:[{at,value}]});
     const base = edit.expected as MotionFrame[];
-    const edits = edit.file ? p.d.slots[p.d.active].edits : p.local[p.d.active];
+    const edits = p.d.slots[p.d.active].edits;
     checkKeys(p,edits,edit);
     const prior = edits.find(e => e.motion?.signalId === s.id && e.field === "frames");
     const frames = prior ? editedFrames(prior) : copy(base);
     for (const e of edits) {
       if (e.motion?.signalId === s.id && e.field.startsWith("frames[")) setField({frames},e.field,e.value);
     }
-    const keys = prior ? [...prior.keys!] : base.map((_,j) => j), place = s.frames!.filter(f => f.at < at).length;
+    const keys = prior ? [...prior.keys!] : base.map((_,j) => j);
     frames.splice(place,0,{at,value});
     keys.splice(place,0,newKey(p.d));
     change(p,() => {
@@ -1008,6 +1058,7 @@ interface Window {
   function acknowledge(p: MotionPreview, name: string, sent: MotionEdit[], result: { results?: { ok?: boolean; file: string }[] }, revisions: Record<string, string>) {
     const d = p.d;
     const files = new Set((result.results || []).filter(r => r.ok).map(r => r.file));
+    const moved = movedKeys(p.entry,sent.filter(e => files.has(e.file)));
     carryDrafts(p,sent.filter(e => files.has(e.file)),revisions);
     // 6A renames a whole file, so partial responses acknowledge whole files.
     for (const e of sent.filter(e => files.has(e.file))) {
@@ -1058,9 +1109,7 @@ interface Window {
           if (e.field.startsWith("frames[") && Object.hasOwn(metadata.fields,e.field)) metadata.fields[e.field] = copy(next);
         }
       }
-      // After a reload the page can hold a later source without a place for this edit.
-      const site = e.motion && fieldOrigin(p.entry,e.motion.signalId,e.field);
-      const here = !site || site.line === e.line && site.column === e.column;
+      const here = onSite(p.entry,e) && !(e.motion && e.field.startsWith("frames") && moved.has(e.motion.signalId));
       if (here && !alreadyApplied) try { applyEdit(p.entry.program,e); } catch {}
       if (e.motion && e.field === "to") p.initial.set("target:"+e.motion.signalId,next as MotionValue);
       for (const slot of slots) {
@@ -1092,8 +1141,9 @@ interface Window {
     for (const [key,saved] of moves) {
       const whole = saved.find(e => e.op === "splice");
       // A page that is older than its source has no metadata.
-      const fields = p.entry.metadata.get(key)?.fields;
-      const next = whole ? editedFrames(whole) : fields?.frames ?? signal(p.entry.program,saved[0].motion!.signalId)?.frames;
+      const fields = p.entry.metadata.get(key)?.fields, id = saved[0].motion!.signalId;
+      const here = onSite(p.entry,saved[0]) && !moved.has(id);
+      const next = whole ? editedFrames(whole) : fields?.frames ?? (here ? signal(p.entry.program,id)?.frames : null);
       if (Array.isArray(next)) for (const slot of slots) moveKeyEdits(d,slot,saved,next as MotionFrame[],fields);
     }
     for (const [file,hash] of Object.entries(revisions)) {
@@ -1113,6 +1163,20 @@ interface Window {
     freshen(p);
     persist(p);
   }
+  // A stored key time can cross the time that another slot has saved for the key beside it.
+  function checkTimes(p: MotionPreview, sent: MotionEdit[]) {
+    const program = copy(p.entry.program);
+    for (const e of sent) applyEdit(program,e);
+    for (const {id,frames=[]} of program.signals) {
+      const before = signal(p.entry.program,id)!.frames || [];
+      // A slot with a list of its own can have two keys at one time, as the source had.
+      const list = sent.some(e => e.op === "splice" && e.motion?.signalId === id);
+      if (before.every((f,i) => !i || f.at >= before[i-1].at) && frames.some((f,i) => i && (f.at < frames[i-1].at ||
+          !list && f.at === frames[i-1].at && before[i].at !== before[i-1].at))) {
+        throw new Error("The key times of "+id+" are not in increasing order. Change one of them first.");
+      }
+    }
+  }
   async function commit() {
     let p: MotionPreview = preview!;
     if (!p) return;
@@ -1125,6 +1189,7 @@ interface Window {
     if (p.stale && !retry) throw new Error("Stale draft. Review the source revision before saving.");
     if (p.unfit && !retry) throw new Error(unfitNote(p));
     if (!sent.length) { note("No source edits to save."); return; }
+    if (!retry) checkTimes(p,sent);
     const job = (async () => {
       if (!retry) draft.attempt = {key:uniqueKey(),edits:sent};
       persist(p);

@@ -1019,6 +1019,250 @@ test("unmapped Track.Keys edits and insertions stay in the preview slot",async t
   await r.api.useSlot("v1");assert.deepEqual(r.writes.at(-1),inserted);
 });
 
+// The program runs a list that other code made from the one in the source.
+const authoredKeys=[{at:0,value:[0,0,0]},{at:1,value:[2,1,0]},{at:2,value:[4,4,0]}];
+function changedKeys(kind,frames,store) {
+  return fixture({store,program:{version:1,id:"studio",signals:[{id:"play",kind:"playhead"},{id:"gain",kind:"tween",from:0,to:1,duration:1},
+    {id:"keys",kind,frames,...(kind==="track" ? {input:"play",arity:2} : {duration:2})}],
+    bindings:[{signal:"gain",target:"style",selector:"#target",property:"opacity"},
+      {signal:"keys",target:"sceneNode",selector:"#scene",node:"mesh",property:"position"}]},
+    source(_o,sites){sites.find(s=>s.signalId==="keys").fields.frames=copy(authoredKeys);}});
+}
+const leadIn=f=>[{at:-1,value:[9,9,9]},...f];
+for (const kind of ["track","keyframes"]) for (const [name,change] of Object.entries({
+  "a key in front":leadIn,"a key less":f=>f.slice(1),"values in another order":f=>f.map((k,i)=>({...k,value:f.at(-1-i).value})),"other times":f=>f.map(k=>({...k,at:k.at+1})),
+})) test("keys that other code changed after the source stay in the preview · "+kind+", "+name,async t=>{
+  const r=changedKeys(kind,change(authoredKeys));t.after(()=>r.close());sceneInput(r);await r.open();
+  await r.change("Signal","keys");await r.change("Key",1);
+  for(const [label,value] of [["Key value","[3,2,1]"],["Key time (input units)",change(authoredKeys)[1].at+.25],["Outgoing ease [x1, y1, x2, y2]","[0.2,0,0.5,1]"]]) {
+    await r.change(label,value);assert.match(statusText(r),/^Preview only — these keys are not the keys in the source/);
+  }
+  await r.api.seek(500);await r.change("Destination","Keyframe");await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  assert.equal(r.control("Key").children.length,change(authoredKeys).length+1);
+  await r.api.commit();assert.equal(r.requests.filter(q=>q.init).length,0);
+  // The other signals of the program can still be saved.
+  await r.change("Signal","gain");await r.change("End",3);await r.api.commit();
+  assert.deepEqual(r.requests.filter(q=>q.init).map(q=>JSON.parse(q.init.body).edits.map(e=>e.field)),[["to"]]);
+});
+
+test("numbers and arrays with other values than the source stay in the preview",async t=>{
+  for(const [source,program] of [[[0,3,6],[6,3,0]],[[[1,2,0],[0,1,0]],[[1,0,2],[0,1,0]]]]) {
+    const frames=values=>values.map((value,at)=>({at,value}));
+    const r=changedKeys("keyframes",frames(program));t.after(()=>r.close());
+    r.sites.find(s=>s.signalId==="keys").fields.frames=frames(source);
+    await r.open();await r.change("Signal","keys");await r.change("Key time (input units)",.5);
+    assert.match(statusText(r),/^Preview only — these keys are not the keys in the source/);
+  }
+});
+
+test("a stored key edit waits while other code changes the keys of its signal",async t=>{
+  const store=new Map();let r=changedKeys("track",authoredKeys,store);t.after(()=>r.close());sceneInput(r);await r.open();
+  await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[3,2,1]");
+  await r.api.useSlot("v2");await r.api.seek(500);await r.change("Destination","Keyframe");await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  await r.api.useSlot("v3");await r.change("Signal","gain");await r.change("End",3);
+  const slots=copy(r.draft().slots), before=new Map(store);
+  r.close();r=changedKeys("track",leadIn(authoredKeys),store);await r.open();
+  for(const slot of ["v1","v2"]) {
+    await r.api.useSlot(slot);assert.match(statusText(r),/does not fit the program/);
+    await assert.rejects(r.api.commit(),/does not fit the program/);
+  }
+  assert.equal(r.requests.filter(q=>q.init).length,0);assert.deepEqual(r.draft().slots,slots);
+  await r.api.useSlot("v3");await r.api.commit();assert.deepEqual(r.draft().slots.v3.edits,[]);
+  // The panel also opens if that code leaves no keys.
+  r.close();r=changedKeys("track",undefined,new Map(before));await r.open();
+  await r.api.useSlot("v1");assert.match(statusText(r),/does not fit the program/);
+  // Without that code the edit is on its key again.
+  r.close();r=changedKeys("track",authoredKeys,before);await r.open();
+  await r.api.useSlot("v1");assert.equal(statusText(r),"");await r.api.commit();
+  assert.deepEqual(JSON.parse(r.requests.findLast(q=>q.init).init.body).edits.map(e=>[e.field,e.expected,e.value]),[["frames[1].value",[2,1,0],[3,2,1]]]);
+});
+
+for (const [name,source,program] of [
+  ["a float32 has fewer digits than its literal",[[.70710678,0,1],[0,1,0]],[[.70710677,0,1],[0,1,0]]],
+  ["an array is longer than its literal",[[2],[1,2,3]],[[2,0,0],[1,2,3]]],
+  ["an array literal has no values",[[],[1,2,3]],[[0,0,0],[1,2,3]]],
+  ["a scene.Vector3 is an object",[[0,0,0],[1,0,3]],[{},{x:1,z:3}]],
+]) test("keys whose values Go writes in another form than the source can be saved · "+name,async t=>{
+  const frames=values=>values.map((value,at)=>({at,value}));
+  const r=changedKeys("keyframes",frames(program));t.after(()=>r.close());
+  r.sites.find(s=>s.signalId==="keys").fields.frames=frames(source);
+  await r.open();await r.change("Signal","keys");await r.change("Key",1);await r.change("Key time (input units)",1.5);
+  assert.equal(statusText(r),"");await r.api.commit();assert.deepEqual(written(r),[[1.5]]);
+});
+
+function writeKeys(r,edits) {
+  const {frames}=r.sites.find(s=>s.signalId==="keys").fields;
+  for(const {op,field,value,index,deleteCount} of edits) {
+    if(op==="splice") frames.splice(index,deleteCount,...copy(value));
+    else if(field.startsWith("frames[")) frames[Number(/\d+/.exec(field))][field.split(".")[1]]=copy(value);
+  }
+}
+// Opens a page that is older than its source, until the second try of the lost save.
+async function olderPage(t,program,change) {
+  const opts={store:new Map(),program};let r=fixture(opts);sceneInput(r);await r.open();await change(r);
+  r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);r.close();
+  opts.older=true;r=fixture(opts);t.after(()=>r.close());sceneInput(r);await r.open();
+  const commit=async()=>{
+    opts.older=false;
+    writeKeys(r,r.draft().slots.v1.edits);
+    await r.api.commit();assert.match(statusText(r),/^Saved \d source edits/);
+  };
+  return {r,commit};
+}
+const threeKeys=[0,1,2].map(at=>({at,value:[at,at,at]}));
+const setKey=async(r,i,value,label="Key value")=>{await r.change("Signal","keys");await r.change("Key",i);await r.change(label,value);};
+const shownKeys=async(r,times)=>{const list=[];for(const at of times) {await r.api.seek(at*1000);list.push(r.writes.at(-1));} return list;};
+
+test("a key that is only in the preview keeps the later key edits of its signal there",async t=>{
+  const program=keysProgram(authoredKeys.slice(0,2));
+  program.signals.push({...program.signals.at(-1),id:"more"},{id:"gain",kind:"tween",from:0,to:1,duration:1});
+  const {r,commit}=await olderPage(t,program,r=>edit(r,{v1:5}));await r.change("Signal","keys");await insertKey(r,500);
+  assert.match(statusText(r),/^Preview only — .*Reload before saving/);
+  await commit();await setKey(r,2,"[7,7,7]");
+  assert.match(statusText(r),/^Preview only — the slot already has key edits that are not in the source/);
+  assert.equal(r.control("Key").children.length,3);assert.deepEqual(await shownKeys(r,[1]),[[7,7,7]]);
+  await r.api.commit();assert.deepEqual(written(r),[[5]]);
+  // The key edits of another signal and of another slot can be saved.
+  await r.change("Signal","more");await r.change("Key value","[4,4,4]");await r.api.useSlot("v2");await setKey(r,0,"[4,4,4]");
+  assert.deepEqual(["v1","v2"].map(s=>r.draft().slots[s].edits.map(e=>e.motion.signalId)),[["more"],["keys"]]);await r.api.useSlot("v1");
+  // Without that key the numbers are right again.
+  await r.button("Discard slot");await setKey(r,1,"[7,7,7]");await r.api.commit();
+  assert.deepEqual(JSON.parse(r.requests.findLast(q=>q.init).init.body).edits.map(e=>[e.field,e.value]),[["frames[1].value",[7,7,7]]]);
+});
+
+test("key edits that are only in the preview keep the order in which they were made",async t=>{
+  const {r,commit}=await olderPage(t,{...keysProgram(threeKeys),transport:{durationMs:2000}},r=>insertKey(r,500));
+  await insertKey(r,1500);await insertKey(r,1700);await commit();
+  await setKey(r,2,"[9,9,9]");await setKey(r,5,"[8,8,8]");await insertKey(r,700);
+  await setKey(r,0,"[6,6,6]");await setKey(r,0,"[5,5,5]");
+  assert.equal(r.control("Key").children.length,7);
+  assert.deepEqual(await shownKeys(r,[0,1,2]),[[5,5,5],[9,9,9],[8,8,8]]);
+  await r.api.commit();assert.match(statusText(r),/^No source edits to save/);
+});
+
+test("the second try of a save does not change the keys of a program that has other ones",async t=>{
+  const lists=[[[0,0,0],[2,1,0]],[[2,1,0],[0,0,0]]].map(list=>list.map((value,at)=>({at,value})));
+  const both=values=>async r=>{for(const [i,value] of values.entries()) await setKey(r,i,JSON.stringify(value));};
+  // Other code changes the order of the values, or the editor does.
+  for(const [name,{later,older,change=both([[5,5,5],[6,6,6]]),keys=lists[1]}] of Object.entries({
+    "other code":{},"other code, on a page that is older than its source":{older:true},
+    "other code, a new key on a page that is older than its source":{older:true,change:async r=>{await both([[5,5,5],[6,6,6]])(r);await insertKey(r,500);}},
+    "other code, and the edits make the same change":{change:both(lists[1].map(f=>f.value))},
+    "the editor":{later:true},"the editor, which has the old keys again":{later:true,keys:lists[0]},
+  })) {
+    const opts={store:new Map(),program:keysProgram(lists[0])};
+    let r=fixture(opts);t.after(()=>r.close());sceneInput(r);await r.open();await change(r);
+    r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);r.close();
+    r=fixture(Object.assign(opts,{older,program:keysProgram(keys),source(o,sites){
+      if(later) lower(0,"c".repeat(64))(o,sites);
+      else sites.find(s=>s.signalId==="keys").fields.frames=copy(lists[0]);
+    }}));
+    await r.open();sceneInput(r);await r.change("Signal","keys");
+    const answer=r.respond;r.respond=body=>{opts.older=false;if(!later) writeKeys(r,body.edits);return answer(body);};
+    await r.api.commit();assert.match(statusText(r),/^Saved [12] source edits/,name);
+    assert.deepEqual(await shownKeys(r,[0,1]),keys.map(f=>f.value),name);
+    await setKey(r,1,"[8,8,8]");
+    assert.match(statusText(r),later ? /^Saved/ : /^Preview only — these keys are not the keys in the source/,name);
+    await r.api.commit();assert.deepEqual(written(r).slice(1),later ? [[[8,8,8]]] : [],name);
+  }
+});
+
+test("the second try of a save leaves the key times of the other slots on a page with other keys",async t=>{
+  const time="Key time (input units)", later=threeKeys.map(k=>({...k,at:k.at+.6}));
+  for(const saved of [1.2,1.5,1.8]) {
+    const crossed=saved>=1.5;
+    const store=new Map(), opts={store,program:keysProgram(threeKeys)};let r=fixture(opts);t.after(()=>r.close());await r.open();
+    await r.api.useSlot("v2");await setKey(r,2,1.5,time);await r.api.useSlot("v1");await setKey(r,1,saved,time);
+    r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);r.close();
+    // Other code moves all times on a page that is older than its source.
+    r=fixture({...opts,older:true,program:keysProgram(later)});await r.open();await r.api.commit();
+    assert.deepEqual(r.draft().slots.v2.edits.map(e=>[e.field,e.expected,e.value]),[["frames[2].at",2,1.5]]);r.close();
+    r=fixture({...opts,program:keysProgram(threeKeys.map((k,i)=>i===1 ? {...k,at:saved} : k)),source:lower(0)});await r.open();await r.api.useSlot("v2");
+    if(crossed) {
+      await r.button("Save");assert.equal(statusText(r),"The key times of keys are not in increasing order. Change one of them first.");
+      assert.deepEqual(written(r),[]);await setKey(r,2,1.9,time);
+    }
+    await r.api.commit();assert.deepEqual(written(r),[[crossed ? 1.9 : 1.5]]);
+  }
+});
+
+test("two keys at one time do not hide key times that are out of order",async t=>{
+  const time="Key time (input units)", jump=[[0,1],[1,2],[1,5],[2,6]].map(([at,value])=>({at,value})), store=new Map();
+  const opts={store,program:keysProgram(jump,"keyframes")};let r=fixture(opts);t.after(()=>r.close());await r.open();
+  await r.api.useSlot("v2");await setKey(r,2,1.5,time);await r.api.useSlot("v1");await setKey(r,3,1.2,time);
+  r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);r.close();
+  r=fixture({...opts,older:true,program:keysProgram(jump.map(k=>({...k,at:k.at+.6})),"keyframes")});await r.open();await r.api.commit();r.close();
+  r=fixture({...opts,program:keysProgram(jump.with(3,{at:1.2,value:6}),"keyframes"),source:lower(0)});await r.open();await r.api.useSlot("v2");
+  await assert.rejects(r.api.commit(),/The key times of keys are not in increasing order/);assert.deepEqual(written(r),[]);
+  // A slot that has its own list keeps the two keys at one time, also if another slot moves one of them.
+  r.close();r=fixture({program:opts.program});sceneInput(r);await r.open();const frames=keySource(r,copy(jump));
+  await r.change("Signal","keys");await r.api.useSlot("v2");await insertKey(r,500);await r.api.useSlot("v1");await setKey(r,2,1.5,time);
+  await r.api.commit();await r.api.useSlot("v2");await r.api.commit();assert.deepEqual(frames.map(f=>f.at),[0,.5,1,1,2]);
+});
+
+test("a key that is only in the preview does not hold a save of other edits",async t=>{
+  const r=fixture({stagger:true,source(_o,sites){sites.find(s=>s.signalId==="keys" && !s.recipe).fields={};}});
+  t.after(()=>r.close());sceneInput(r);await r.open();
+  // The preview moves the new key by the new delay too, so it lands on the next one.
+  await r.change("Signal","keys");await r.change("Delay (s)",.5);await insertKey(r,1000);assert.match(statusText(r),/^Preview only/);
+  await r.api.commit();assert.deepEqual(written(r),[[.5]]);
+});
+
+test("key edits can be saved after the second try of a save for the other branch",async t=>{
+  const store=new Map(), other=threeKeys.map(k=>({...k,value:[5,5,5]}));
+  let r=fixture({store,program:keysProgram(threeKeys)});t.after(()=>r.close());await r.open();await setKey(r,0,"[7,7,7]");
+  r.respond=()=>{throw Error("network down");};await assert.rejects(r.api.commit(),/network down/);r.close();
+  // This page runs the keys of the else branch.
+  r=fixture({store,program:keysProgram(other),source(o,sites){
+    branch(true,0,sha,"keys")(o,sites);sites.find(s=>s.signalId==="keys").fields={frames:copy(threeKeys)};
+  }});
+  await r.open();await r.api.commit();assert.match(statusText(r),/^Saved 1 source edits/);
+  await setKey(r,1,"[8,8,8]");await r.api.commit();assert.deepEqual(written(r),[[[7,7,7]],[[8,8,8]]]);
+});
+
+test("the second try of a save for the other branch leaves the key edits of the other slots",async t=>{
+  const time="Key time (input units)", store=new Map();
+  let r=fixture({store,program:keysProgram(threeKeys)});t.after(()=>r.close());await r.open();
+  await r.api.useSlot("v2");await setKey(r,2,1.5,time);await r.api.useSlot("v1");await setKey(r,1,1.2,time);
+  r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);r.close();
+  // This page is older than its source and runs the else branch, which has other keys.
+  r=fixture({store,older:true,program:keysProgram([0,.4,.8,1.3].map(at=>({at,value:[at,at,at]}))),source:branch(true,0,sha,"keys")});
+  await r.open();await r.api.commit();assert.match(statusText(r),/^Saved 1 source edits/);
+  assert.deepEqual(r.draft().slots.v2.edits.map(e=>[e.field,e.expected,e.value]),[["frames[2].at",2,1.5]]);
+});
+
+test("the second try of a save shows its keys on a page of an earlier version",async t=>{
+  const store=new Map();let r=fixture({store});t.after(()=>r.close());await r.open();
+  await edit(r,{v1:5});await r.api.commit();await setKey(r,1,"[7,7,7]");
+  r.respond=()=>{throw Error("response lost");};await assert.rejects(r.api.commit(),/response lost/);r.close();
+  r=fixture({store,older:true});sceneInput(r);await r.open();await r.api.commit();
+  assert.match(statusText(r),/^Saved 1 source edits. Source revision changed/);assert.deepEqual(await shownKeys(r,[1]),[[7,7,7]]);
+});
+
+test("a preview only edit says why it cannot be saved",async t=>{
+  const store=new Map();let r=fixture({store,source(o,sites){
+    sites.find(s=>s.signalId==="gain").fields={};o.signals.keys.editable=false;
+  }});t.after(()=>r.close());await r.open();
+  await r.change("Signal","gain");await r.change("End",3);assert.equal(statusText(r),"Preview only — no editable source literal.");
+  await r.change("Signal","keys");await r.change("Key value","[3,2,1]");assert.equal(statusText(r),"Preview only — no editable source literal.");
+  r.close();store.clear();
+  // The keys of this signal are not a literal.
+  r=fixture({store,source(_o,sites){delete sites.find(s=>s.signalId==="keys").fields.frames;}});await r.open();
+  for(const i of [0,0,1]) {await setKey(r,i,"[3,2,1]");assert.equal(statusText(r),"Preview only — no editable source literal.");}
+  // A reload does not help here, also after the source could not be read again.
+  await r.change("Signal","gain");await r.change("End",4);const {fetch}=r.ctx;
+  r.ctx.fetch=(url,init)=>init ? fetch(url,init) : ok({},500);await r.api.commit();assert.match(statusText(r),/Could not read motion source/);
+  await setKey(r,0,"[3,2,1]");assert.equal(statusText(r),"Preview only — no editable source literal.");
+  r.close();store.clear();
+  // A page that is older than its source still shows the stored key edits.
+  r=fixture({store});await r.open();await r.change("Signal","keys");await r.change("Key",1);await r.change("Key value","[3,2,1]");
+  r.close();r=fixture({store,older:true});sceneInput(r);await r.open();
+  await r.api.seek(1000);assert.deepEqual(r.writes.at(-1),[3,2,1]);assert.doesNotMatch(statusText(r),/does not fit/);
+  await r.change("Signal","gain");await r.change("End",3);assert.equal(statusText(r),"Preview only — Source revision changed. Reload before saving.");
+  r.obj.sourceFile="";await r.change("Destination","Node");await r.pick(r.canvas,300,150);await drag(r,handle(r,"x"),20,0);
+  assert.equal(statusText(r),"Preview only — no editable source literal.");
+});
+
 test("pending scene commands and disposal belong to the original handle",async t=>{
   const r=fixture();t.after(()=>r.close());sceneInput(r);await r.open();
   const old=r.mount.__gosxScene3DHandle, replacement={...old};
