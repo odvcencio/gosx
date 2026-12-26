@@ -88,8 +88,8 @@ var instanceMaterialFields = fieldTable{
 
 var objectFields = fieldTable{
 	drawn: shapeDrawn + "X Y Z RotationX RotationY RotationZ ScaleX ScaleY ScaleZ ParentMatrix CastShadow StaticShadow ReceiveShadow Vertices Points LineSegments " +
-		"SpinX SpinY SpinZ ShiftX ShiftY ShiftZ DriftSpeed DriftPhase Visible LODGroup LODLevel LODMinDistance LODMaxDistance Selected OutlineColor OutlineWidth Overlay OverlayOrder",
-	ignored: "PlanarReflection Detail OverlayBias LODHysteresis " +
+		"SpinX SpinY SpinZ ShiftX ShiftY ShiftZ DriftSpeed DriftPhase Visible LODGroup LODLevel LODMinDistance LODMaxDistance Selected OutlineColor OutlineWidth Overlay OverlayOrder PlanarReflection",
+	ignored: "Detail OverlayBias LODHysteresis " +
 		"Transition InState OutState Live",
 	// geometryDiagnostic names a mesh with referenced vertices.
 	elsewhere: "VerticesURL",
@@ -207,7 +207,7 @@ var propsFields = fieldTable{
 // neutralValues holds the values that ask for what the native renderer already
 // does. A field that is absent here is neutral at its zero value only.
 var neutralValues = map[string]any{
-	"Visible": true, "DepthWrite": true, "PlanarReflection": false, "AutoRotate": false,
+	"Visible": true, "DepthWrite": true, "AutoRotate": false,
 	"Wireframe": false, "CanvasAlpha": false, "ClearcoatNormalScale": 1.0,
 	"MSAASamples": 1,
 }

@@ -529,6 +529,7 @@ func New(cfg Config) (*Renderer, error) {
 	r := &Renderer{
 		reflectionLayer:              reflectionLayer{normals: normalsTarget()},
 		subsurfaceLayer:              subsurfaceLayer{strengths: strengthsTarget()},
+		oceanLayer:                   oceanLayer{planar: planarTarget()},
 		device:                       cfg.Device,
 		surface:                      cfg.Surface,
 		surfaceFormat:                cfg.Device.PreferredSurfaceFormat(),
@@ -1135,9 +1136,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.prepareSky(&b, env, display, width, height, timeSeconds); err != nil {
 		return err
 	}
-	if err := r.prepareOcean(&b, viewProj, display, width, height, timeSeconds); err != nil {
+	if err := r.prepareOcean(&b, viewProj, depthView, display, width, height, timeSeconds); err != nil {
 		return err
 	}
+	r.recordSwell(enc)
 	if err := r.preparePoints(&b, viewProj, display, width, height); err != nil {
 		return err
 	}
@@ -1220,7 +1222,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 			if !st.solid() || st.skinned || turnedOff(st.depthWrite) {
 				continue
 			}
-			r.drawRigidMesh(mainPass, st, b.InstancedMeshes[i].ID, st.mat.bindGroup)
+			r.drawRigidMesh(mainPass, st, b.InstancedMeshes[i].ID, st.mat.bindGroup, false)
 		}
 
 		mainPass.SetPipeline(r.skinnedLitPipeline)
@@ -1232,7 +1234,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 			}
 			bones, err := r.meshBones(b.InstancedMeshes[i], r.skinnedLitPipeline, opaqueBones)
 			if err == nil {
-				err = r.drawSkinnedMesh(mainPass, st, b.InstancedMeshes[i], st.mat.skinnedBindGroup, bones)
+				err = r.drawSkinnedMesh(mainPass, st, b.InstancedMeshes[i], st.mat.skinnedBindGroup, bones, false)
 			}
 			if err != nil {
 				mainPass.End()
@@ -1264,6 +1266,13 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.drawWorldLines(mainPass, surfacePassOpaque); err != nil {
 		mainPass.End()
 		return err
+	}
+	if r.oceanDrawn != nil && r.oceanDrawn.mirrors {
+		mainPass.End()
+		if err := r.recordMirror(enc, &b); err != nil {
+			return err
+		}
+		mainPass = r.resumeMain(enc, depthView)
 	}
 	r.drawOcean(mainPass)
 	if glassLevels > 0 {
@@ -1385,6 +1394,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	r.keepTemporal()
 	r.keepOcclusion()
 	r.keepClusters()
+	r.keepSwell()
 	// The submitted commands now own the transient pass buffers' last use;
 	// unkeyed passes are re-uploaded next frame, so release them here.
 	r.releaseTransientPassBuffers()
@@ -2473,7 +2483,7 @@ func (r *Renderer) buildBindGroups() error {
 	return nil
 }
 
-func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env environmentTextures, label string) (gpu.BindGroup, error) {
+func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, scene gpu.Buffer, env environmentTextures, label string) (gpu.BindGroup, error) {
 	localMap := r.local.view
 	if r.local.texture == nil {
 		localMap = r.shadowArrayView
@@ -2493,7 +2503,7 @@ func (r *Renderer) createLitSceneBindGroup(layout gpu.BindGroupLayout, env envir
 	return r.device.CreateBindGroup(gpu.BindGroupDesc{
 		Layout: layout,
 		Entries: []gpu.BindGroupEntry{
-			{Binding: 0, Buffer: r.sceneUniformBuf, Size: sceneUniformSize},
+			{Binding: 0, Buffer: scene, Size: sceneUniformSize},
 			{Binding: 1, TextureView: r.shadowArrayView},
 			{Binding: 2, Sampler: r.shadowSampler},
 			{Binding: 3, TextureView: radiance},

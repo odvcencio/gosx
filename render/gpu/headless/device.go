@@ -305,6 +305,7 @@ type Buffer struct {
 	lightCache      []sceneLight
 	lightCacheGen   uint64
 	lightCacheAt    int
+	lanes           []float32 // of a buffer that only the kernels of oceanfft.go use
 }
 
 func (b *Buffer) Size() int              { return b.size }
@@ -339,6 +340,7 @@ type Texture struct {
 	rgba              []byte
 	mipRGBA           [][]byte
 	depth             []float32
+	waves             []waveLevel // of a texture that only the kernels of oceanfft.go write
 }
 
 func (t *Texture) Width() int                  { return t.width }
@@ -653,6 +655,7 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 				r.desc.Label == "bundle.motionBlur.tiles" && r.blurTiles(dst) ||
 				r.desc.Label == "bundle.motionBlur.neighbors" && r.blurNeighbors(dst) ||
 				r.desc.Label == "bundle.glass.level" && r.copyGlassLevel(dst) ||
+				r.desc.Label == "bundle.ocean.mirror" && r.copyMirror(dst) ||
 				r.desc.Label == "bundle.weighted.over" && r.layWeightedOver(dst) {
 				return
 			}
@@ -764,6 +767,10 @@ func (c *ComputePassEncoder) DispatchWorkgroups(x, y, z int) {
 	}
 	bg := c.bindGroups[0]
 	if bg == nil {
+		return
+	}
+	if kernel, ok := strings.CutPrefix(c.pipeline.desc.Label, "bundle.ocean."); ok {
+		runOceanKernel(kernel, bg, x)
 		return
 	}
 	switch c.pipeline.desc.Label {
@@ -1501,7 +1508,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		r.drawSky()
 		return
 	}
-	if label == "bundle.ocean" {
+	if label == "bundle.ocean" || label == "bundle.ocean.waves" {
 		r.drawOcean()
 		return
 	}
@@ -1541,6 +1548,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	label, normalsOnly := strings.CutSuffix(label, ".normals")
 	label, strengthOnly := strings.CutSuffix(label, ".subsurface")
 	label, weighted := strings.CutSuffix(label, ".weighted")
+	label = strings.TrimSuffix(label, ".mirror")
 	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
 		return
 	}
@@ -1633,6 +1641,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	if isLit {
 		program := newLitProgram(lighting, material)
 		program.normalsOnly, program.strengthOnly = normalsOnly, strengthOnly
+		program.clockwise = r.pipeline.desc.Primitive.FrontFace == gpu.FrontFaceCW
 		program.tinted = tints(readVertexColor(colorBuf, 0))
 		if weighted {
 			program.weighted = r.weighted(target)
@@ -3197,6 +3206,9 @@ type litProgram struct {
 	// glassScale is that of the current instance.
 	glassScale float32
 
+	// clockwise is true for a pipeline whose front faces are those.
+	clockwise bool
+
 	// backSide is true while the fill draws a triangle that faces away.
 	backSide bool
 
@@ -4264,7 +4276,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 		return
 	}
 	if shading != nil {
-		shading.backSide = shading.orientation != 0 && (area > 0) != (shading.orientation > 0)
+		shading.backSide = shading.orientation != 0 && (area > 0) != ((shading.orientation > 0) != shading.clockwise)
 		if shading.backSide && shading.material.look&lookDoubleSided == 0 {
 			return
 		}

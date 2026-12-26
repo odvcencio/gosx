@@ -77,6 +77,39 @@ fn scaled(i : u32) -> f32 { return source[i] * scale.x; }
 	}
 }
 
+// The kernels of the spectral ocean write textures.
+func TestLayoutHasTexturesThatAKernelWrites(t *testing.T) {
+	const source = `
+@group(0) @binding(0) var waves : texture_storage_2d<FORMAT, write>;
+@compute @workgroup_size(1) fn fill(@builtin(global_invocation_id) id : vec3u) {
+	textureStore(waves, id.xy, vec4f(1.0));
+}
+`
+	device := softwareDevice(t, 4, 4)
+	layout := func(format string) (gputypes.BindGroupLayoutEntry, error) {
+		module, err := device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: strings.Replace(source, "FORMAT", format, 1), Label: format})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(module.Destroy)
+		groups, err := layoutEntries(shaderStage{module.(*shader), "fill", ir.StageCompute, gputypes.ShaderStageCompute})
+		if err != nil {
+			return gputypes.BindGroupLayoutEntry{}, err
+		}
+		return groups[0][0], nil
+	}
+	entry, err := layout("rgba16float")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := entry.StorageTexture; s == nil || s.Access != gputypes.StorageTextureAccessWriteOnly || s.Format != gputypes.TextureFormatRGBA16Float || s.ViewDimension != gputypes.TextureViewDimension2D {
+		t.Errorf("the layout has %+v", s)
+	}
+	if _, err := layout("rgba8unorm"); !errors.Is(err, gpu.ErrUnsupported) {
+		t.Errorf("another format: error %v, want ErrUnsupported", err)
+	}
+}
+
 // pipelineCheckDevice checks every pipeline it creates for Metal and Direct3D 12.
 type pipelineCheckDevice struct {
 	*Device

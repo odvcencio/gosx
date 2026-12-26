@@ -295,6 +295,40 @@ type RenderOcean struct {
 	Extent        float64 `json:"extent,omitempty"`
 	// Bathymetry is the seabed. Without one the sea is deep everywhere.
 	Bathymetry *RenderOceanBathymetry `json:"bathymetry,omitempty"`
+	// Spectrum draws the waves of a wind sea instead of the six waves that WaveHeight,
+	// WaveLength and Speed describe.
+	Spectrum *RenderOceanSpectrum `json:"spectrum,omitempty"`
+	// Reflections shows the scene in the water, not only the sky.
+	Reflections *RenderOceanReflections `json:"reflections,omitempty"`
+}
+
+// RenderOceanReflections has the fields of scene.OceanReflections. The "ssr" part of Mode
+// finds in the picture what the water reflects. The "planar" part draws the opaque meshes
+// with PlanarReflection once more, as seen from below the water.
+type RenderOceanReflections struct {
+	Mode       string  `json:"mode"`
+	Resolution float64 `json:"resolution,omitempty"` // of the copies, from 0.125 to 1; zero means 0.5
+	Strength   float64 `json:"strength,omitempty"`   // from 0 to 1; zero means 1
+}
+
+// RenderOceanSpectrum is the state of a wind sea. The fields are those of
+// scene.OceanSpectrum and scene.OceanPresentation, and zero means the same default. The
+// wind blows along WindDirection of RenderOcean, and Choppiness sharpens the crests.
+type RenderOceanSpectrum struct {
+	WindSpeed       float64 `json:"windSpeed,omitempty"` // m/s
+	Fetch           float64 `json:"fetch,omitempty"`     // km
+	PeakEnhancement float64 `json:"peakEnhancement,omitempty"`
+	Spread          float64 `json:"spread,omitempty"`
+	Swell           float64 `json:"swell,omitempty"`
+	SwellDirection  float64 `json:"swellDirection,omitempty"` // degrees
+	Seed            uint32  `json:"seed,omitempty"`
+	// FoamThreshold is how far a crest is pressed together before it breaks: 1 is not at
+	// all. Zero draws no foam at sea.
+	FoamThreshold     float64 `json:"foamThreshold,omitempty"`
+	TimeScale         float64 `json:"timeScale,omitempty"`
+	DriftX            float64 `json:"driftX,omitempty"` // m/s of the water
+	DriftZ            float64 `json:"driftZ,omitempty"`
+	TransitionSeconds float64 `json:"transitionSeconds,omitempty"`
 }
 
 // RenderOceanBathymetry is an image of the seabed and the shore. The fields are those
@@ -749,6 +783,10 @@ type RenderInstancedMesh struct {
 	Vertices *RenderMeshVertices `json:"vertices,omitempty"`
 	// Wind bends the mesh in the wind of RenderEnvironment. A skinned mesh ignores it.
 	Wind *RenderInstancedWind `json:"wind,omitempty"`
+	// PlanarReflection draws the mesh in the mirror of a sea with "planar" reflections.
+	// scene/preview sets it for every mesh and model without PlanarReflection: false, and
+	// not for an InstancedMesh, as in the browser.
+	PlanarReflection bool `json:"planarReflection,omitempty"`
 }
 
 // RenderParticleEmitter describes an emitter for the render bundle particle system.

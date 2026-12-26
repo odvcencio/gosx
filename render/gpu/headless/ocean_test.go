@@ -10,7 +10,7 @@ func TestFoamLiesWhereWavesFold(t *testing.T) {
 	white := func(jacobian, distance float64) (points int) {
 		for i := range 400 {
 			at := seaPoint{world: [3]float64{float64(i%20) * 0.7, 0, float64(i/20) * 0.7}, jacobian: jacobian}
-			if sea.foam(at, distance, 3, 1e4, 1e4) > 0.2 {
+			if sea.foam(at, distance, 3, 1e4, 1e4, nil) > 0.2 {
 				points++
 			}
 		}

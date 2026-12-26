@@ -22,6 +22,7 @@ type litTarget struct {
 	bones      int // the place in BonePalette.variants
 	format     gpu.TextureFormat
 	clear      gpu.Color
+	mirror     bool // it shows the scene upside down, without terrain
 }
 
 // normalsTarget holds the normal in world space and the roughness, both from 0 to 1.
@@ -82,6 +83,9 @@ func (r *Renderer) prepareLitTarget(t *litTarget, b *engine.RenderBundle, wanted
 func (t *litTarget) edit(d *gpu.RenderPipelineDesc) {
 	d.Fragment.EntryPoint = t.entryPoint
 	d.Fragment.Targets = []gpu.ColorTargetState{{Format: t.format, WriteMask: gpu.ColorWriteAll}}
+	if t.mirror {
+		d.Primitive.FrontFace = gpu.FrontFaceCW
+	}
 }
 
 func (r *Renderer) drawsSolidMesh(b *engine.RenderBundle) bool {
@@ -122,7 +126,7 @@ func (r *Renderer) recordLitTarget(enc gpu.CommandEncoder, t *litTarget, b *engi
 		pass.SetBindGroup(0, scene)
 		for i := range r.meshStates {
 			st := &r.meshStates[i]
-			if !st.solid() || st.skinned != skinned {
+			if !st.solid() || st.skinned != skinned || t.mirror && !b.InstancedMeshes[i].PlanarReflection {
 				continue
 			}
 			material, err := r.variantMaterial(&t.litVariant, t.name, st.fp, skinned)
@@ -130,23 +134,24 @@ func (r *Renderer) recordLitTarget(enc gpu.CommandEncoder, t *litTarget, b *engi
 				return err
 			}
 			if !skinned {
-				r.drawRigidMesh(pass, st, b.InstancedMeshes[i].ID, material)
+				r.drawRigidMesh(pass, st, b.InstancedMeshes[i].ID, material, t.mirror)
 				continue
 			}
 			bones, err := r.meshBones(b.InstancedMeshes[i], pipeline, t.bones)
 			if err != nil {
 				return err
 			}
-			if err := r.drawSkinnedMesh(pass, st, b.InstancedMeshes[i], material, bones); err != nil {
+			if err := r.drawSkinnedMesh(pass, st, b.InstancedMeshes[i], material, bones, t.mirror); err != nil {
 				return err
 			}
 		}
 	}
-	ground := &r.terrain.normalsPass
-	if t == &r.strengths {
-		ground = &r.terrain.strengthsPass
+	switch t {
+	case &r.normals:
+		r.drawTerrain(pass, &r.terrain.normalsPass)
+	case &r.strengths:
+		r.drawTerrain(pass, &r.terrain.strengthsPass)
 	}
-	r.drawTerrain(pass, ground)
 	if len(b.Objects) == 0 || IsOrthoCamera2D(b.Camera) {
 		return nil
 	}

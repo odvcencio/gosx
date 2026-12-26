@@ -435,6 +435,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: 1,
 			Transforms: objectMatrix(object), CastShadow: object.CastShadow, StaticShadow: object.StaticShadow, ReceiveShadow: object.ReceiveShadow,
 			DepthWrite: object.DepthWrite, Overlay: object.Overlay, OverlayOrder: object.OverlayOrder,
+			PlanarReflection: object.PlanarReflection == nil || *object.PlanarReflection,
 		})
 	}
 	for _, mesh := range ir.InstancedMeshes {
@@ -474,6 +475,8 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
 			DepthWrite: mesh.DepthWrite, Overlay: mesh.Overlay, OverlayOrder: mesh.OverlayOrder,
 			Wind: renderInstancedWind(mesh.Wind),
+			// The browser mirrors the copies of a model file, and no others.
+			PlanarReflection: mesh.Kind == "gltf-mesh",
 		})
 	}
 	for _, points := range ir.Points {
@@ -725,6 +728,18 @@ func renderOcean(o *scene.Ocean) *engine.RenderOcean {
 	if o.Bathymetry != nil {
 		seabed := engine.RenderOceanBathymetry(*o.Bathymetry)
 		drawn.Bathymetry = &seabed
+	}
+	if o.Reflections != nil {
+		mirror := engine.RenderOceanReflections(*o.Reflections)
+		drawn.Reflections = &mirror
+	}
+	if s := o.Spectrum; s != nil {
+		waves := &engine.RenderOceanSpectrum{WindSpeed: s.WindSpeed, Fetch: s.Fetch, PeakEnhancement: s.PeakEnhancement, Spread: s.Spread,
+			Swell: s.Swell, SwellDirection: s.SwellDirection, Seed: s.Seed, FoamThreshold: o.GraphParams["foamThreshold"]}
+		if p := o.Presentation; p != nil {
+			waves.TimeScale, waves.DriftX, waves.DriftZ, waves.TransitionSeconds = p.TimeScale, p.WaterDriftX, p.WaterDriftZ, p.TransitionSeconds
+		}
+		drawn.Spectrum = waves
 	}
 	return drawn
 }

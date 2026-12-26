@@ -238,6 +238,13 @@ func describeBinding(module *ir.Module, global ir.GlobalVariable) (gputypes.Bind
 			}
 			entry.Sampler = &gputypes.SamplerBindingLayout{Type: kind}
 		case ir.ImageType:
+			// Kernels write this one format, which every device can.
+			if handle.Class == ir.ImageClassStorage && handle.StorageFormat == ir.StorageFormatRgba16Float && handle.StorageAccess == ir.StorageAccessStore {
+				entry.StorageTexture = &gputypes.StorageTextureBindingLayout{
+					Access: gputypes.StorageTextureAccessWriteOnly, Format: gputypes.TextureFormatRGBA16Float, ViewDimension: imageDimension(handle),
+				}
+				break
+			}
 			if handle.Class == ir.ImageClassStorage || handle.Class == ir.ImageClassExternal {
 				return entry, fmt.Errorf("texture binding %q class %d: %w", global.Name, handle.Class, gpu.ErrUnsupported)
 			}
@@ -255,7 +262,7 @@ func describeBinding(module *ir.Module, global ir.GlobalVariable) (gputypes.Bind
 			}
 		}
 	}
-	if entry.Buffer == nil && entry.Sampler == nil && entry.Texture == nil {
+	if entry.Buffer == nil && entry.Sampler == nil && entry.Texture == nil && entry.StorageTexture == nil {
 		return entry, fmt.Errorf("shader binding %q: %w", global.Name, gpu.ErrUnsupported)
 	}
 	return entry, nil

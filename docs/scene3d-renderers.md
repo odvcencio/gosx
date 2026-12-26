@@ -71,7 +71,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | gpu-bvh | unsupported | no triangle tree is built, because nothing traces rays |
 | gpu-cull | partial | a built-in kernel culls instances; an authored kernel is ignored |
 | mip-streaming | unsupported | surface textures of custom materials are not loaded |
-| ocean | partial | spectral waves, mirrored objects, masks and wakes are not drawn |
+| ocean | partial | masks and wakes are not drawn |
 | path-tracing | unsupported | the scene is always rasterized |
 | sky-physical | partial | neural image light is not drawn |
 | temporal-upscale | unsupported | temporal anti-aliasing runs, but at full resolution |

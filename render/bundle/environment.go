@@ -56,11 +56,11 @@ func (r *Renderer) bindEnvironment(env environmentTextures) error {
 		return nil
 	}
 
-	lit, err := r.createLitSceneBindGroup(r.litBGLayout, env, "bundle.lit.bindgroup")
+	lit, err := r.createLitSceneBindGroup(r.litBGLayout, r.sceneUniformBuf, env, "bundle.lit.bindgroup")
 	if err != nil {
 		return fmt.Errorf("bundle.environment lit bindgroup: %w", err)
 	}
-	skinned, err := r.createLitSceneBindGroup(r.skinnedLitBGLayout, env, "bundle.lit.skinned.bindgroup")
+	skinned, err := r.createLitSceneBindGroup(r.skinnedLitBGLayout, r.sceneUniformBuf, env, "bundle.lit.skinned.bindgroup")
 	if err != nil {
 		lit.Destroy()
 		return fmt.Errorf("bundle.environment skinned lit bindgroup: %w", err)

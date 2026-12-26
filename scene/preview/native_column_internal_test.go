@@ -134,9 +134,9 @@ var nativeColumn = map[capability.Feature]columnCase{
 		}},
 	capability.FeatureOcean: {
 		gap: func(ir *scene.SceneIR) {
-			ir.Environment.Ocean = &scene.Ocean{Spectrum: &scene.OceanSpectrum{}}
+			ir.Environment.Ocean = &scene.Ocean{Masks: []string{"hull"}}
 		},
-		report: "ocean.spectrum",
+		report: "ocean.masks",
 		works: func(t *testing.T) {
 			ir := probeScene()
 			ir.Environment.Ocean = &scene.Ocean{Level: -0.4}
@@ -155,6 +155,38 @@ var nativeColumn = map[capability.Feature]columnCase{
 			shore.Environment.Ocean = &scene.Ocean{Level: -0.4, Bathymetry: baked}
 			if same(renderProbe(t, shore), renderProbe(t, ir)) {
 				t.Error("a shore changes no pixel")
+			}
+			windy := probeScene()
+			windy.Environment.Ocean = &scene.Ocean{Level: -0.4, Spectrum: &scene.OceanSpectrum{WindSpeed: 15}}
+			if same(renderProbe(t, windy), renderProbe(t, ir)) {
+				t.Error("a spectrum changes no pixel")
+			}
+			// The water reflects what is drawn before it, so not the glass of the probe scene.
+			wall, mirror := probeScene(), probeScene()
+			wall.Objects = []scene.ObjectIR{{ID: "wall", Kind: "box", Width: 2, Height: 2, Depth: 0.2, Color: "#ff0000"}}
+			wall.Environment.Ocean = &scene.Ocean{Level: -0.4}
+			mirror.Objects = wall.Objects
+			mirror.Environment.Ocean = &scene.Ocean{Level: -0.4, Reflections: &scene.OceanReflections{Mode: "ssr"}}
+			if same(renderProbe(t, mirror), renderProbe(t, wall)) {
+				t.Error("reflections change no pixel")
+			}
+			below := probeScene()
+			below.Objects = wall.Objects
+			below.Environment.Ocean = &scene.Ocean{Level: -0.4, Reflections: &scene.OceanReflections{Mode: "planar"}}
+			if same(renderProbe(t, below), renderProbe(t, wall)) {
+				t.Error("planar reflections change no pixel")
+			}
+			hidden := below
+			hidden.Objects = []scene.ObjectIR{wall.Objects[0]}
+			hidden.Objects[0].PlanarReflection = scene.Bool(false)
+			if !same(renderProbe(t, hidden), renderProbe(t, wall)) {
+				t.Error("the water shows a mesh with PlanarReflection false")
+			}
+			for _, mode := range []string{"ssr", "planar", "ssr+planar"} {
+				ocean := scene.Ocean{Reflections: &scene.OceanReflections{Mode: mode}}
+				if got, found := environmentDiagnostic(scene.EnvironmentIR{Ocean: &ocean}); found {
+					t.Errorf("reflections %q are reported as %q", mode, got.Message)
+				}
 			}
 		}},
 	capability.FeatureSkyEnvironment: {works: func(t *testing.T) {

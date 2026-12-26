@@ -183,6 +183,11 @@ func (r *Renderer) recordGlass(enc gpu.CommandEncoder, depthView gpu.TextureView
 		pass.Draw(3, 1, 0, 0)
 		pass.End()
 	}
+	return r.resumeMain(enc, depthView)
+}
+
+// resumeMain opens the main pass again after a copy of its picture.
+func (r *Renderer) resumeMain(enc gpu.CommandEncoder, depthView gpu.TextureView) gpu.RenderPassEncoder {
 	for i, view := range [...]gpu.TextureView{r.hdrView, r.idBufferView} {
 		r.glassColors[i] = gpu.RenderPassColorAttachment{View: view, LoadOp: gpu.LoadOpLoad, StoreOp: gpu.StoreOpStore}
 	}
