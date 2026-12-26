@@ -6,11 +6,12 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../../island/scene_backend_preload.ts"), "utf8");
 
-type Device = { media?: string[]; connection?: object; deviceMemory?: number; hardwareConcurrency?: number; prefers?: boolean };
+type Device = { media?: string[]; connection?: object; deviceMemory?: number; hardwareConcurrency?: number; prefers?: boolean; forceWebGL?: boolean };
 
 function hintsFor(gpu: object | undefined, dataset: Record<string, string>, device: Device = {}) {
   const requests: Record<string, string>[] = [];
   vm.runInNewContext(source, {
+    __gosx_scene3d_force_webgl: device.forceWebGL,
     navigator: { gpu, connection: device.connection, deviceMemory: device.deviceMemory, hardwareConcurrency: device.hardwareConcurrency },
     matchMedia: (query: string) => ({ matches: (device.media || ["(pointer:fine)"]).includes(query) }),
     document: {
@@ -52,4 +53,7 @@ test("the hint never downloads a WebGPU renderer the mount would not choose", ()
   assert.deepEqual(href({ media: ["(pointer:fine)", "(any-pointer:coarse)"] }), ["/gpu.js"], "a touch laptop");
   // A scene that asks for WebGPU gets it on every device.
   assert.deepEqual(href({ media: touch, prefers: true }), ["/gpu.js"]);
+  // Explicit force-WebGL overrides both adapter availability and prefers.
+  assert.deepEqual(href({ forceWebGL: true }), ["/gl.js"]);
+  assert.deepEqual(href({ media: touch, prefers: true, forceWebGL: true }), ["/gl.js"]);
 });
