@@ -894,8 +894,12 @@ test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps 
 
 test("wgpuInspectorShader parenthesizes multiplicative and bitwise-xor operands (WGSL §15.10)", () => {
   const ctx = vm.createContext({});
-  const src = fs.readFileSync(path.join(scene3DDir, "webgpu-inspector.ts"), "utf8");
-  vm.runInContext(transpileTS(src, "webgpu-inspector.ts"), ctx, { filename: "webgpu-inspector.ts" });
+  const src = readSceneRendererBackendSrc("webgpu");
+  const start = src.indexOf("function wgpuInspectorShader(");
+  assert.ok(start >= 0, "wgpuInspectorShader missing from WebGPU backend source");
+  const end = src.indexOf("\n}\n", start);
+  assert.ok(end > start, "wgpuInspectorShader closing brace missing");
+  vm.runInContext(transpileTS(src.slice(start, end + 2), "webgpu-backend.ts"), ctx, { filename: "webgpu-backend.ts" });
   const wgsl: string = ctx.wgpuInspectorShader("texture_2d<u32>");
   const stripParens = (line: string): string => {
     for (;;) {
