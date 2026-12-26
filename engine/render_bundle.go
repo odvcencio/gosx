@@ -298,6 +298,16 @@ type RenderOcean struct {
 	// Spectrum draws the waves of a wind sea instead of the six waves that WaveHeight,
 	// WaveLength and Speed describe.
 	Spectrum *RenderOceanSpectrum `json:"spectrum,omitempty"`
+	// Reflections shows the scene in the water, not only the sky.
+	Reflections *RenderOceanReflections `json:"reflections,omitempty"`
+}
+
+// RenderOceanReflections has the fields of scene.OceanReflections. The renderer draws the
+// "ssr" part of Mode, which finds in the picture what the water reflects.
+type RenderOceanReflections struct {
+	Mode       string  `json:"mode"`
+	Resolution float64 `json:"resolution,omitempty"` // of the copies, from 0.125 to 1; zero means 0.5
+	Strength   float64 `json:"strength,omitempty"`   // from 0 to 1; zero means 1
 }
 
 // RenderOceanSpectrum is the state of a wind sea. The fields are those of

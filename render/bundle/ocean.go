@@ -156,9 +156,16 @@ fn od(n: vec3f, xz: vec2f, t: f32, wind: vec2f) -> vec3f {
 // a sea with a spectrum. The first 35 vectors of its uniform are those of
 // the browser. The next three hold the clouds that the water reflects. drawOcean in
 // render/gpu/headless/ocean.go is the CPU copy.
-func oceanWGSL(browser string) string {
+// mirror is the shader of the reflections, or empty for a sea without any.
+func oceanWGSL(browser, mirror string) string {
+	lookup, sunPath := "", ""
+	if mirror != "" {
+		lookup = "refl = oceanGeometryReflection(in.world, normalize(R), N, rough, refl);"
+		sunPath = "spec = mix(spec, oceanSunPath(N, H, L, V, rough, sunCol), 0.35);"
+	}
 	source := strings.NewReplacer(
 		"array<vec4f, 35>", "array<vec4f, 38>",
+		"//GOSX_REFLECTION_LOOKUP", lookup, "//GOSX_REFLECTION", mirror, "//GOSX_SUN_PATH", sunPath,
 		"//GOSX_CLOUD_REFLECT", "if (ocean.p[35].x > 0.0) { base = oceanClouds(d, base); }",
 		"  out.position = clip;", "  clip.z = (clip.z + clip.w) * 0.5;\n  out.position = clip;", // the matrix puts the depth between -1 and 1
 		"=.4", "=0.4", "(.4", "(0.4", ">.02", ">0.02", ">.001", ">0.001", // the native compiler wants the zero
@@ -195,42 +202,56 @@ const (
 type oceanLayer struct {
 	oceanBuffer  gpu.Buffer
 	oceanSampler gpu.Sampler
-	oceanPlain   oceanSurface // six waves
-	oceanWaves   oceanSurface // the waves of a spectrum
+	oceanKinds   [4]oceanSurface
 	oceanDrawn   *oceanSurface
 	swell        swell
 	// oceanImage is the source of the seabed that seabedTexture looked up last. A baked
 	// shore is a data URL of 50 KB or more, too long to look up in every frame.
 	oceanImage    string
 	oceanImageTex *textureResources
+	mirror        oceanMirror
 }
 
+// oceanSurface draws one kind of sea.
 type oceanSurface struct {
-	pipeline gpu.RenderPipeline
-	group    gpu.BindGroup
-	seabed   gpu.TextureView // what group binds
+	waves, mirrors bool // it has the waves of a spectrum, it reflects the scene
+	pipeline       gpu.RenderPipeline
+	group          gpu.BindGroup
+	reads          [3]gpu.TextureView // what group binds: the seabed, the copies of oceanMirror
 }
 
-func (r *Renderer) prepareOcean(b *engine.RenderBundle, viewProj mat4, display [4]float32, width, height int, seconds float64) error {
+func (r *Renderer) prepareOcean(b *engine.RenderBundle, viewProj mat4, depthView gpu.TextureView, display [4]float32, width, height int, seconds float64) error {
 	ocean := worldOf(b.Environment.World).Ocean
 	r.oceanDrawn = nil
 	if ocean == nil {
+		r.mirror.release()
 		return nil
 	}
-	surface := &r.oceanPlain
-	if ocean.Spectrum != nil {
-		surface = &r.oceanWaves
+	waves, mirrors := ocean.Spectrum != nil, reflectsScene(ocean)
+	surface := &r.oceanKinds[0]
+	if waves {
+		surface = &r.oceanKinds[1]
 	}
+	if mirrors {
+		surface = &r.oceanKinds[2]
+		if waves {
+			surface = &r.oceanKinds[3]
+		}
+	}
+	surface.waves, surface.mirrors = waves, mirrors
 	seabed, err := r.seabedTexture(ocean.Bathymetry)
+	if err == nil {
+		err = r.prepareMirror(ocean, viewProj, depthView, width, height)
+	}
 	if err == nil {
 		view := r.fallbackTexture.view
 		if seabed != nil {
 			view = seabed.view
 		}
-		err = r.buildOcean(surface, view)
+		err = r.buildOcean(surface, [3]gpu.TextureView{view, r.mirror.views[0], r.mirror.views[1]})
 	}
-	if err == nil && ocean.Spectrum != nil {
-		err = r.prepareSwell(b, ocean, seconds)
+	if err == nil && waves {
+		err = r.prepareSwell(b, ocean, surface, seconds)
 	}
 	if err != nil {
 		return fmt.Errorf("bundle.ocean: %w", err)
@@ -292,8 +313,8 @@ func (r *Renderer) readableTexture(url string, linear bool, message string) (*te
 	return tex, nil
 }
 
-// buildOcean makes what a surface needs to draw, and binds the seabed.
-func (r *Renderer) buildOcean(surface *oceanSurface, seabed gpu.TextureView) error {
+// buildOcean makes what a surface needs to draw, and binds the textures that it reads.
+func (r *Renderer) buildOcean(surface *oceanSurface, reads [3]gpu.TextureView) error {
 	var err error
 	if r.oceanBuffer == nil {
 		if r.oceanBuffer, err = r.device.CreateBuffer(gpu.BufferDesc{Size: oceanUniformSize, Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst, Label: "bundle.ocean.uniform"}); err != nil {
@@ -308,46 +329,57 @@ func (r *Renderer) buildOcean(surface *oceanSurface, seabed gpu.TextureView) err
 			return err
 		}
 	}
-	if surface.pipeline == nil || surface == &r.oceanWaves && slices.Contains(r.swell.kernels[:], nil) {
+	if surface.pipeline == nil || surface.waves && slices.Contains(r.swell.kernels[:], nil) {
 		var build []func() error
 		if surface.pipeline == nil {
 			build = append(build, func() error { return r.buildOceanSurface(surface) })
 		}
-		if surface == &r.oceanWaves {
+		if surface.waves {
 			build = append(build, r.swell.kernelBuilds(r.device)...)
 		}
 		if err := buildTogether(r.device, build); err != nil {
 			return err
 		}
 	}
-	if surface.group == nil || surface.seabed != seabed {
-		if surface.group != nil {
-			surface.group.Destroy()
-		}
-		surface.seabed = seabed
-		surface.group, err = r.device.CreateBindGroup(gpu.BindGroupDesc{
-			Layout: surface.pipeline.GetBindGroupLayout(0),
-			Entries: []gpu.BindGroupEntry{
-				{Binding: 0, Buffer: r.oceanBuffer, Size: oceanUniformSize},
-				{Binding: 1, Sampler: r.oceanSampler},
-				{Binding: 2, TextureView: seabed},
-			},
-			Label: "bundle.ocean.bindgroup",
-		})
+	if surface.group != nil && surface.reads == reads {
+		return nil
 	}
+	if surface.group != nil {
+		surface.group.Destroy()
+	}
+	entries := []gpu.BindGroupEntry{
+		{Binding: 0, Buffer: r.oceanBuffer, Size: oceanUniformSize},
+		{Binding: 1, Sampler: r.oceanSampler},
+		{Binding: 2, TextureView: reads[0]},
+	}
+	if surface.mirrors {
+		entries = append(entries, gpu.BindGroupEntry{Binding: 3, Buffer: r.mirror.uniform, Size: mirrorUniformSize},
+			gpu.BindGroupEntry{Binding: 5, TextureView: reads[1]}, gpu.BindGroupEntry{Binding: 6, TextureView: reads[2]},
+			gpu.BindGroupEntry{Binding: 7, TextureView: reads[1]}) // for the picture of a mirrored camera, which is off
+	}
+	surface.reads = reads
+	surface.group, err = r.device.CreateBindGroup(gpu.BindGroupDesc{Layout: surface.pipeline.GetBindGroupLayout(0), Entries: entries, Label: "bundle.ocean.bindgroup"})
 	return err
 }
 
 func (r *Renderer) buildOceanSurface(surface *oceanSurface) error {
 	label, source := "bundle.ocean", oceanBrowserWGSL
-	if surface == &r.oceanWaves {
+	if surface.waves {
 		file, err := oceanFFT.ReadFile("oceanfft/surface.wgsl")
 		if err != nil {
 			return err
 		}
 		label, source = "bundle.ocean.waves", string(file)
 	}
-	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: oceanWGSL(source), Label: label})
+	reflections := ""
+	if surface.mirrors {
+		file, err := oceanFFT.ReadFile("oceanfft/reflect.wgsl")
+		if err != nil {
+			return err
+		}
+		reflections = mirrorWGSL(string(file))
+	}
+	shader, err := r.device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: oceanWGSL(source, reflections), Label: label})
 	if err != nil {
 		return err
 	}
@@ -400,7 +432,7 @@ func (r *Renderer) drawOcean(pass gpu.RenderPassEncoder) {
 	}
 	pass.SetPipeline(r.oceanDrawn.pipeline)
 	pass.SetBindGroup(0, r.oceanDrawn.group)
-	if r.oceanDrawn == &r.oceanWaves {
+	if r.oceanDrawn.waves {
 		pass.SetBindGroup(1, r.swell.bound)
 	}
 	pass.Draw(oceanRings*oceanSegments*6, 1, 0, 0)
@@ -408,12 +440,13 @@ func (r *Renderer) drawOcean(pass gpu.RenderPassEncoder) {
 
 func (r *Renderer) destroyOcean() {
 	r.destroySwell()
+	r.mirror.destroy()
 	for _, kernel := range r.swell.kernels {
 		if kernel != nil {
 			kernel.Destroy()
 		}
 	}
-	for _, surface := range [...]oceanSurface{r.oceanPlain, r.oceanWaves} {
+	for _, surface := range r.oceanKinds {
 		if surface.group != nil {
 			surface.group.Destroy()
 		}

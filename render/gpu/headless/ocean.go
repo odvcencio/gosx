@@ -18,7 +18,8 @@ type ocean struct {
 	sky      skymodel.Terms
 	clouds   cloudLayer
 	seabed   textureBinding
-	waves    *seaWaves // of a sea with a spectrum
+	waves    *seaWaves  // of a sea with a spectrum
+	mirror   *seaMirror // of a sea with reflections
 }
 
 // drawOcean is the CPU copy of oceanWGSL, for both surfaces.
@@ -50,6 +51,8 @@ func (r *RenderPassEncoder) drawOcean() {
 			return
 		}
 	}
+
+	sea.mirror = seaMirrorOf(group, vec64(sea.p[7]), sea.p[7][3] != 0)
 
 	// The sky functions read their part of the uniform of the sky.
 	var sky skyBlock
@@ -322,7 +325,11 @@ func (o *ocean) shade(at, side, below seaPoint) (out [4]float32, wet bool) {
 		d := float64(2 * dot64(normal, view))
 		return normalize3([3]float32{float32(float64(d*normal[0]) - view[0]), float32(math.Abs(float64(d*normal[1]) - view[1])), float32(float64(d*normal[2]) - view[2])})
 	}
-	reflected := o.skyLight(mirror(normal, at.world), mirror(normalSide, side.world), mirror(normalBelow, below.world))
+	ray := mirror(normal, at.world)
+	reflected := o.skyLight(ray, mirror(normalSide, side.world), mirror(normalBelow, below.world))
+	if o.mirror != nil {
+		reflected = o.mirror.look(at.world, [3]float64{float64(ray[0]), float64(ray[1]), float64(ray[2])}, normal, rough, reflected)
+	}
 
 	half := unit64([3]float64{light[0] + view[0], light[1] + view[1], light[2] + view[2]})
 	nl, nh := math.Max(dot64(normal, light), 0), math.Max(dot64(normal, half), 0)
@@ -337,6 +344,10 @@ func (o *ocean) shade(at, side, below seaPoint) (out [4]float32, wet bool) {
 	}
 	narrow := math.Max(float64(rough*0.42), 0.02)
 	wide, tight := lobe(al), float64(lobe(float64(narrow*narrow))*0.35)
+	sunPath := 0.0
+	if o.mirror != nil {
+		sunPath = o.sunPath(normal, half, light, view, rough)
+	}
 	limit := 64.0
 	if o.p[33][3] > 0 {
 		limit = float64(o.p[33][3])
@@ -375,6 +386,9 @@ func (o *ocean) shade(at, side, below seaPoint) (out [4]float32, wet bool) {
 	alpha = float64((float64(alpha*(1-fog)) + fog) * cover)
 	for i := range 3 {
 		glint := math.Min(math.Min(float64(sun[i]*wide), limit)+float64(sun[i]*tight), limit)
+		if o.mirror != nil {
+			glint = float64(glint*0.65) + float64(math.Min(float64(sun[i]*sunPath), 32)*0.35)
+		}
 		scatter := float64(float64(o.p[3][i]) * (float64(sun[i]*through) + float64(ambient[i]*0.12)) * crest)
 		tint := det.Exp(float64(-math.Min(depth, float64(clarity*2.5)) * [3]float64{0.44, 0.15, 0.06}[i] * 0.5 / math.Max(clarity, 0.01)))
 		shallow := float64(float64(o.p[2][i]) * tint * ambient[i])

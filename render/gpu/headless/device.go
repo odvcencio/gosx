@@ -655,6 +655,7 @@ func (r *RenderPassEncoder) Draw(vertexCount, instanceCount, firstVertex, firstI
 				r.desc.Label == "bundle.motionBlur.tiles" && r.blurTiles(dst) ||
 				r.desc.Label == "bundle.motionBlur.neighbors" && r.blurNeighbors(dst) ||
 				r.desc.Label == "bundle.glass.level" && r.copyGlassLevel(dst) ||
+				r.desc.Label == "bundle.ocean.mirror" && r.copyMirror(dst) ||
 				r.desc.Label == "bundle.weighted.over" && r.layWeightedOver(dst) {
 				return
 			}

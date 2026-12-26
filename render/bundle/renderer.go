@@ -1135,7 +1135,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.prepareSky(&b, env, display, width, height, timeSeconds); err != nil {
 		return err
 	}
-	if err := r.prepareOcean(&b, viewProj, display, width, height, timeSeconds); err != nil {
+	if err := r.prepareOcean(&b, viewProj, depthView, display, width, height, timeSeconds); err != nil {
 		return err
 	}
 	r.recordSwell(enc)
@@ -1265,6 +1265,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.drawWorldLines(mainPass, surfacePassOpaque); err != nil {
 		mainPass.End()
 		return err
+	}
+	if r.oceanDrawn != nil && r.oceanDrawn.mirrors {
+		mainPass.End()
+		r.recordMirror(enc)
+		mainPass = r.resumeMain(enc, depthView)
 	}
 	r.drawOcean(mainPass)
 	if glassLevels > 0 {
