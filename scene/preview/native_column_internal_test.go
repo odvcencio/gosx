@@ -143,6 +143,19 @@ var nativeColumn = map[capability.Feature]columnCase{
 			if same(renderProbe(t, ir), renderProbe(t, probeScene())) {
 				t.Error("an ocean changes no pixel")
 			}
+			heights, err := scene.HeightmapFromFunc(9, 9, func(u, v float64) float64 { return u })
+			if err != nil {
+				t.Fatal(err)
+			}
+			baked, err := scene.BakeShoreline(&scene.Terrain{Width: 10, HeightScale: 4, Position: scene.Vector3{Y: -2.4}, Heightmap: heights}, -0.4, scene.OceanShoreline{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			shore := probeScene()
+			shore.Environment.Ocean = &scene.Ocean{Level: -0.4, Bathymetry: baked}
+			if same(renderProbe(t, shore), renderProbe(t, ir)) {
+				t.Error("a shore changes no pixel")
+			}
 		}},
 	capability.FeatureSkyEnvironment: {works: func(t *testing.T) {
 		ir := probeScene()

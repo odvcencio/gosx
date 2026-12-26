@@ -710,9 +710,14 @@ func renderOcean(o *scene.Ocean) *engine.RenderOcean {
 	if o == nil {
 		return nil
 	}
-	return &engine.RenderOcean{Level: o.Level, WindDirection: o.WindDirection, WaveHeight: o.WaveHeight, WaveLength: o.WaveLength,
+	drawn := &engine.RenderOcean{Level: o.Level, WindDirection: o.WindDirection, WaveHeight: o.WaveHeight, WaveLength: o.WaveLength,
 		Choppiness: o.Choppiness, Speed: o.Speed, DeepColor: o.DeepColor, ShallowColor: o.ShallowColor, ScatterColor: o.ScatterColor,
-		FoamColor: o.FoamColor, Clarity: o.Clarity, Roughness: o.Roughness, Foam: o.Foam, Extent: o.Extent}
+		FoamColor: o.FoamColor, Clarity: o.Clarity, Roughness: o.Roughness, Foam: o.Foam, Surf: o.Surf, Extent: o.Extent}
+	if o.Bathymetry != nil {
+		seabed := engine.RenderOceanBathymetry(*o.Bathymetry)
+		drawn.Bathymetry = &seabed
+	}
+	return drawn
 }
 
 func renderSky(sky *scene.Sky) *engine.RenderSky {

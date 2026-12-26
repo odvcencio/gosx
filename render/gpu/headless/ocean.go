@@ -16,10 +16,10 @@ type ocean struct {
 	p        [oceanVectors][4]float32
 	sky      skymodel.Terms
 	clouds   cloudLayer
+	seabed   textureBinding
 }
 
-// drawOcean is the CPU copy of oceanWGSL for a sea without a shore. The shader takes
-// that as 10 km deep, so no light comes through the water, and it is opaque.
+// drawOcean is the CPU copy of oceanWGSL.
 func (r *RenderPassEncoder) drawOcean() {
 	target, ok := r.colorRasterTarget()
 	group := r.bindGroups[0]
@@ -34,6 +34,12 @@ func (r *RenderPassEncoder) drawOcean() {
 	for i := range sea.p {
 		sea.p[i] = readVec4At(uniform.data, 64+16*i)
 	}
+	for _, entry := range group.desc.Entries {
+		if view, ok := entry.TextureView.(*TextureView); ok && entry.Binding == 2 {
+			sea.seabed = textureBinding{tex: view.owner, layer: view.layer, clamped: true}
+		}
+	}
+
 	// The sky functions read their part of the uniform of the sky.
 	var sky skyBlock
 	copy(sky[7:11], sea.p[28:32])
@@ -51,6 +57,47 @@ func (r *RenderPassEncoder) drawOcean() {
 			sea.fill(rows, &triangles[i])
 		}
 	})
+}
+
+// noSeabed is the height of the floor of a deep sea.
+const noSeabed = -1e4
+
+// floor and shore read the image of the seabed: the height of the floor, and how far the
+// waterline is, which is negative on land.
+func (o *ocean) floor(x, z float64) float64 {
+	texel, ok := o.seabedAt(x, z)
+	if !ok {
+		return noSeabed
+	}
+	low, high := float64(o.p[6][0]), float64(o.p[6][1])
+	if o.p[6][2] > 1.5 {
+		s := float64(2*float64(texel[0])) - 1
+		return float64(s*math.Abs(s)*high) + low
+	}
+	return float64(low*(1-float64(texel[0]))) + float64(high*float64(texel[0]))
+}
+
+func (o *ocean) shore(x, z float64) float64 {
+	if o.p[23][0] <= 0 {
+		return -noSeabed
+	}
+	texel, ok := o.seabedAt(x, z)
+	if !ok {
+		return -noSeabed
+	}
+	return float64((0.5 - float64(texel[1])) * 2 * float64(o.p[23][0]))
+}
+
+func (o *ocean) seabedAt(x, z float64) ([3]float32, bool) {
+	if o.p[6][2] < 0.5 {
+		return [3]float32{}, false
+	}
+	low, high := [2]float64{float64(o.p[5][0]), float64(o.p[5][1])}, [2]float64{float64(o.p[5][2]), float64(o.p[5][3])}
+	u, v := (x-low[0])/(high[0]-low[0]), (z-low[1])/(high[1]-low[1])
+	if !(u >= 0 && v >= 0 && u <= 1 && v <= 1) {
+		return [3]float32{}, false
+	}
+	return o.seabed.sampleOneLevel(float32(u), float32(v), 0), true
 }
 
 // triangles returns the grid around the camera in the order of the shader, and the
@@ -104,12 +151,14 @@ func (o *ocean) corner(ring, segment, segments int) clipVertex {
 	x := float64(math.Floor(float64(o.p[7][0])*0.5)*2) + float64(r*cos)
 	z := float64(math.Floor(float64(o.p[7][2])*0.5)*2) + float64(r*sin)
 	level, time := float64(o.p[0][0]), float64(o.p[0][2])
+	depth := level - o.floor(x, z)
 	world, amplitude := [3]float64{x, level, z}, 0.0
 	along, across := [3]float64{1, 0, 0}, [3]float64{0, 0, 1}
 	for i := range int(o.p[6][3]) {
 		w0, w1 := o.p[9+2*i], o.p[10+2*i]
 		dx, dz, k := float64(w0[0]), float64(w0[1]), float64(w0[2])
-		a, q := float64(w1[0]), float64(w1[1])
+		shoal := smoothstep64(0, 1.2, float64(depth*k))
+		a, q := float64(float64(w1[0])*shoal), float64(float64(w1[1])*shoal)
 		s, c := det.Sincos(float64(k*(float64(dx*x)+float64(dz*z))) - float64(float64(w0[3])*time) + float64(w1[2]))
 		ka, kq := float64(k*a), float64(k*q)
 		world[0] += float64(q * dx * c)
@@ -123,13 +172,16 @@ func (o *ocean) corner(ring, segment, segments int) clipVertex {
 		across[2] -= float64(kq * dz * dz * s)
 		amplitude += a
 	}
+	phase := fraction(float64(time*float64(o.p[0][3])/9) + float64(0.15*det.Sin(float64(x*0.07)+1.3)) + float64(0.08*det.Sin(float64(x*0.19))))
+	surge := float64(smoothstep64(0, 0.28, phase) * (1 - smoothstep64(0.28, 1, phase)))
+	world[1] += float64(float64(o.p[4][3]) * 0.45 * surge * (1 - smoothstep64(0.3, 4, depth)))
 	crest := 0.5
 	if amplitude > 0 {
 		crest = math.Max(0, math.Min(1, float64((world[1]-level)/float64(amplitude*1.2)*0.5)+0.5))
 	}
 	normal := unit64(cross64(across, along))
 	out := clipVertex{
-		color: [4]float32{float32(float64(along[0]*across[2]) - float64(along[2]*across[0])), float32(crest)},
+		color: [4]float32{float32(float64(along[0]*across[2]) - float64(along[2]*across[0])), float32(crest), float32(depth)},
 		world: [3]float32{float32(world[0]), float32(world[1]), float32(world[2])},
 	}
 	for i := range normal {
@@ -147,8 +199,8 @@ func unit64(v [3]float64) [3]float64 {
 
 // seaPoint is what the shader interpolates for one pixel.
 type seaPoint struct {
-	world, normal   [3]float64
-	jacobian, crest float64
+	world, normal          [3]float64
+	jacobian, crest, still float64 // still is the depth of the water at rest
 }
 
 func (o *ocean) fill(target rasterTarget, v *[3]rasterVertex) {
@@ -175,6 +227,7 @@ func (o *ocean) fill(target rasterTarget, v *[3]rasterVertex) {
 			}
 			out.jacobian += float64(share * float64(v[i].color[0]))
 			out.crest += float64(share * float64(v[i].color[1]))
+			out.still += float64(share * float64(v[i].color[2]))
 		}
 		return out
 	}
@@ -190,8 +243,11 @@ func (o *ocean) fill(target rasterTarget, v *[3]rasterVertex) {
 				continue
 			}
 			side, below := at(x^1, y), at(x, y^1)
-			color := o.shade(at(x, y), side, below)
-			writeRasterColor(target, x, y, [4]float32{float32(color[0]), float32(color[1]), float32(color[2]), 1})
+			color, ok := o.shade(at(x, y), side, below)
+			if !ok {
+				continue
+			}
+			writeRasterColor(target, x, y, color)
 			if target.id != nil {
 				writeTextureUint32(target.id, target.idLayer, x, y, 0)
 			}
@@ -201,8 +257,17 @@ func (o *ocean) fill(target rasterTarget, v *[3]rasterVertex) {
 }
 
 // shade is fragmentMain of the shader. side and below are the other pixels of the
-// block of four, where the GPU takes its derivatives.
-func (o *ocean) shade(at, side, below seaPoint) [3]float64 {
+// block of four, where the GPU takes its derivatives. The color is multiplied by the
+// alpha. A pixel over dry land is not drawn.
+func (o *ocean) shade(at, side, below seaPoint) (out [4]float32, wet bool) {
+	depth := math.Max(at.world[1]-o.floor(at.world[0], at.world[2]), 0)
+	cover := 1.0
+	if o.p[6][2] > 0.5 {
+		if cover = smoothstep64(0, 0.04, depth); cover <= 0 {
+			return out, false
+		}
+	}
+	shore := o.shore(at.world[0], at.world[2])
 	eye := vec64(o.p[7])
 	time := float64(float64(o.p[0][2]) * float64(o.p[0][3]))
 	ripple, rippleSide, rippleBelow := o.ripple(at.world, time), o.ripple(side.world, time), o.ripple(below.world, time)
@@ -253,7 +318,16 @@ func (o *ocean) shade(at, side, below seaPoint) [3]float64 {
 	back := math.Max(0, math.Min(1, float64(-dot64(view, light)*0.5)+0.5))
 	through := float64(0.18*back*back*back*back) + float64(0.12*math.Max(-dot64(normal, light), 0))
 	crest := float64(at.crest * at.crest)
-	foam := o.foam(at, dist, time)
+	foam := o.foam(at, dist, time, depth, shore)
+	clarity := float64(o.p[1][3])
+	if o.p[23][0] > 0 {
+		clear := smoothstep64(0, float64(float64(o.p[23][1])*3), shore)
+		clarity = float64(clarity * (float64(float64(o.p[23][2])*(1-clear)) + clear))
+	}
+	seen := det.Exp(float64(-3 * depth * 0.5 * (1 + 1/math.Max(view[1], 0.08)) / clarity))
+	deep := math.Max(0, math.Min(1, 1-det.Exp(-depth/float64(clarity*0.6))))
+	alpha := 1 - float64(seen*(1-fresnel))
+	alpha = float64(alpha*(1-foam)) + foam
 	level := unit64([3]float64{-view[0], 0.001, -view[2]})
 	flat := func(world [3]float64) [3]float32 {
 		view, _ := toward64(world, eye)
@@ -263,21 +337,24 @@ func (o *ocean) shade(at, side, below seaPoint) [3]float64 {
 	fog := math.Max(1-det.Exp(-dist/float64(extent*0.25)), smoothstep64(0.7, 0.98, dist/extent))
 	horizon := o.skyLight([3]float32{float32(level[0]), float32(level[1]), float32(level[2])}, flat(side.world), flat(below.world))
 
-	var out [3]float64
-	for i := range out {
+	alpha = float64((float64(alpha*(1-fog)) + fog) * cover)
+	for i := range 3 {
 		glint := math.Min(math.Min(float64(sun[i]*wide), limit)+float64(sun[i]*tight), limit)
 		scatter := float64(float64(o.p[3][i]) * (float64(sun[i]*through) + float64(ambient[i]*0.12)) * crest)
-		water := float64(float64(o.p[1][i])*ambient[i]) + scatter
+		tint := det.Exp(float64(-math.Min(depth, float64(clarity*2.5)) * [3]float64{0.44, 0.15, 0.06}[i] * 0.5 / math.Max(clarity, 0.01)))
+		shallow := float64(float64(o.p[2][i]) * tint * ambient[i])
+		water := float64(shallow*(1-deep)) + float64((float64(float64(o.p[1][i])*ambient[i])+scatter)*deep)
 		lace := float64(float64(o.p[4][i]) * (float64(ambient[i]*0.55) + float64(sun[i]*0.04*nl)))
-		color := float64(water*(1-fresnel)) + float64(reflected[i]*fresnel) + glint
+		color := float64(water*(1-seen)*(1-fresnel)) + float64(reflected[i]*fresnel) + glint
 		color = float64(color*(1-foam)) + float64(lace*foam)
-		out[i] = float64(color*(1-fog)) + float64(horizon[i]*fog)
+		color = float64((float64(color*(1-fog)) + float64(horizon[i]*fog)) * cover)
 		if o.p[7][3] == 0 {
-			out[i] = float64(encodeSRGBChannel(max(float32(out[i]), 0)))
+			color = float64(float64(encodeSRGBChannel(max(float32(color/math.Max(alpha, 1e-4)), 0))) * alpha)
 		}
-		out[i] = min(out[i], maxLight)
+		out[i] = float32(min(color, maxLight))
 	}
-	return out
+	out[3] = float32(alpha)
+	return out, true
 }
 
 func vec64(v [4]float32) [3]float64 {
@@ -289,6 +366,8 @@ func toward64(from, to [3]float64) ([3]float64, float64) {
 	length := math.Sqrt(dot64(d, d))
 	return [3]float64{d[0] / length, d[1] / length, d[2] / length}, length
 }
+
+func fraction(v float64) float64 { return v - math.Floor(v) }
 
 func fifth(v float64) float64 {
 	square := float64(v * v)
@@ -327,7 +406,7 @@ func (o *ocean) rippled(at seaPoint, ripple, pixel [2]float64, time float64) [3]
 	return unit64([3]float64{normal[0] - float64(slope[0]*detail), normal[1], normal[2] - float64(slope[1]*detail)})
 }
 
-func (o *ocean) foam(at seaPoint, dist, time float64) float64 {
+func (o *ocean) foam(at seaPoint, dist, time, depth, shore float64) float64 {
 	if dist >= 250 {
 		return 0
 	}
@@ -335,7 +414,22 @@ func (o *ocean) foam(at seaPoint, dist, time float64) float64 {
 	cells := seaNoise([2]float64{float64(x * 0.65), float64(z * 1.1)})
 	lace := smoothstep64(0.94, 0.995, 1-math.Abs(float64(2*cells)-1))
 	patches := smoothstep64(0.32, 0.67, seaNoise([2]float64{float64(x*0.19) + 3.1, float64(z*0.19) + 3.1}))
-	foam := float64((1 - smoothstep64(0.12, 0.35, at.jacobian)) * lace * patches * float64(o.p[3][3]))
+	foam := float64((1 - smoothstep64(0.12, 0.35, at.jacobian)) * lace * patches)
+	if o.p[6][2] > 0.5 {
+		// Breakers roll in and wash up the beach every nine seconds.
+		phase := fraction(time/9 + float64(0.15*det.Sin(float64(at.world[0]*0.07)+1.3)) + float64(0.08*det.Sin(float64(at.world[0]*0.19))))
+		where := 1.6 - float64(1.35*smoothstep64(0, 0.28, phase))
+		near := (at.still - where) / 0.16
+		breaker := float64(det.Exp(-float64(near*near)) * (1 - smoothstep64(0.28, 0.6, phase)))
+		edge := float64((1 - smoothstep64(0, 0.1, depth)) * smoothstep64(0.002, 0.03, depth))
+		wash := float64((1 - smoothstep64(0.2, 1.2, at.still)) * (1 - smoothstep64(0.25, 0.95, phase)) * 0.18)
+		foam = math.Max(foam, float64((float64(breaker*(0.3+float64(0.7*lace)))+float64(edge*lace)+float64(wash*lace))*patches*1.6))
+		if o.p[23][0] > 0 {
+			band := float64((1 - smoothstep64(0, float64(o.p[23][1]), shore)) * smoothstep64(-0.5, 0.25, shore))
+			foam = math.Max(foam, float64(band*(0.45+float64(0.55*lace))*patches*1.4))
+		}
+	}
+	foam = float64(foam * float64(o.p[3][3]))
 	return float64(math.Min(foam, 1) * (1 - smoothstep64(80, 250, dist)))
 }
 

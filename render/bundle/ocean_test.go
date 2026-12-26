@@ -60,7 +60,7 @@ func TestOceanParametersMatchTheBrowser(t *testing.T) {
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
-	if len(cases) != 5 {
+	if len(cases) != 7 {
 		t.Fatalf("%d cases", len(cases))
 	}
 	array := func(v scene.Vector3) [3]float64 { return [3]float64{v.X, v.Y, v.Z} }
@@ -77,9 +77,12 @@ func TestOceanParametersMatchTheBrowser(t *testing.T) {
 		}
 		var got [4 * oceanVectors]float32
 		(&Renderer{srgbColors: true}).putOcean(got[:], b, [4]float32{}, 320, 240, 12)
+		if tc.Ocean.Bathymetry != nil {
+			putSeabed(got[:], tc.Ocean.Bathymetry)
+		}
 		for i, want := range tc.Values {
 			switch i / 4 {
-			case 5, 21, 22, 27: // no seabed, and the camera of the sky, which the ocean doesn't read
+			case 21, 22, 27: // the camera of the sky, which the ocean doesn't read
 				continue
 			}
 			if v := float64(got[i]); math.Abs(v-want) > 2e-5*math.Max(1, math.Abs(want)) {
@@ -167,4 +170,65 @@ func drawOceanScene(t *testing.T, b engine.RenderBundle, size int, seconds float
 		t.Fatal(err)
 	}
 	return device.Framebuffer()
+}
+
+// TestSeabedShowsThroughShallowWater looks down on red ground with an image of the
+// seabed that rises from 20 m deep on the left to dry land on the right.
+func TestSeabedShowsThroughShallowWater(t *testing.T) {
+	const size = 64
+	device, surface := headless.New(size, size)
+	r, err := New(Config{Device: device, Surface: surface, SRGBColors: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Destroy()
+	seabed := &engine.RenderOceanBathymetry{Src: "missing-seabed.png", MinX: -4, MinZ: -4, MaxX: 3, MaxZ: 4, MinHeight: -20, MaxHeight: 1}
+	b := engine.RenderBundle{
+		Environment: engine.RenderEnvironment{Ocean: &engine.RenderOcean{WaveHeight: 0.05, Surf: 1e-9, Foam: 1e-9, Bathymetry: seabed}},
+		Camera:      engine.RenderCamera{Y: 6, RotationX: math.Pi / 2, FOV: 1, Near: 0.1, Far: 100},
+		Materials:   []engine.RenderMaterial{{Kind: "flat", Color: "#ff0000"}},
+		InstancedMeshes: []engine.RenderInstancedMesh{{ID: "ground", Kind: "box", Width: 20, Height: 0.1, Depth: 20, InstanceCount: 1,
+			Transforms: []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1}}},
+	}
+	// red returns how red the picture is at the left, just before the shore, and on land.
+	red := func() (at [3]int) {
+		t.Helper()
+		if err := r.Frame(b, size, size, 1); err != nil {
+			t.Fatal(err)
+		}
+		for i, x := range []int{8, 56, 60} {
+			c := skyPixel(device.Framebuffer(), x, size/2)
+			at[i] = int(c[0]) - int(c[2])
+		}
+		return at
+	}
+	if at := red(); at[0] > 0 || at[1] > 0 || at[2] > 0 {
+		t.Errorf("without its image the sea isn't deep everywhere: %v", at)
+	}
+	if len(r.placeholders) != 1 || r.placeholders[0].Target != seabed.Src {
+		t.Errorf("a seabed that cannot be read gives %v", r.placeholders)
+	}
+	ramp := make([]byte, 0, 256*4)
+	for x := range 256 {
+		ramp = append(ramp, byte(x), 0, 0, 255)
+	}
+	if err := r.RegisterRGBATexture(seabed.Src, ramp, 256, 1); err != nil {
+		t.Fatal(err)
+	}
+	sloping := red()
+	if sloping[0] > 0 || sloping[1] < 20 || sloping[2] < sloping[1]+20 {
+		t.Errorf("a slope shows %v of the ground", sloping)
+	}
+	if len(r.placeholders) != 0 {
+		t.Errorf("still reported: %v", r.placeholders)
+	}
+	for i := range 256 {
+		ramp[4*i] = 255
+	}
+	if err := r.RegisterRGBATexture(seabed.Src, ramp, 256, 1); err != nil {
+		t.Fatal(err)
+	}
+	if land := red(); land[0] < 200 {
+		t.Errorf("over dry land the picture is %v", land)
+	}
 }

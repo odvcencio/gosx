@@ -192,7 +192,9 @@ type oceanLayer struct {
 	oceanBuffer   gpu.Buffer
 	oceanSampler  gpu.Sampler
 	oceanBindGrp  gpu.BindGroup
-	oceanDrawn    bool
+	// oceanSeabed is the view that oceanBindGrp binds.
+	oceanSeabed gpu.TextureView
+	oceanDrawn  bool
 }
 
 func (r *Renderer) prepareOcean(b engine.RenderBundle, viewProj mat4, display [4]float32, width, height int, seconds float64) error {
@@ -200,19 +202,62 @@ func (r *Renderer) prepareOcean(b engine.RenderBundle, viewProj mat4, display [4
 	if !r.oceanDrawn {
 		return nil
 	}
-	if err := r.buildOcean(); err != nil {
+	seabed, err := r.seabedTexture(b.Environment.Ocean.Bathymetry)
+	if err == nil {
+		view := r.fallbackTexture.view
+		if seabed != nil {
+			view = seabed.view
+		}
+		err = r.buildOcean(view)
+	}
+	if err != nil {
 		return fmt.Errorf("bundle.ocean: %w", err)
 	}
 	var block [16 + 4*oceanVectors]float32
 	copy(block[:], viewProj[:])
 	r.putOcean(block[16:], b, display, width, height, seconds)
+	if seabed != nil {
+		putSeabed(block[16:], b.Environment.Ocean.Bathymetry)
+	}
 	data := make([]byte, oceanUniformSize)
 	putFloat32s(data, block[:])
 	r.device.Queue().WriteBuffer(r.oceanBuffer, 0, data)
 	return nil
 }
 
-func (r *Renderer) buildOcean() error {
+// seabedTexture finds or loads the image of the seabed. It returns nil when there is none
+// or it cannot be read, and the sea is then deep, as in the browser.
+func (r *Renderer) seabedTexture(seabed *engine.RenderOceanBathymetry) (*textureResources, error) {
+	if _, err := r.ensureFallbackTexture(); err != nil || seabed == nil {
+		return nil, err
+	}
+	url := strings.TrimSpace(seabed.Src)
+	if url == "" {
+		return nil, nil
+	}
+	for _, key := range [2]string{url, materialTextureCacheKey(url, true)} {
+		if tex := r.textureCache[key]; textureIs2D(tex) {
+			return r.ensureMaterialTexture(url, true)
+		}
+	}
+	failed := "\x00seabed:" + url
+	if _, tried := r.textureCache[failed]; tried {
+		return nil, nil
+	}
+	tex, ok, err := r.tryLoadTextureSource(url, gpu.FormatRGBA8Unorm)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		r.textureCache[failed] = nil
+		r.notePlaceholder(url, "the native renderer could not read this seabed, so the sea is deep everywhere; use a PNG or JPEG file or data URL, or register the pixels with RegisterRGBATexture")
+		return nil, nil
+	}
+	r.textureCache[materialTextureCacheKey(url, true)] = tex
+	return tex, nil
+}
+
+func (r *Renderer) buildOcean(seabed gpu.TextureView) error {
 	var err error
 	if r.oceanBuffer == nil {
 		if r.oceanBuffer, err = r.device.CreateBuffer(gpu.BufferDesc{Size: oceanUniformSize, Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst, Label: "bundle.ocean.uniform"}); err != nil {
@@ -247,13 +292,17 @@ func (r *Renderer) buildOcean() error {
 			return err
 		}
 	}
-	if r.oceanBindGrp == nil {
+	if r.oceanBindGrp == nil || r.oceanSeabed != seabed {
+		if r.oceanBindGrp != nil {
+			r.oceanBindGrp.Destroy()
+		}
+		r.oceanSeabed = seabed
 		r.oceanBindGrp, err = r.device.CreateBindGroup(gpu.BindGroupDesc{
 			Layout: r.oceanPipeline.GetBindGroupLayout(0),
 			Entries: []gpu.BindGroupEntry{
 				{Binding: 0, Buffer: r.oceanBuffer, Size: oceanUniformSize},
 				{Binding: 1, Sampler: r.oceanSampler},
-				{Binding: 2, TextureView: r.fallbackTexture.view},
+				{Binding: 2, TextureView: seabed},
 			},
 			Label: "bundle.ocean.bindgroup",
 		})
@@ -311,7 +360,7 @@ func (r *Renderer) putOcean(out []float32, b engine.RenderBundle, display [4]flo
 		{o.DeepColor, "#03141f", within(o.Clarity, 0.5, 40, 4)},
 		{o.ShallowColor, "#1f6f78", within(o.Roughness, 0.01, 0.5, 0.06)},
 		{o.ScatterColor, "#2fa58f", within(o.Foam, 0, 1, 0.6)},
-		{o.FoamColor, "#e9eef0", 0.5}, // the surf, which needs a shore
+		{o.FoamColor, "#e9eef0", within(o.Surf, 0, 1, 0.5)},
 	} {
 		color := parseCSSColor(cmp.Or(c.color, c.standard), [3]float32{})
 		put(4+4*i, linearizeSRGB(float64(color[0])), linearizeSRGB(float64(color[1])), linearizeSRGB(float64(color[2])), c.last)
@@ -351,6 +400,18 @@ func (r *Renderer) putOcean(out []float32, b engine.RenderBundle, display [4]flo
 	put(128, light.ambient[:]...)
 	put(132, light.sun[0], light.sun[1], light.sun[2], light.highlight)
 	put(136, light.toward[:]...)
+}
+
+// putSeabed adds the vectors for a seabed that has loaded.
+func putSeabed(out []float32, b *engine.RenderOceanBathymetry) {
+	out[20], out[21], out[22], out[23] = float32(b.MinX), float32(b.MinZ), float32(b.MaxX), float32(b.MaxZ)
+	out[24], out[25], out[26] = float32(b.MinHeight), float32(b.MaxHeight), 1
+	if b.Encoding == "signed-sqrt" {
+		out[24], out[25], out[26] = 0, float32(math.Max(math.Abs(b.MinHeight), math.Abs(b.MaxHeight))), 2
+	}
+	if b.ShoreDistance > 0 {
+		out[92], out[93], out[94] = float32(b.ShoreDistance), float32(cmp.Or(b.ShoreFoam, 3)), float32(cmp.Or(b.ShoreTurbidity, 0.35))
+	}
 }
 
 // The waves of scene/ocean_waves.json.
