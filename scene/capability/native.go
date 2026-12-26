@@ -48,7 +48,7 @@ var Native = map[Feature]NativeNote{
 	FeatureSkinning:                  {NativeSupported, ""},
 	FeatureSkyEnvironment:            {NativeSupported, ""},
 	FeatureSkyGradient:               {NativeSupported, ""},
-	FeatureSkyPhysical:               {NativePartial, "clouds and neural image light are not drawn"},
+	FeatureSkyPhysical:               {NativePartial, "neural image light is not drawn"},
 	FeatureTemporalUpscale:           {NativeUnsupported, "temporal anti-aliasing runs, but at full resolution"},
 	FeatureTransmission:              {NativeSupported, ""},
 	FeatureVirtualShadowMaps:         {NativeUnsupported, "one ordinary shadow map is drawn instead"},

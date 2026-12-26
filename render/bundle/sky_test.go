@@ -300,7 +300,7 @@ func TestNightSkyParametersMatchTheBrowser(t *testing.T) {
 			[12]float64{-math.Cos(40*math.Pi/180) / math.Sqrt(10), math.Sin(40 * math.Pi / 180), 3 * math.Cos(40*math.Pi/180) / math.Sqrt(10), math.Cos(0.9 * math.Pi / 180), 1, 0.5, 0, 1, 0, -1, 1, 1}},
 	} {
 		var got [12]float32
-		putNightSky(got[:], tc.sky, tc.sun)
+		putNightSky(got[:], tc.sky, tc.sun, 1)
 		for i, want := range tc.want {
 			if math.Abs(float64(got[i])-want) > 1e-6 {
 				t.Errorf("%s: value %d is %g, want %g", name, i, got[i], want)

@@ -73,7 +73,7 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | mip-streaming | unsupported | surface textures of custom materials are not loaded |
 | ocean | unsupported | no ocean surface is drawn |
 | path-tracing | unsupported | the scene is always rasterized |
-| sky-physical | partial | clouds and neural image light are not drawn |
+| sky-physical | partial | neural image light is not drawn |
 | temporal-upscale | unsupported | temporal anti-aliasing runs, but at full resolution |
 | virtual-shadow-maps | unsupported | one ordinary shadow map is drawn instead |
 | water-object-mesh-shadow-pass | unsupported | objects cast no shadow into the water |

@@ -730,6 +730,10 @@ func renderSky(sky *scene.Sky) *engine.RenderSky {
 				MoonDirection: [3]float64{night.MoonDirection.X, night.MoonDirection.Y, night.MoonDirection.Z},
 				MoonPhase:     night.MoonPhase, MoonRadius: night.MoonRadius, MoonIntensity: night.MoonIntensity}
 		}
+		if clouds := sky.Clouds; clouds != nil {
+			drawn := engine.RenderSkyClouds(*clouds)
+			out.Clouds = &drawn
+		}
 	}
 	return out
 }
