@@ -861,7 +861,7 @@
         // the painter's getContext("2d") on the already-webgpu canvas would fail,
         // but that only happens on a genuinely broken device and still degrades to
         // the placeholder rather than crashing the page).
-        console.warn("[gosx] canvas2d WebGPU fallback " + id + " (" + reason + ")" + (err ? ": " + err : ""));
+        console.warn("[gosx] canvas2d WebGPU backend unavailable for " + id + " (" + reason + "); falling back to the 2D painter." + (err ? " " + err : ""));
         _startCanvasSurfaceRAF(id, canvas, instance);
       }
 

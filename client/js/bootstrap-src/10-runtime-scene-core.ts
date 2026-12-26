@@ -3577,7 +3577,7 @@
 
   function normalizeSceneEnvironment(raw, fallback) {
     const base = sceneIsPlainObject(fallback) ? fallback : {}, src = sceneIsPlainObject(raw) ? raw : {};
-    const has = k => sceneHasOwn(src, k), pick = k => has(k) ? src[k] : base[k];
+    const has = k => Object.prototype.hasOwnProperty.call(src, k), pick = k => has(k) ? src[k] : base[k];
     const text = k => sceneEnvironmentText(src, k) || sceneEnvironmentText(base, k);
     const scalar = (k, mn = 0) => sceneClampNumberOrCSSVar(src[k], sceneNumber(base[k], 0), mn, Infinity);
     const hz = pick("haze"), ae = pick("autoExposure"), vf = pick("volumetricFog");
@@ -3613,7 +3613,7 @@
 
   function sceneResolveLightingEnvironment(environment, hasLights) {
     const e = environment, base = normalizeSceneEnvironment(e, null);
-    if (e && sceneHasOwn(e, "specified")) {
+    if (e && Object.prototype.hasOwnProperty.call(e, "specified")) {
       for (const k of "ocean,haze,volumetricFog,autoExposure,crowds".split(",")) base[k] = e[k] || null;
       base.clusteredLighting = e.clusteredLighting; base.specified = Boolean(e.specified || base.specified);
     }
@@ -3987,7 +3987,7 @@
           if (bag) {
             return bag;
           }
-          if (sceneHasOwn(target, "renderUniforms") || sceneIsPlainObject(target.material)) {
+          if (Object.prototype.hasOwnProperty.call(target, "renderUniforms") || sceneIsPlainObject(target.material)) {
             return ensureBag(target, "renderUniforms");
           }
           return ensureBag(target, "customUniforms");
@@ -4004,7 +4004,7 @@
         if (bag) {
           return bag;
         }
-        if (sceneIsPlainObject(target.materialOverride) || sceneHasOwn(target, "materialOverride")) {
+        if (sceneIsPlainObject(target.materialOverride) || Object.prototype.hasOwnProperty.call(target, "materialOverride")) {
           if (!sceneIsPlainObject(target.materialOverride)) {
             target.materialOverride = {};
           }
@@ -5420,7 +5420,7 @@
       const entry = rawEntries[index];
       if (!sceneIsPlainObject(entry) || !sceneIsPlainObject(entry.params)) continue;
       const kind = sceneCanonicalPostEffectKind(entry.kind);
-      const spec = sceneHasOwn(SCENE_POST_EFFECT_PATCHABLE, kind) ? SCENE_POST_EFFECT_PATCHABLE[kind] : null;
+      const spec = Object.prototype.hasOwnProperty.call(SCENE_POST_EFFECT_PATCHABLE, kind) ? SCENE_POST_EFFECT_PATCHABLE[kind] : null;
       const keys = Array.isArray(spec) ? spec : (spec && Array.isArray(spec.params) ? spec.params : null);
       if (!keys) {
         state.postEffectPatchMisses += 1;
