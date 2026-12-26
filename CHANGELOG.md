@@ -6,6 +6,13 @@
 
 - **The waves of an `Ocean` with a `Spectrum` are drawn where `scene.OceanQuery` has them.** They were drawn up to 12.5 m off along x and z, half a texel of each wave texture, on WebGL2 and WebGPU. The heights that `SetProbe` returns and the water under a boat on WebGPU move with them. The sea has the same waves, in slightly different places.
 
+### Changed
+
+- **Pages with a scene or an engine load less JavaScript (`client/js`, `island`):**
+  - The code of canvas boards and engine surfaces is a file of its own, `bootstrap-feature-engine-surfaces.js`. A page loads it only if it holds a board or a surface. Every other page with a scene or an engine downloads 5.8 KB less with Brotli.
+  - If you copy the runtime files into your site by hand, copy the new file too.
+  - If a visitor leaves a page while the first JavaScript files of that page still load, its engines and boards no longer start on the next page as well.
+
 ## v0.71.0
 
 ### Breaking

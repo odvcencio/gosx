@@ -529,8 +529,21 @@ var outputs = append([]output{
 		sources: []source{
 			sourceFile("bootstrap-src/feature-registration-prefix.ts"),
 			sourceFile("bootstrap-src/26b-feature-engines-prefix.ts"),
+			sourceFile(tailCapabilityProbeFile),
+			sourceFile("../runtime/host/modules.ts"),
+			sourceFile(tailEngineMountingFile),
+			sourceFile(tailEngineDisposeFile),
+			sourceFile("bootstrap-src/26b-feature-engines-suffix.ts"),
+		},
+	},
+	{
+		// Engine surfaces and canvas boards. The engines chunk loads this one on a
+		// page that holds a surface or a board.
+		name: "bootstrap-feature-engine-surfaces.js",
+		sources: []source{
+			sourceFile("bootstrap-src/feature-registration-prefix.ts"),
 			// 26b1 installs window.__gosx_paint_canvas_bundle — the standalone 2D
-			// painter the canvas2d surface-kind render loop (in 26b-prefix's
+			// painter the canvas2d surface-kind render loop (26b3's
 			// _startCanvasSurfaceRAF) calls each frame. Self-contained IIFE; load
 			// order is immaterial since the loop resolves the global at rAF time.
 			sourceFile("bootstrap-src/26b1-canvas2d-painter.ts"),
@@ -539,11 +552,7 @@ var outputs = append([]output{
 			// board so text stays in the DOM (subpixel rendering, future editability).
 			// Self-contained IIFE; the RAF loop calls sync each frame.
 			sourceFile("bootstrap-src/26b2-canvas-board-labels.ts"),
-			sourceFile(tailCapabilityProbeFile),
-			sourceFile("../runtime/host/modules.ts"),
-			sourceFile(tailEngineMountingFile),
-			sourceFile(tailEngineDisposeFile),
-			sourceFile("bootstrap-src/26b-feature-engines-suffix.ts"),
+			sourceFile("bootstrap-src/26b3-feature-engine-surfaces.ts"),
 		},
 	},
 	{
@@ -1679,7 +1688,7 @@ func compactSceneRelease(name string) bool {
 	}
 	switch name {
 	case "bootstrap.js", "bootstrap-runtime.js", "bootstrap-lite.js",
-		"bootstrap-feature-engines.js", "bootstrap-feature-hubs.js":
+		"bootstrap-feature-engines.js", "bootstrap-feature-engine-surfaces.js", "bootstrap-feature-hubs.js":
 		return true
 	}
 	return false

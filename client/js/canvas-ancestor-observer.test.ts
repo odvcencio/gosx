@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const { FakeElement, FakeResizeObserver, FakeMutationObserver } = require("./runtime-test-harness.ts");
 
 function harness() {
-  const source = fs.readFileSync(require.resolve("./bootstrap-src/26b-feature-engines-prefix.ts"), "utf8");
+  const source = fs.readFileSync(require.resolve("./bootstrap-src/26b3-feature-engine-surfaces.ts"), "utf8");
   const sizingStart = source.indexOf("function _canvasDeclaredSize(");
   const sizingEnd = source.indexOf("// _ensureSurfaceCanvas", sizingStart);
   const disposeStart = source.indexOf("function _disposeEngineSurface(");
@@ -73,11 +73,11 @@ test("a canvas with a real CSS box keeps its direct sizing path", () => {
 
 // --- engine surface lifecycle: late hydration, props decoding, removal -----
 // (F4/F5/F6) These slice the real functions out of
-// 26b-feature-engines-prefix.ts, mirroring the harness above, and stub only
+// 26b3-feature-engine-surfaces.ts, mirroring the harness above, and stub only
 // their page-level collaborators.
 
 const path = require("node:path");
-const enginesSource = () => fs.readFileSync(path.join(__dirname, "bootstrap-src", "26b-feature-engines-prefix.ts"), "utf8");
+const enginesSource = () => fs.readFileSync(path.join(__dirname, "bootstrap-src", "26b3-feature-engine-surfaces.ts"), "utf8");
 
 function mountHarness(options: { fetch?: () => Promise<{ ok: boolean; arrayBuffer: () => Promise<ArrayBufferLike> }>; props?: { b64?: string } } = {}) {
   const source = enginesSource();

@@ -9,7 +9,7 @@ const { FakeElement } = require("./runtime-test-harness.ts");
 interface CanvasInstance { disposed: boolean; listeners: unknown[]; extraCleanup: (() => void)[] }
 
 function harness() {
-  const source = fs.readFileSync(require.resolve("./bootstrap-src/26b-feature-engines-prefix.ts"), "utf8");
+  const source = fs.readFileSync(require.resolve("./bootstrap-src/26b3-feature-engine-surfaces.ts"), "utf8");
   const start = source.indexOf("const CANVAS_EVENT_PAN =");
   const end = source.indexOf("// mountAllSurfaceKinds", start);
   const parent = new FakeElement("div", null);

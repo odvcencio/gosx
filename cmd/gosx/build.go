@@ -74,7 +74,7 @@ var runtimeFeatureChunks = func() []struct{ name, role string } {
 	chunks := []struct{ name, role string }{
 		{"browser-services", "engines"}, {"video", "video"}, {"workbench", "workbench"},
 		{"hub-document", "hubs"}, {"netplay", "hubs"}, {"arcade-audio", "hubs"},
-		{"engine-worker", "engines"}, {"deferred-engines", "engines"},
+		{"engine-worker", "engines"}, {"deferred-engines", "engines"}, {"engine-surfaces", "engines"},
 		{"lit2d", "engines"},
 		{"opengame", "opengame"}, {"opengame-sdk", "opengame"},
 		{"motion-transport", "motion"}, {"motion-svg", "motion"},

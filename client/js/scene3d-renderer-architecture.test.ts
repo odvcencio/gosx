@@ -270,12 +270,12 @@ test("repo-wide renderer references scan Git-tracked text without suffix escape 
       "probe.yml",
     ]);
     const generated = [...generatedBootstrapArtifactPaths()];
-    assert.equal(generated.length, 432); // Includes terrain-tiles, instanced shaders, screen-fx, motion, shadows, ocean (2), offscreen host, overlays, GPU-driven host, controls, input, WebGPU post, WebXR, Wave 37 frontier (4), Wave 41 beauty (3), and Wave 46 wired (3) lazy chunks (4 artifacts each).
+    assert.equal(generated.length, 436); // Includes terrain-tiles, instanced shaders, screen-fx, motion, shadows, ocean (2), offscreen host, overlays, GPU-driven host, controls, input, WebGPU post, WebXR, Wave 37 frontier (4), Wave 41 beauty (3), and Wave 46 wired (3) lazy chunks (4 artifacts each).
     for (const chunk of ["scene3d-deformable", "scene3d-neural-ml", "scene3d-splat", "scene3d-xr", "scene3d-xr-session", "opengame", "opengame-sdk"]) {
       assert.ok(["", ".map", ".gz", ".br"].every(suffix => generated.includes("client/js/bootstrap-feature-" + chunk + ".js" + suffix)));
     }
     assert.ok(["", ".map", ".gz", ".br"].every(suffix => generated.includes("client/js/bootstrap-feature-scene3d-model-preparation.js" + suffix)));
-    assert.ok(["bootstrap-controller-input", "bootstrap-feature-deferred-engines", "bootstrap-feature-browser-services", "bootstrap-feature-video", "bootstrap-feature-workbench", "bootstrap-feature-hub-document", "bootstrap-feature-netplay", "bootstrap-feature-arcade-audio", "bootstrap-feature-engine-worker", "bootstrap-feature-scene3d-experience", "bootstrap-feature-motion-transport", "bootstrap-feature-motion-svg", "bootstrap-feature-motion-scene", "bootstrap-feature-motion-track"].every((file) => ["", ".map", ".gz", ".br"].every((suffix) => generated.includes("client/js/" + file + ".js" + suffix))));
+    assert.ok(["bootstrap-controller-input", "bootstrap-feature-deferred-engines", "bootstrap-feature-engine-surfaces", "bootstrap-feature-browser-services", "bootstrap-feature-video", "bootstrap-feature-workbench", "bootstrap-feature-hub-document", "bootstrap-feature-netplay", "bootstrap-feature-arcade-audio", "bootstrap-feature-engine-worker", "bootstrap-feature-scene3d-experience", "bootstrap-feature-motion-transport", "bootstrap-feature-motion-svg", "bootstrap-feature-motion-scene", "bootstrap-feature-motion-track"].every((file) => ["", ".map", ".gz", ".br"].every((suffix) => generated.includes("client/js/" + file + ".js" + suffix))));
     assert.ok(generated.includes("client/js/bootstrap-feature-scene3d-hydrate.js"));
     assert.ok(generated.includes("client/js/bootstrap-feature-scene3d-hydrate.js.map"));
     assert.ok(generated.includes("client/js/bootstrap-feature-scene3d-hydrate.js.gz"));

@@ -98,6 +98,14 @@
       "buildOnly": true
     },
     {
+      "path": "client/js/bootstrap-feature-engine-surfaces.js",
+      "sha256": "26d392972334772b2908ce0e00b89a94cb40585e649db6559a5a9b90c469abdf",
+      "size": 23102,
+      "gzipSize": 0,
+      "brotliSize": 0,
+      "buildOnly": true
+    },
+    {
       "path": "client/js/bootstrap-feature-engine-worker.js",
       "sha256": "95800307be37322ec123b536efd0e4979cb66f0c90238b5c3ab9112fd3102fd7",
       "size": 43248,
@@ -115,8 +123,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-engines.js",
-      "sha256": "43ecbd53225d0d0b13951153178a4c9c5ae877ab72e41586b27ad720706e678d",
-      "size": 60680,
+      "sha256": "a586ada72bae80d490fab9b2db360d3785e6e3a92d24fade278ee87feec57686",
+      "size": 38301,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1043,16 +1051,16 @@
     },
     {
       "path": "client/js/bootstrap-runtime.js",
-      "sha256": "1d3cd1e1937d9e664cfad754b2c4f4f302b03a0c98b83605ba78de3045070476",
-      "size": 203792,
+      "sha256": "98f449fe09143475f159f288ed5007b13bfd63ee38ed87f1757f5f8f7675bcd2",
+      "size": 203979,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-src/chunks.json",
-      "sha256": "1547e27347756d29cbf4540dac5e2bac9ec4e76a19c56b3a8d0ecd680c10a328",
-      "size": 57168,
+      "sha256": "7cea8dce90786ed8b62008cb1a546d8613a68c5423d446009c5f2290d6b56161",
+      "size": 57407,
       "gzipSize": 0,
       "brotliSize": 0
     },
@@ -1284,15 +1292,16 @@
     "client/js/bootstrap-src/19b-scene-control-forms.ts": "5c3c4951afaebe30c028536a711fbb7489e830a2d3ce5764a8b3d6a454a4384b",
     "client/js/bootstrap-src/25-lite-tail.ts": "f3137c474343088f6eb229bd16573261e5f78228adae08c0ac747c8088035454",
     "client/js/bootstrap-src/26-runtime-blocks.ts": "9b2313b8d6d3723ec5c40e29b2555bcd0c29cd719380ecc45298afb27ae9d4b8",
-    "client/js/bootstrap-src/26-runtime-tail.ts": "77fb9dae8f0fa9a6fdf5ebb164a7146dda6b9528c1845cd50438f450a5f27185",
+    "client/js/bootstrap-src/26-runtime-tail.ts": "8cceb8e66dc3a20f92e2f3f3548382d013708e9830384d03897f4b44335f4e0e",
     "client/js/bootstrap-src/26a-feature-islands-prefix.ts": "74c3b55c9e12b8a4fd7ef51691539561304496afa0e063c66270e7cf6075a80e",
     "client/js/bootstrap-src/26a-feature-islands-suffix.ts": "8edc40fe54251d8660388e322fd00fef9be5b09e77cdfb6a5b0298819e7c82d7",
     "client/js/bootstrap-src/26a-island-core-prefix.ts": "2ea71f76ba4f810d90e01f7f53824ddc739e48bb39246d042666e86118fc21ee",
     "client/js/bootstrap-src/26a-island-core-suffix.ts": "49fac5a3039bbad287ac815d533cf3abd4b4217920cbe2c93bb34a6e30003142",
-    "client/js/bootstrap-src/26b-feature-engines-prefix.ts": "a8e222cdcbccd71f49fe93a0017e21d94e2ca3bec9316a41503508fb4c00fe50",
-    "client/js/bootstrap-src/26b-feature-engines-suffix.ts": "a8fa0bc111edeebca46b0f55bd26fc662a6eac3142d8e62ec9ef917ba99e8c4b",
-    "client/js/bootstrap-src/26b1-canvas2d-painter.ts": "a42cad677171de0f47c7f53aac25a28630fe57c395752aea3f8d6973ce0967e1",
-    "client/js/bootstrap-src/26b2-canvas-board-labels.ts": "0e4091407b9c75aa24b42f9b643ca696c8e4b96eca6b377d6702b79a2a3b3a53",
+    "client/js/bootstrap-src/26b-feature-engines-prefix.ts": "c3de61255360c50d90810ca27595d841006d603bc1c4120bb0f98acb0bfa4b11",
+    "client/js/bootstrap-src/26b-feature-engines-suffix.ts": "db767c3c43944faf10efddffa6396c988a9904fa6ded4ba0dbf080a2b8bc1011",
+    "client/js/bootstrap-src/26b1-canvas2d-painter.ts": "afa71b1bcfd934fe6920745950bec76000f995829d1addde7887321a65828131",
+    "client/js/bootstrap-src/26b2-canvas-board-labels.ts": "6152b6882379f3253eecfc4ad5f64229130d3f18da33ee9f373a9c0d61338fc1",
+    "client/js/bootstrap-src/26b3-feature-engine-surfaces.ts": "e3b352734825cf8dc6f1fc11963abce42de7cbfa64c51fe7ecc01a9848520cdf",
     "client/js/bootstrap-src/26c-feature-hubs-prefix.ts": "5924af2cf3aef4a3a37de2fb328844350b3c2d47435fd113218194b0d1fe8115",
     "client/js/bootstrap-src/26c-feature-hubs-suffix.ts": "05bb66fde3c8b7e490239ed62b32fe7d71f1770735cb05400fec7657e147adc4",
     "client/js/bootstrap-src/26d-feature-browser-services-prefix.ts": "0c2d0cfaf4bd194ac19a1970ebc09e484f78680124e7b90141b672ea6dd65a11",

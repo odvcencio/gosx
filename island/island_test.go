@@ -2085,6 +2085,30 @@ func TestDeferredEngineHelperLoadsOnlyWhenUsed(t *testing.T) {
 	}
 }
 
+// Only the browser knows whether a page holds a canvas board or an engine
+// surface. So every page with an engine publishes the URL of their chunk, and
+// none loads it from its head. A static export stages what a page publishes.
+func TestPagesWithEnginesPublishTheEngineSurfacesChunk(t *testing.T) {
+	const chunk = "/gosx/assets/runtime/bootstrap-feature-engine-surfaces.abcd.js"
+	render := func(fill func(*Renderer)) (path, head string) {
+		r := NewRenderer("main")
+		r.featureChunkPaths = map[string]string{"engine-surfaces": chunk}
+		fill(r)
+		return r.FeaturePaths()["engine-surfaces"], gosx.RenderHTML(gosx.Fragment(r.PreloadHints(), r.BootstrapScript()))
+	}
+	for _, runtime := range []engine.Runtime{engine.RuntimeNone, engine.RuntimeShared, engine.RuntimeKernel} {
+		path, head := render(func(r *Renderer) {
+			r.RenderEngine(engine.Config{Name: "Visual", Kind: engine.KindSurface, Runtime: runtime}, gosx.Text("fallback"))
+		})
+		if path != chunk || !strings.Contains(head, "bootstrap-feature-engines") || strings.Contains(head, chunk) {
+			t.Errorf("runtime %q: published %q, head %s", runtime, path, head)
+		}
+	}
+	if path, _ := render(func(r *Renderer) { r.BindHub("chat", "/hub", nil) }); path != "" {
+		t.Errorf("a page without an engine publishes %q", path)
+	}
+}
+
 func TestRenderEngineDefersUntilOpenInManifest(t *testing.T) {
 	r := NewRenderer("main")
 	r.RenderEngine(engine.Config{Name: "Visual", Kind: engine.KindSurface, DeferUntilOpen: true}, gosx.Text("fallback"))

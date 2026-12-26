@@ -59,7 +59,7 @@ func perfAssetRendererFixture(t *testing.T) (*Renderer, *buildmanifest.Manifest)
 		*entry.dest = add("framework/runtime/"+entry.name, "runtime", strings.TrimSuffix(entry.name, ".js"), "js", "framework", []byte(entry.name), 10)
 	}
 	m.Runtime.Features = make(map[string]buildmanifest.HashedAsset)
-	for _, key := range []string{"scene3d-webgpu-water", "scene3d-webgpu-crowd", "scene3d-model-hydration", "scene3d-control-forms", "scene3d-overlay-dom", "scene3d-dom-regions", "scene3d-controls", "scene3d-input"} {
+	for _, key := range []string{"engine-surfaces", "scene3d-webgpu-water", "scene3d-webgpu-crowd", "scene3d-model-hydration", "scene3d-control-forms", "scene3d-overlay-dom", "scene3d-dom-regions", "scene3d-controls", "scene3d-input"} {
 		name := "bootstrap-feature-" + key
 		m.Runtime.Features[key] = add("framework/runtime/"+name+".js", "runtime", name, "js", "framework", []byte(name), 10)
 	}
