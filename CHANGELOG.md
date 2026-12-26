@@ -5,6 +5,7 @@
 ### Fixed
 
 - **The waves of an `Ocean` with a `Spectrum` are drawn where `scene.OceanQuery` has them.** They were drawn up to 12.5 m off along x and z, half a texel of each wave texture, on WebGL2 and WebGPU. The heights that `SetProbe` returns and the water under a boat on WebGPU move with them. The sea has the same waves, in slightly different places.
+- **A page no longer waits for good on a runtime download that stands still (`client/runtime`):** v0.71.0 loads the Go runtime in the background. If that download stopped and the page then needed more of the runtime, the page waited without end. A download that brings nothing for 20 seconds is now stopped and started again. Slow downloads go on.
 
 ### Changed
 

@@ -11,7 +11,7 @@
  * @property {string} variant
  *
  * @typedef {object} GoSXRuntimeLoader
- * @property {(runtimeRef: GoSXRuntimeReference, manifest?: object) => Promise<void>} load
+ * @property {(runtimeRef: GoSXRuntimeReference, manifest?: object, signal?: AbortSignal) => Promise<void>} load
  * @property {(programRef: string, importObject?: WebAssembly.Imports, expectedHash?: string) => Promise<WebAssembly.WebAssemblyInstantiatedSource>} loadAOTIsland
  * @property {(manifest: object) => boolean} isAOTOnlyManifest
  * @property {() => object|null} handshake
@@ -22,7 +22,12 @@
   "use strict";
   if (typeof window === "undefined" || gosxRuntime.loader) return;
 
+  // A download that its caller can end, and that counts the parts that have arrived.
+  type AssetDownload = AbortController & { parts: number };
+
   let activeLoad: any = null;
+  // The address of the last download that its caller ended.
+  let endedRef = "";
   // Navigation can visit many hashed revisions. Share verified compilation
   // across mounts, never an instance or its import object.
   const aotModuleCache = new Map<string, Promise<{ module?: WebAssembly.Module, bytes?: ArrayBuffer }>>();
@@ -87,18 +92,20 @@
   /**
    * @param {GoSXRuntimeReference} runtimeRef
    * @param {object} [manifest]
+   * @param {AssetDownload} [download]
    */
-  function load(runtimeRef: any, manifest?: any): Promise<any> {
+  function load(runtimeRef: any, manifest?: any, download?: AssetDownload): Promise<any> {
     if (activeLoad) return activeLoad;
-    activeLoad = loadVerified(runtimeRef, manifest).finally(function() { activeLoad = null; });
+    activeLoad = loadVerified(runtimeRef, manifest, download).finally(function() { activeLoad = null; });
     return activeLoad;
   }
 
   /**
    * @param {GoSXRuntimeReference} runtimeRef
    * @param {object} [manifest]
+   * @param {AssetDownload} [download]
    */
-  async function loadVerified(runtimeRef: any, manifest?: any) {
+  async function loadVerified(runtimeRef: any, manifest?: any, download?: AssetDownload) {
     try {
       const pageManifest = manifest || readPageManifest();
       if (isAOTOnlyManifest(pageManifest)) {
@@ -113,7 +120,7 @@
       if (typeof Go === "undefined") throw new Error("wasm_exec.js must be loaded before bootstrap.js");
 
       const go = new Go();
-      const result = await instantiateAsset(runtimeRef.path, runtimeRef.hash, go.importObject, "runtime");
+      const result = await instantiateAsset(runtimeRef.path, runtimeRef.hash, go.importObject, "runtime", download);
       await runUntilVerifiedReady(go, result.instance, runtimeRef);
     } catch (error) {
       reportRuntimeIssue(runtimeRef, "failed to load verified WASM runtime", error);
@@ -135,17 +142,18 @@
     return instantiateAsset(ref, expectedHash, importObject || {}, "AOT island");
   }
 
-  async function instantiateAsset(ref: string, hash: string | undefined, imports: WebAssembly.Imports, label: string) {
+  async function instantiateAsset(ref: string, hash: string | undefined, imports: WebAssembly.Imports, label: string, download?: AssetDownload) {
     const key = moduleCacheKey(ref, hash);
     let pending = aotModuleCache.get(key);
     if (pending) aotModuleCache.delete(key);
     else {
-      pending = prepareAsset(ref, hash, label);
+      pending = prepareAsset(ref, hash, label, download);
       if (aotModuleCache.size >= 32) aotModuleCache.delete(aotModuleCache.keys().next().value!);
     }
     aotModuleCache.set(key, pending);
     const verified = await pending.catch(error => {
       if (aotModuleCache.get(key) === pending) aotModuleCache.delete(key);
+      if (download?.signal.aborted) endedRef = ref;
       throw error;
     });
     if (verified.module) {
@@ -175,9 +183,19 @@
     if (actual.slice(0, expected.length) !== expected) throw new Error("runtime asset hash mismatch");
   }
 
-  async function prepareAsset(ref: string, expectedHash: string | undefined, label: string) {
-    const response = await fetch(ref);
+  // countParts counts what arrives of a download, so that its caller can tell a
+  // slow one from one that stands still.
+  async function countParts(response: Response, download: AssetDownload) {
+    const reader = response.clone().body!.getReader();
+    do download.parts++; while (!(await reader.read()).done);
+  }
+
+  async function prepareAsset(ref: string, expectedHash: string | undefined, label: string, download?: AssetDownload) {
+    // The browser's cache may still wait for a download that has just ended. Only
+    // "reload" keeps the next one from waiting there too.
+    const response = await fetch(ref, { signal: download?.signal, cache: ref === endedRef ? "reload" : "default" });
     if (!response || !response.ok) throw new Error(label + " fetch failed with status " + (response ? response.status : "unknown"));
+    if (download) countParts(response, download).catch(() => {}); // The download itself reports its error.
     const stream = typeof WebAssembly.compileStreaming === "function" && typeof response.clone === "function";
     const bytesResponse = stream ? response.clone() : response;
     const verified = bytesResponse.arrayBuffer().then(async function(bytes: any) {
