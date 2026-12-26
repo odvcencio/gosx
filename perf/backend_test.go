@@ -276,22 +276,22 @@ func TestDefaultBudgetFileWaterProfilesPinned(t *testing.T) {
 	if !ok {
 		t.Fatal("default.json missing water-ci profile")
 	}
-	if water.Backend != BackendWebGPU {
-		t.Fatalf("water-ci backend = %q, want %q", water.Backend, BackendWebGPU)
+	if water.Backend != BackendWebGL {
+		t.Fatalf("water-ci backend = %q, want %q", water.Backend, BackendWebGL)
 	}
 	if !water.FailOnInconclusive {
 		t.Fatal("water-ci must set failOnInconclusive=true")
 	}
 
-	waterWebGL, ok := budget.Profiles["water-ci-webgl"]
+	waterWebGPU, ok := budget.Profiles["water-ci-webgpu"]
 	if !ok {
-		t.Fatal("default.json missing water-ci-webgl profile")
+		t.Fatal("default.json missing water-ci-webgpu profile")
 	}
-	if waterWebGL.Backend != BackendWebGL {
-		t.Fatalf("water-ci-webgl backend = %q, want %q", waterWebGL.Backend, BackendWebGL)
+	if waterWebGPU.Backend != BackendWebGPU {
+		t.Fatalf("water-ci-webgpu backend = %q, want %q", waterWebGPU.Backend, BackendWebGPU)
 	}
-	if !waterWebGL.FailOnInconclusive {
-		t.Fatal("water-ci-webgl must set failOnInconclusive=true")
+	if !waterWebGPU.FailOnInconclusive {
+		t.Fatal("water-ci-webgpu must set failOnInconclusive=true")
 	}
 
 	// Ensure /demos/water route stays mapped to water-ci.
@@ -320,15 +320,15 @@ func TestDefaultBudgetFileWaterProfilesPinned(t *testing.T) {
 		}
 		return out
 	}
-	gpuLimits := parseLimits(water.Assertions)
-	glLimits := parseLimits(waterWebGL.Assertions)
+	glLimits := parseLimits(water.Assertions)
+	gpuLimits := parseLimits(waterWebGPU.Assertions)
 	ceilings := map[string]float64{"network_kb": 2179, "lcp": 2000, "tbt": 18000}
 	for metric, maxVal := range ceilings {
-		if got, ok := gpuLimits[metric]; !ok || got > maxVal {
+		if got, ok := glLimits[metric]; !ok || got > maxVal {
 			t.Errorf("water-ci %s = %v (present=%v), must be <= %v", metric, got, ok, maxVal)
 		}
-		if got, ok := glLimits[metric]; !ok || got > maxVal {
-			t.Errorf("water-ci-webgl %s = %v (present=%v), must be <= %v", metric, got, ok, maxVal)
+		if got, ok := gpuLimits[metric]; !ok || got > maxVal {
+			t.Errorf("water-ci-webgpu %s = %v (present=%v), must be <= %v", metric, got, ok, maxVal)
 		}
 	}
 }
