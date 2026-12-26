@@ -46,9 +46,9 @@ var sceneFields = fieldTable{
 
 var environmentFields = fieldTable{
 	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity Wind ClusteredLighting " +
-		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity AreaLights",
+		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity AreaLights Terrain",
 	ignored: "Haze VolumetricFog StudioIBL LightModel " +
-		"WaterWakes Terrain Foliage Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU " +
+		"WaterWakes Foliage Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
 	// environmentDiagnostic reports an IBL that lights nothing, hair strands and parts of

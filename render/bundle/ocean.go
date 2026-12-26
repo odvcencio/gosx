@@ -231,29 +231,34 @@ func (r *Renderer) seabedTexture(seabed *engine.RenderOceanBathymetry) (*texture
 	if _, err := r.ensureFallbackTexture(); err != nil || seabed == nil {
 		return nil, err
 	}
-	url := strings.TrimSpace(seabed.Src)
-	if url == "" {
+	return r.readableTexture(seabed.Src, true, "the native renderer could not read this seabed, so the sea is deep everywhere; use a PNG or JPEG file or data URL, or register the pixels with RegisterRGBATexture")
+}
+
+// readableTexture finds or loads an image that a scene can do without. It returns nil
+// for no URL and for one that cannot be read, which it reports with a message.
+func (r *Renderer) readableTexture(url string, linear bool, message string) (*textureResources, error) {
+	if url = strings.TrimSpace(url); url == "" {
 		return nil, nil
 	}
-	for _, key := range [2]string{url, materialTextureCacheKey(url, true)} {
+	for _, key := range [2]string{url, materialTextureCacheKey(url, linear)} {
 		if tex := r.textureCache[key]; textureIs2D(tex) {
-			return r.ensureMaterialTexture(url, true)
+			return r.ensureMaterialTexture(url, linear)
 		}
 	}
-	failed := "\x00seabed:" + url
+	failed := "\x00unreadable:" + url
 	if _, tried := r.textureCache[failed]; tried {
 		return nil, nil
 	}
-	tex, ok, err := r.tryLoadTextureSource(url, gpu.FormatRGBA8Unorm)
+	tex, ok, err := r.tryLoadTextureSource(url, textureFormatForRole(linear))
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
 		r.textureCache[failed] = nil
-		r.notePlaceholder(url, "the native renderer could not read this seabed, so the sea is deep everywhere; use a PNG or JPEG file or data URL, or register the pixels with RegisterRGBATexture")
+		r.notePlaceholder(url, message)
 		return nil, nil
 	}
-	r.textureCache[materialTextureCacheKey(url, true)] = tex
+	r.textureCache[materialTextureCacheKey(url, linear)] = tex
 	return tex, nil
 }
 

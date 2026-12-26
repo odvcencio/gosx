@@ -70,7 +70,6 @@ var NativeGaps = map[string]string{
 	"ribbons":                      "there is no ribbon pipeline",
 	"splats":                       "there is no Gaussian splat pipeline",
 	"HTML surfaces":                "the renderer draws no page elements over the scene",
-	"terrain":                      "no terrain mesh is built",
 }
 
 func nativeGapNames() []string {

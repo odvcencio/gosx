@@ -200,7 +200,7 @@ func localShadowMatrices(light *engine.RenderLight, lo, hi [3]float32) []mat4 {
 func abs32(v float32) float32 { return max(v, -v) }
 
 func (r *Renderer) anyCaster(b engine.RenderBundle) bool {
-	return slices.ContainsFunc(r.meshStates, func(st meshFrameState) bool { return st.drawable && st.castShadow }) ||
+	return r.terrain.casts() || slices.ContainsFunc(r.meshStates, func(st meshFrameState) bool { return st.drawable && st.castShadow }) ||
 		slices.ContainsFunc(b.Objects, func(o engine.RenderObject) bool { return o.CastShadow && nativeObjectDrawable(b, o) })
 }
 
@@ -310,6 +310,10 @@ func (r *Renderer) sceneBounds(b engine.RenderBundle) (lo, hi [3]float32) {
 		}
 		keep(&r.local.objects, box)
 	}
+	ground := r.terrain.box()
+	for axis := range 3 {
+		whole.lo[axis], whole.hi[axis] = min(whole.lo[axis], ground.lo[axis]), max(whole.hi[axis], ground.hi[axis])
+	}
 	return whole.lo, whole.hi
 }
 
@@ -397,6 +401,7 @@ func (r *Renderer) recordLocalShadowPasses(enc gpu.CommandEncoder, b engine.Rend
 		})
 		planes := extractFrustumPlanes(r.local.matrix[i])
 		r.drawCasters(pass, b, shadowGroups{m.opaque, m.masked}, false, &planes)
+		r.drawTerrainShadow(pass, cascadeCount+i)
 		pass.End()
 	}
 	return nil

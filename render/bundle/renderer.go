@@ -76,6 +76,7 @@ type Renderer struct {
 	finishLayer
 	skyLayer
 	oceanLayer
+	terrainLayer
 	pointLayer
 	spriteLayer
 	labelLayer
@@ -817,6 +818,7 @@ func (r *Renderer) Destroy() {
 	r.destroyTemporal()
 	r.destroySky()
 	r.destroyOcean()
+	r.destroyTerrain()
 	r.destroyPoints()
 	r.destroySprites()
 	if r.worldLineBindGrp != nil {
@@ -897,6 +899,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	// projection, so a cascade fitted without it covers the wrong volume.
 	cascades := computeCascades(b.Camera, lightDir, r.cascadeLambda, float32(width)/float32(height))
 
+	if err := r.prepareTerrain(b); err != nil {
+		return err
+	}
 	// The light array has to reach the GPU before the scene uniform, because the
 	// uniform carries the count the shader loops to.
 	if err := r.resolveLocalShadows(b, shadowLightIndex); err != nil {
@@ -1022,6 +1027,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	// A frame with no caster skips all three passes, but only once the cascades
 	// are known clear. Read shadowCascadesClear for why the state is needed.
 	casters := shadowLightIndex >= 0 && r.frameCastsShadow(b)
+	if err := r.selectTerrain(b, viewProj, height, cascades.viewProjs, casters); err != nil {
+		return err
+	}
 	for i := 0; i < cascadeCount; i++ {
 		r.recordShadowPass(enc, b, i, casters)
 	}
@@ -1095,6 +1103,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	if err := r.prepareSubsurface(b, width, height); err != nil {
+		return err
+	}
+	if err := r.prepareTerrainPasses(b); err != nil {
 		return err
 	}
 	if err := r.prepareWeighted(b, width, height); err != nil {
@@ -1234,6 +1245,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		mainPass.End()
 		return err
 	}
+	r.drawTerrain(mainPass, &r.terrain.main)
 	if err := r.drawDepthless(mainPass, b); err != nil {
 		mainPass.End()
 		return err
@@ -1711,6 +1723,9 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 // whose object mesh cache turns out empty, which costs one pass and no
 // correctness.
 func (r *Renderer) frameCastsShadow(b engine.RenderBundle) bool {
+	if r.terrain.casts() {
+		return true
+	}
 	for i := range r.meshStates {
 		if st := &r.meshStates[i]; st.drawable && r.castsIntoCascades(st) {
 			return true
@@ -1796,6 +1811,7 @@ func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundl
 			pass.Draw(res.vertexCount, 1, 0, 0)
 		}
 	}
+	r.drawTerrainShadow(pass, cascade)
 	pass.End()
 }
 

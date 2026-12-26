@@ -172,6 +172,8 @@ type RenderEnvironment struct {
 	Sky *RenderSky `json:"sky,omitempty"`
 	// Ocean draws a sea.
 	Ocean *RenderOcean `json:"ocean,omitempty"`
+	// Terrain draws the ground of a height map.
+	Terrain *RenderTerrain `json:"terrain,omitempty"`
 	// Subsurface spreads the light under materials with a Subsurface strength.
 	Subsurface *RenderSubsurface `json:"subsurface,omitempty"`
 	// Wind bends the instanced meshes that have a Wind of their own.
@@ -299,6 +301,60 @@ type RenderOceanBathymetry struct {
 	ShoreDistance  float64 `json:"shoreDistance,omitempty"`
 	ShoreFoam      float64 `json:"shoreFoam,omitempty"`
 	ShoreTurbidity float64 `json:"shoreTurbidity,omitempty"`
+}
+
+// RenderTerrain draws the ground of a height map. scene.Terrain lowers to these values
+// and works out Levels, Spacing and LODErrors. Zero means the default of scene.Terrain,
+// except for the position.
+type RenderTerrain struct {
+	Columns int `json:"columns"`
+	Rows    int `json:"rows"`
+	// Heights holds the samples as little-endian 16-bit numbers, row by row. To change
+	// them put another slice here: the renderer doesn't look for changes inside of one.
+	Heights []byte `json:"heights"`
+	// MinX and MinZ are the corner of the first sample, and BaseY the height of a
+	// sample of zero.
+	MinX        float64 `json:"minX"`
+	MinZ        float64 `json:"minZ"`
+	BaseY       float64 `json:"baseY,omitempty"`
+	SizeX       float64 `json:"sizeX,omitempty"`
+	SizeZ       float64 `json:"sizeZ,omitempty"`
+	HeightScale float64 `json:"heightScale,omitempty"`
+	// Levels is how many levels of detail there are, and Spacing the distance of the
+	// vertices of the finest. LODErrors is how far each level may lie off the samples.
+	Levels         int                  `json:"levels,omitempty"`
+	Spacing        float64              `json:"spacing,omitempty"`
+	LODErrors      []float64            `json:"lodErrors,omitempty"`
+	PixelError     float64              `json:"pixelError,omitempty"`
+	TriplanarSlope float64              `json:"triplanarSlope,omitempty"` // degrees
+	Layers         []RenderTerrainLayer `json:"layers,omitempty"`         // four at most
+	Splat          *RenderTerrainSplat  `json:"splat,omitempty"`
+	CastShadow     bool                 `json:"castShadow,omitempty"`
+	ReceiveShadow  bool                 `json:"receiveShadow,omitempty"`
+}
+
+// RenderTerrainLayer is one material of the ground. See scene.TerrainLayer. A layer with
+// a MinHeight and a MaxHeight of zero has no limits in height.
+type RenderTerrainLayer struct {
+	Color       string  `json:"color,omitempty"`
+	Albedo      string  `json:"albedo,omitempty"`
+	Normal      string  `json:"normal,omitempty"`
+	Roughness   float64 `json:"roughness,omitempty"`
+	Scale       float64 `json:"scale,omitempty"`
+	MinHeight   float64 `json:"minHeight,omitempty"`
+	MaxHeight   float64 `json:"maxHeight,omitempty"`
+	MinSlope    float64 `json:"minSlope,omitempty"` // degrees
+	MaxSlope    float64 `json:"maxSlope,omitempty"`
+	HeightBlend float64 `json:"heightBlend,omitempty"`
+	SlopeBlend  float64 `json:"slopeBlend,omitempty"`
+}
+
+// RenderTerrainSplat paints layers 1, 2 and 3 with the red, green and blue of an RGBA8
+// image over the whole ground. Data follows the rule of RenderTerrain.Heights.
+type RenderTerrainSplat struct {
+	Columns int    `json:"columns"`
+	Rows    int    `json:"rows"`
+	Data    []byte `json:"data"`
 }
 
 // RenderSkyClouds draws a layer of clouds in a physical sky. The fields, their units

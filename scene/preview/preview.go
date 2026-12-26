@@ -277,7 +277,7 @@ func Bundle(props scene.Props, opts Options) engine.RenderBundle {
 			opts.OrthographicCamera = &ortho
 		}
 	}
-	frame := BundleIR(props.SceneIR(), opts)
+	frame := BundleIR(withOwnHeights(props), opts)
 	frame.Diagnostics = append(frame.Diagnostics, propsDiagnostics(props)...)
 	return frame
 }
@@ -374,6 +374,9 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 
 	materialIndexes := make(map[string]int)
 	frame.Environment.EnvMap = textures.resolve(frame.Environment.EnvMap)
+	ground, terrainNotes := renderTerrain(ir.Environment.Terrain, textures)
+	frame.Environment.Terrain = ground
+	frame.Diagnostics = append(frame.Diagnostics, terrainNotes...)
 	if own := ir.Environment.IBL.SphericalHarmonics; len(own) >= 9 {
 		frame.Environment.IBL.SphericalHarmonics = (*[9][3]float64)(own)
 	}

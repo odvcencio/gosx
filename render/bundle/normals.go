@@ -50,7 +50,7 @@ func (r *Renderer) prepareLitTarget(t *litTarget, b engine.RenderBundle, wanted 
 		t.active = false
 		return nil
 	}
-	t.active = r.drawsSolidMesh(b)
+	t.active = r.terrain.source != nil || r.drawsSolidMesh(b)
 	if !t.active {
 		return nil
 	}
@@ -72,13 +72,16 @@ func (r *Renderer) prepareLitTarget(t *litTarget, b engine.RenderBundle, wanted 
 		t.targets[i], t.views[i] = texture, texture.CreateView()
 	}
 	t.size = [2]int{width, height}
-	if err := r.ensureLitVariant(&t.litVariant, t.name, func(d *gpu.RenderPipelineDesc) {
-		d.Fragment.EntryPoint = t.entryPoint
-		d.Fragment.Targets = []gpu.ColorTargetState{{Format: t.format, WriteMask: gpu.ColorWriteAll}}
-	}); err != nil {
+	if err := r.ensureLitVariant(&t.litVariant, t.name, t.edit); err != nil {
 		return err
 	}
 	return r.bindLitVariant(&t.litVariant, t.name, b.Environment, b.EnvironmentProbes)
+}
+
+// edit turns the description of an opaque pipeline into one for this target.
+func (t *litTarget) edit(d *gpu.RenderPipelineDesc) {
+	d.Fragment.EntryPoint = t.entryPoint
+	d.Fragment.Targets = []gpu.ColorTargetState{{Format: t.format, WriteMask: gpu.ColorWriteAll}}
 }
 
 func (r *Renderer) drawsSolidMesh(b engine.RenderBundle) bool {
@@ -139,6 +142,11 @@ func (r *Renderer) recordLitTarget(enc gpu.CommandEncoder, t *litTarget, b engin
 			}
 		}
 	}
+	ground := &r.terrain.normalsPass
+	if t == &r.strengths {
+		ground = &r.terrain.strengthsPass
+	}
+	r.drawTerrain(pass, ground)
 	if len(b.Objects) == 0 || IsOrthoCamera2D(b.Camera) {
 		return nil
 	}

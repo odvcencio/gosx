@@ -352,7 +352,6 @@ var nativeGaps = map[string][]columnCase{
 	"ribbons":       {{gap: func(ir *scene.SceneIR) { ir.Ribbons = []scene.RibbonIR{{ID: "trail"}} }, report: "unsupported_ribbon"}},
 	"splats":        {{gap: func(ir *scene.SceneIR) { ir.Splats = []scene.SplatIR{{ID: "scan"}} }, report: "unsupported_splat"}},
 	"HTML surfaces": {{gap: func(ir *scene.SceneIR) { ir.HTML = []scene.HTMLIR{{ID: "panel"}} }, report: "unsupported_html"}},
-	"terrain":       {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
 }
 
 func same(a, b *Result) bool { return bytes.Equal(a.Image.Pix, b.Image.Pix) }
