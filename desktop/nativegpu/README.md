@@ -42,6 +42,11 @@ GOWORK=off CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
 GOWORK=off CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build ./...
 ```
 
+Some `compositor` tests draw on a GPU, through Vulkan on Linux, and skip
+themselves without one. Set `GOSX_REQUIRE_GPU=1` to make them fail instead, as CI
+does. On a machine that has no graphics card, install Mesa's software driver
+(`mesa-vulkan-drivers` on Debian and Ubuntu).
+
 ## Minimal Usage
 
 ```go

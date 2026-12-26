@@ -398,6 +398,13 @@ func TestChangedDomainFlagsCoverOwningJobs(t *testing.T) {
 		{"scripts/check-commits-build-test.sh", "pr_gates"},
 		{".github/scripts/helper.sh", "pr_gates"},
 	}
+	mods, err := NestedModules(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range mods {
+		cases = append(cases, struct{ file, domain string }{strings.TrimPrefix(m, "./") + "/any/file.go", "nested_mods"})
+	}
 	for _, c := range cases {
 		if !domainCovers(emitFlagTokens(t, script, c.domain), c.file) {
 			t.Errorf("emit_flag %s does not cover %s", c.domain, c.file)

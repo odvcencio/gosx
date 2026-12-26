@@ -15,8 +15,6 @@ import (
 	"m31labs.dev/gosx/desktop/nativegpu/displaylist"
 )
 
-const proofPNGPath = "/home/draco/.gemini/antigravity/brain/e69d51c5-ff40-4310-a4bf-4b97bbaa9508/gpu-compositor-proof.png"
-
 func makeSampleArtwork(w, h int) []byte {
 	pix := make([]byte, w*h*4)
 	for y := 0; y < h; y++ {
@@ -375,9 +373,7 @@ func TestWGPUAndSoftwareParityAndProof(t *testing.T) {
 	}
 
 	// Write visual proof PNG to artifact directory.
-	if err := os.MkdirAll(filepath.Dir(proofPNGPath), 0o755); err != nil {
-		t.Fatalf("mkdir proof dir: %v", err)
-	}
+	proofPNGPath := filepath.Join(t.ArtifactDir(), "gpu-compositor-proof.png")
 	f, err := os.Create(proofPNGPath)
 	if err != nil {
 		t.Fatalf("create proof png: %v", err)
