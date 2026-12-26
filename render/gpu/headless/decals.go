@@ -192,24 +192,8 @@ func (d *decalPass) shade(box *decalInstance, x, y int) (out [4]float32, painted
 // sampleGrad reads an image as textureSampleGrad does with up to four samples along
 // the longer step.
 func sampleGrad(image *Texture, uv, ddx, ddy [2]float32) [4]float32 {
-	size := [2]float64{float64(image.width), float64(image.height)}
-	length := func(d [2]float32) float64 {
-		x, y := float64(float64(d[0])*size[0]), float64(float64(d[1])*size[1])
-		return math.Sqrt(float64(x*x) + float64(y*y))
-	}
-	long, short, step := length(ddx), length(ddy), ddx
-	if short > long {
-		long, short, step = short, long, ddy
-	}
-	taps := int(min(4, math.Ceil(long/max(short, 1e-6))))
-	if taps < 1 {
-		taps = 1
-	}
-	lod := float32(0)
-	if texels := max(short, long/4); texels > 1 {
-		lod = min(float32(det.Log2(texels)), float32(image.mipLevels-1))
-	}
-	if taps == 1 || long <= 1 {
+	taps, step, lod := footprint(image, ddx, ddy)
+	if taps == 1 {
 		return sampleSprite(image, uv[0], uv[1], lod)
 	}
 	var out [4]float32
@@ -221,4 +205,30 @@ func sampleGrad(image *Texture, uv, ddx, ddy [2]float32) [4]float32 {
 		}
 	}
 	return out
+}
+
+// footprint is how often and in which mip level an image has to be read for a pixel, and
+// the way from the first reading to the last.
+func footprint(image *Texture, ddx, ddy [2]float32) (taps int, step [2]float32, lod float32) {
+	size := [2]float64{float64(image.width), float64(image.height)}
+	length := func(d [2]float32) float64 {
+		x, y := float64(float64(d[0])*size[0]), float64(float64(d[1])*size[1])
+		return math.Sqrt(float64(x*x) + float64(y*y))
+	}
+	long, short := length(ddx), length(ddy)
+	step = ddx
+	if short > long {
+		long, short, step = short, long, ddy
+	}
+	taps = int(min(4, math.Ceil(long/max(short, 1e-6))))
+	if taps < 1 {
+		taps = 1
+	}
+	if texels := max(short, long/4); texels > 1 {
+		lod = min(float32(det.Log2(texels)), float32(image.mipLevels-1))
+	}
+	if long <= 1 {
+		taps = 1
+	}
+	return taps, step, lod
 }

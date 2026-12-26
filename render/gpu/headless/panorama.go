@@ -83,6 +83,9 @@ func (b textureBinding) sampleOneLevel(u, v float32, level int) [3]float32 {
 		left, right = clampIndex(int(x0), width), clampIndex(int(x0)+1, width)
 	}
 	top, bottom := clampIndex(int(y0), height), clampIndex(int(y0)+1, height)
+	if b.tiled {
+		top, bottom = wrapTextureIndex(int(y0), height), wrapTextureIndex(int(y0)+1, height)
+	}
 	c00, c10 := b.tex.levelTexel(level, b.layer, left, top), b.tex.levelTexel(level, b.layer, right, top)
 	c01, c11 := b.tex.levelTexel(level, b.layer, left, bottom), b.tex.levelTexel(level, b.layer, right, bottom)
 	var out [3]float32

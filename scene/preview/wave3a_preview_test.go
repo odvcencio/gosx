@@ -79,10 +79,13 @@ func TestWave3ARenderJSONComputeGraphsEnvironmentAndShaderLib(t *testing.T) {
 		t.Fatalf("expected scene.preview.environment_fields_ignored diagnostic, got: %+v", result.Bundle.Diagnostics)
 	}
 	msg := result.Bundle.Diagnostics[idxEnv].Message
-	for _, field := range []string{"autoExposure", "crowds", "haze", "ibl", "lightModel", "ocean.spectrum", "sky", "terrain"} {
+	for _, field := range []string{"autoExposure", "crowds", "haze", "ibl", "lightModel", "ocean.spectrum", "sky"} {
 		if !strings.Contains(msg, field) {
 			t.Errorf("ignored environment diagnostic missing %q: %s", field, msg)
 		}
+	}
+	if !slices.ContainsFunc(result.Bundle.Diagnostics, func(d engine.RenderDiagnostic) bool { return strings.Contains(d.Message, "cannot draw this ground") }) {
+		t.Errorf("the terrain without heights is not reported: %+v", result.Bundle.Diagnostics)
 	}
 	// The probe of the document names no BRDF model.
 	if !slices.ContainsFunc(result.Bundle.Diagnostics, func(d engine.RenderDiagnostic) bool {

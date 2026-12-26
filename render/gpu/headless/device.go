@@ -1521,6 +1521,14 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 		r.rasterizeParticles(instanceCount, firstInstance)
 		return
 	}
+	if label == "bundle.terrain.shadow" {
+		r.drawTerrainShadow(instanceCount, firstInstance, indices)
+		return
+	}
+	if kind, ok := strings.CutPrefix(label, "bundle.lit.terrain"); ok {
+		r.drawTerrain(kind, instanceCount, firstInstance, indices)
+		return
+	}
 	maskedShadow := label == "bundle.shadow.mask"
 	if maskedShadow {
 		label = "bundle.shadow"
@@ -2396,6 +2404,7 @@ type textureBinding struct {
 	tex     *Texture
 	layer   int
 	clamped bool // sampleLevel stops at the left and right edges too
+	tiled   bool // sampleLevel repeats along v too
 }
 
 func (b textureBinding) bound() bool { return b.tex != nil }
@@ -3190,6 +3199,9 @@ type litProgram struct {
 
 	// backSide is true while the fill draws a triangle that faces away.
 	backSide bool
+
+	// ground gives a terrain its surface, or is nil.
+	ground *terrain
 }
 
 // tint applies the instance color to the solid color of a vertex.
@@ -3328,6 +3340,10 @@ type fragment struct {
 	// turn is how fast the shaded normal changes from pixel to pixel: the squared
 	// lengths of both screen derivatives, added.
 	turn float32
+	// groundNormal and groundRoughness are those of the layers of the terrain. The
+	// roughness is zero on everything else.
+	groundNormal    [3]float32
+	groundRoughness float32
 }
 
 // tangentFrame is the texture-space tangent of one triangle.
@@ -3641,6 +3657,9 @@ func (p *litProgram) directLight(
 // exactly zero, so the guards that skip those terms change no pixel; they only
 // keep a plain dielectric off the cost of five physical lobes.
 func (p *litProgram) bentNormal(f fragment, geomN [3]float32) [3]float32 {
+	if f.groundRoughness > 0 {
+		return f.groundNormal
+	}
 	m, N := &p.material, geomN
 	if m.hasNormalMap {
 		tilt := [2]float32{m.normalScale, m.normalScale}
@@ -3714,6 +3733,9 @@ func (p *litProgram) normalRoughness(f fragment) [4]float32 {
 	roughness := clampRange(m.roughness, roughnessFloor, 1)
 	if m.look&lookUnlit == 0 {
 		roughness, _, _ = m.surfaceFactors(f.uv)
+		if f.groundRoughness > 0 {
+			roughness = f.groundRoughness
+		}
 		roughness = m.filteredRoughness(f, clampRange(roughness, roughnessFloor, 1))
 	}
 	return [4]float32{float32(n[0]*0.5) + 0.5, float32(n[1]*0.5) + 0.5, float32(n[2]*0.5) + 0.5, roughness}
@@ -3774,6 +3796,9 @@ func (p *litProgram) shade(f fragment) [3]float32 {
 	// occlusion channel.
 	roughness, metalness, ao := m.surfaceFactors(f.uv)
 	f.ao = ao
+	if f.groundRoughness > 0 {
+		roughness = f.groundRoughness
+	}
 	roughness = m.filteredRoughness(f, clampRange(roughness, roughnessFloor, 1))
 
 	// F0 is the effective dielectric F0 the material preparation uploaded
@@ -4308,6 +4333,9 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 					}
 					if aa := shading.material.specularAA; aa[0] > 0 && aa[1] > 0 {
 						frag.turn = shading.normalTurn(verts, frame, x, y)
+					}
+					if shading.ground != nil {
+						shading.ground.surface(&frag, verts, x, y)
 					}
 				}
 				if m := &shading.material; m.alphaCutoff > 0 && shading.opacity(out[3])*m.baseColorMap.sampleAlpha(frag.uv) < m.alphaCutoff {
