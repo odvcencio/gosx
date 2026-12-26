@@ -205,7 +205,7 @@ test("glue (WebGL2): the graph runs on the first frame, graphParams reach it, an
   assert.equal(d.length, 48);
   assert.deepEqual([d[3], d[7], d[11], d[15]], [1, 1, 1, 1]);
   assert.equal(Math.fround(d[18]), Math.fround(0.3), "foam threshold from graphParams");
-  assert.ok(Math.abs(d[24] - 2) < 1e-4 && d[25] === 0, "cascade 0's wrapped water offset");
+  assert.ok(Math.abs(d[24] - (2 - d[0] / d[2] / 2)) < 1e-4 && d[25] === -d[0] / d[2] / 2, "cascade 0's wrapped water offset, less half a texel");
   assert.deepEqual([0, 1, 2, 3].map((i) => program.uniforms.get("u_spDisp" + i)), [4, 5, 6, 7]);
   assert.deepEqual([0, 1, 2, 3].map((i) => program.uniforms.get("u_spSlope" + i)), [8, 9, 10, 11]);
   assert.equal(program.uniforms.get("u_spFoam"), 12);

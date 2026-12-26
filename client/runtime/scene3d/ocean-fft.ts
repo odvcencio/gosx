@@ -17,7 +17,7 @@
 // attaches the cascade textures and the surface uniform to the ocean program. A failed graph returns null / not ready and the
 // renderer draws the Gerstner ocean; the reason is in the pass guard (WebGPU) or on the mount (WebGL2).
 (function () {
-  const G = window.__gosx_elio_graph, MODULE = window.__gosx_scene3d_elio_ocean;
+  const G = window.__gosx_elio_graph, MODULE = atTexels(window.__gosx_scene3d_elio_ocean);
   const SURFACE = window.__gosx_scene3d_ocean_fft_surface, SURFACE_GL = window.__gosx_scene3d_ocean_fft_surface_gl;
   const MAX_DT = 0.25; // seconds; a long frame (a hidden tab) advances the graph by at most this much
   // Surface-side tuning, not simulation: statelessGain drives the distant foam the shader derives from J beyond the persistent
@@ -30,6 +30,22 @@
   const CASCADES = 4;
   let timingSource: any = null; // the running WebGPU graph, for timing()
   let lastWater: any = null; // the most recent running graph's water frame, for CPU queries (see water())
+
+  // Texel j of a wave texture holds the water at j * tile / n, but a sampler returns it at (j + 0.5) * tile / n. waveOffset takes that
+  // half texel out of a cascade's water offset, so the waves are drawn where scene.OceanQuery and the foam kernel have them. The half
+  // texel is 12.5 m for the longest waves.
+  function waveOffset(out: Float32Array, at: number, wrapped: any, cascade: any, i: number): void {
+    const half = cascade.tile / cascade.n / 2;
+    out[at] = (wrapped["waterModX" + i] || 0) - half; out[at + 1] = (wrapped["waterModZ" + i] || 0) - half;
+  }
+  // The graph's probe kernel, which answers a boat on WebGPU, repeats the sampler's half texel. atTexels takes it out of the kernel too.
+  function atTexels(module: any): any {
+    const kernels = module && module.kernels, probe = kernels && kernels.oceanProbe;
+    if (!probe) return module;
+    const parts = probe.wgsl.split("* f32(nc)) - 0.5)");
+    if (parts.length !== 3) throw new Error("ocean-fft: the probe kernel changed");
+    return Object.assign({}, module, { kernels: Object.assign({}, kernels, { oceanProbe: Object.assign({}, probe, { wgsl: parts.join("* f32(nc)))") }) }) });
+  }
 
   function tierOf(tier: any): string { return tier === "low" || tier === "medium" ? tier : "high"; }
 
@@ -77,7 +93,7 @@
     const wrapped = runner.exportParams(), foam = info.foam;
     info.cascades.forEach(function (c: any, i: number) {
       out[i * 4] = c.tile; out[i * 4 + 1] = Math.sqrt(Math.max(c.kMin, 1e-6) * c.kMax); out[i * 4 + 2] = c.n; out[i * 4 + 3] = 1;
-      out[24 + i * 4] = wrapped["waterModX" + i] || 0; out[24 + i * 4 + 1] = wrapped["waterModZ" + i] || 0;
+      waveOffset(out, 24 + i * 4, wrapped, c, i);
     });
     const span = foam.cell * foam.width, wrap = function (v: number) { return v - Math.floor(v / span) * span; };
     // The wake window (the graph's wake export and wake* exportParams); all zero, so masked out, when the graph has no wake or it is off.
@@ -347,7 +363,7 @@
           if (!slot) { slot = { state: "free", buffer: device.createBuffer({ label: label + "probe-staging", size: MAX_POINTS * RECORD_BYTES, usage: MAP_READ | COPY_DST }) }; hg.slots.push(slot); }
           const a = hostProbe.arr, wrapped = runner.exportParams(), f = hg.f32, level = Number(frame.ocean && frame.ocean.level) || 0, views: any[] = [];
           f.fill(0); new Uint32Array(f.buffer)[0] = n; f[1] = level;
-          info.cascades.forEach(function (c: any, i: number) { f[4 + i * 4] = c.tile; f[5 + i * 4] = 1; f[6 + i * 4] = wrapped["waterModX" + i] || 0; f[7 + i * 4] = wrapped["waterModZ" + i] || 0; });
+          info.cascades.forEach(function (c: any, i: number) { f[4 + i * 4] = c.tile; f[5 + i * 4] = 1; waveOffset(f, 6 + i * 4, wrapped, c, i); });
           hg.ptsData.fill(0); for (let i = 0; i < n; i++) { hg.ptsData[i * 4] = a[HP.PTS + 2 * i]; hg.ptsData[i * 4 + 1] = a[HP.PTS + 2 * i + 1]; }
           device.queue.writeBuffer(hg.params, 0, f); device.queue.writeBuffer(hg.pts, 0, hg.ptsData);
           for (let i = 0; i < CASCADES; i++) { const d = runner.export("disp" + i), sl = runner.export("slope" + i); views.push(d ? d.view : dummyView, sl ? sl.view : dummyView); }
@@ -494,7 +510,7 @@
     return s;
   }
   // probeWGSL is the same pass as probeFragment for WebGPU, as a compute shader over the cascades' displacement and slope textures. The host probe uses it, not the
-  // graph's ocean_probe kernel, for the normals: since Elio v0.6.0 the kernel's heights match the drawn textures (max 0.001 m at 35 points on an RTX 5070 Ti) but its
+  // graph's ocean_probe kernel, for the normals: the kernel's heights, after atTexels, match the drawn textures (max 0.001 m at 35 points on an RTX 5070 Ti) but its
   // normal is a 0.5 m central difference of height, which measured up to 0.2 in a component from the slope-texture normal this pass writes (and the shader draws).
   function probeWGSL(): string {
     let s = "struct E { s: vec3<f32>, dx: vec3<f32>, dz: vec3<f32> };\nstruct P { count: u32, level: f32, a: f32, b: f32, cs: array<vec4<f32>, 4> };\n";
@@ -568,7 +584,7 @@
         const a = hostProbe.arr;
         pg.pts.fill(0); pg.cs.fill(0);
         for (let i = 0; i < n; i++) { pg.pts[i * 4] = a[HP.PTS + 2 * i]; pg.pts[i * 4 + 1] = a[HP.PTS + 2 * i + 1]; }
-        cascades.forEach(function (c: any, i: number) { pg.cs[i * 4] = c.tile; pg.cs[i * 4 + 1] = 1; pg.cs[i * 4 + 2] = wrapped["waterModX" + i] || 0; pg.cs[i * 4 + 3] = wrapped["waterModZ" + i] || 0; });
+        cascades.forEach(function (c: any, i: number) { pg.cs[i * 4] = c.tile; pg.cs[i * 4 + 1] = 1; waveOffset(pg.cs, i * 4 + 2, wrapped, c, i); });
         gl.bindFramebuffer(gl.FRAMEBUFFER, pg.fbo); gl.viewport(0, 0, n, 1);
         gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST); gl.colorMask(true, true, true, true);
         gl.useProgram(pg.program); gl.uniform4fv(pg.loc.pts, pg.pts); gl.uniform4fv(pg.loc.cs, pg.cs); gl.uniform1f(pg.loc.level, level);
