@@ -612,13 +612,13 @@
   color: transparent;
 }
 
-.editor-highlight-ready .editor-source {
+.editor-highlight-ready .editor-highlight-layer:not([hidden]) + .editor-source {
   color: transparent;
   caret-color: var(--editor-text);
   -webkit-text-fill-color: transparent;
 }
 
-.editor-highlight-ready .editor-source::selection {
+.editor-highlight-ready .editor-highlight-layer:not([hidden]) + .editor-source::selection {
   background: rgba(138, 164, 255, 0.32);
   color: transparent;
   -webkit-text-fill-color: transparent;

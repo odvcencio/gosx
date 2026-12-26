@@ -364,6 +364,9 @@
 
     const renderHighlight = () => {
       if (form.dataset.codeHighlightSource === "external" || form.dataset.codeIntelligenceRuntime || form.dataset.codeIntelligenceServer) {
+        // External providers may hide the overlay to use the native
+        // text while analyzing. They repaint it before showing it again.
+        if (highlight.parentElement?.hidden) return;
         // Keep edited text visible while the asynchronous provider catches up.
         // Preserve semantic spans when they already describe the exact buffer.
         if (highlight.textContent !== textarea.value && highlight.textContent !== textarea.value + "\n") highlight.textContent = textarea.value + "\n";

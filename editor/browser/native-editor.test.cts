@@ -187,6 +187,36 @@ browserTest('Code preserves source whitespace and updates stale external highlig
   assert.equal(await page.locator('.syntax-comment').textContent(), '//', 'matching fresh semantic spans were lost');
 });
 
+browserTest('a hidden external layer leaves native text visible without rewriting the document', async t => {
+  const source = '// 🎧 notes\n'.repeat(1400);
+  const {page, textarea} = await mount(t, source);
+  await textarea.evaluate(node => node.classList.add('editor-source'));
+  await page.addStyleTag({content: editorStylesheet});
+  await settleRows(page);
+  const overlay = page.locator('.editor-highlight-layer');
+  const ink = () => textarea.evaluate(node => {
+    const style = getComputedStyle(node);
+    return [style.color, style.webkitTextFillColor];
+  });
+  const clear = ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'];
+  assert.deepEqual(await ink(), clear);
+  await overlay.evaluate(node => { node.hidden = true; });
+  await select(textarea, source.length);
+  await page.keyboard.type('draft');
+  await settleRows(page);
+  assert.equal(await textarea.inputValue(), source + 'draft');
+  assert.equal(await overlay.isVisible(), false);
+  for (const color of await ink()) assert.notEqual(color, clear[0], 'the pending edit is invisible');
+  assert.equal(await overlay.locator('.syntax-initial').count(), 1, 'the hidden provider was overwritten');
+  await overlay.evaluate(node => {
+    node.closest('form').dispatchEvent(new CustomEvent('gosx:highlight-spans', {detail: [{startUTF16: 0, endUTF16: 2, capture: 'comment'}]}));
+    node.hidden = false;
+  });
+  assert.equal(await overlay.locator('.syntax-comment').textContent(), '//');
+  assert.equal((await overlay.textContent()).trimEnd(), source + 'draft');
+  assert.deepEqual(await ink(), clear);
+});
+
 browserTest('Code Tab follows spaces or tabs settings and ShiftTab is its inverse', async t => {
   const {page, textarea} = await mount(t, 'note');
   await select(textarea, 0);

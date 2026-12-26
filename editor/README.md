@@ -40,3 +40,14 @@ Markdown++ rendering is intentionally not a dependency of this module. Apps
 should import `github.com/odvcencio/mdpp` directly. Upgrading the renderer
 should not require a GoSX framework or editor release, and upgrading the editor
 should not require a framework release.
+
+## Showing native text during analysis
+
+If your app supplies syntax colors, set `hidden` on the editor's
+`.editor-highlight-layer` while the user types. The textarea displays the
+current text, and the editor leaves the hidden layer alone. This avoids
+laying out a second copy of a large document on each keystroke.
+
+When the colors match the current text, paint the layer, clear `hidden`
+and copy the textarea's `scrollTop` and `scrollLeft` to the layer in the
+same frame. Keep it hidden if analysis fails.
