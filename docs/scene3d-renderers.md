@@ -42,7 +42,7 @@ Native is the Go renderer in `render/bundle`, which draws `scene/preview` images
 | line-dashed | supported | supported | supported | supported |
 | many-lights | supported | unsupported | unsupported | supported |
 | mip-streaming | supported | unsupported | unsupported | unsupported |
-| ocean | supported | supported | unsupported | unsupported |
+| ocean | supported | supported | unsupported | partial |
 | path-tracing | supported | unsupported | unsupported | unsupported |
 | rect-area-light | supported | supported | unsupported | supported |
 | rect-area-specular | supported | supported | unsupported | supported |
@@ -71,9 +71,9 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | gpu-bvh | unsupported | no triangle tree is built, because nothing traces rays |
 | gpu-cull | partial | a built-in kernel culls instances; an authored kernel is ignored |
 | mip-streaming | unsupported | surface textures of custom materials are not loaded |
-| ocean | unsupported | no ocean surface is drawn |
+| ocean | partial | spectral waves, mirrored objects, masks and wakes are not drawn |
 | path-tracing | unsupported | the scene is always rasterized |
-| sky-physical | partial | clouds and neural image light are not drawn |
+| sky-physical | partial | neural image light is not drawn |
 | temporal-upscale | unsupported | temporal anti-aliasing runs, but at full resolution |
 | virtual-shadow-maps | unsupported | one ordinary shadow map is drawn instead |
 | water-object-mesh-shadow-pass | unsupported | objects cast no shadow into the water |
@@ -89,7 +89,6 @@ The native renderer reports each gap that a scene meets. Read `Result.Bundle.Dia
 | per-instance attributes | unsupported | only custom shaders read them, and standard shading replaces those |
 | ribbons | unsupported | there is no ribbon pipeline |
 | splats | unsupported | there is no Gaussian splat pipeline |
-| terrain | unsupported | no terrain mesh is built |
 
 ## Material fidelity
 

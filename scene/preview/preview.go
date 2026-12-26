@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -277,7 +278,7 @@ func Bundle(props scene.Props, opts Options) engine.RenderBundle {
 			opts.OrthographicCamera = &ortho
 		}
 	}
-	frame := BundleIR(props.SceneIR(), opts)
+	frame := BundleIR(withOwnHeights(props), opts)
 	frame.Diagnostics = append(frame.Diagnostics, propsDiagnostics(props)...)
 	return frame
 }
@@ -374,17 +375,24 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 
 	materialIndexes := make(map[string]int)
 	frame.Environment.EnvMap = textures.resolve(frame.Environment.EnvMap)
+	ground, terrainNotes := renderTerrain(ir.Environment.Terrain, textures)
+	world := frame.Environment.World
+	world.Terrain = ground
+	frame.Diagnostics = append(frame.Diagnostics, terrainNotes...)
 	if own := ir.Environment.IBL.SphericalHarmonics; len(own) >= 9 {
-		frame.Environment.IBL.SphericalHarmonics = (*[9][3]float64)(own)
+		world.IBL.SphericalHarmonics = (*[9][3]float64)(own)
 	}
 	if baked, ok := bakedLight(ir.Environment.IBL); ok {
-		frame.Environment.IBL = engine.RenderIBL{
+		world.IBL = engine.RenderIBL{
 			Radiance: textures.resolve(baked.Radiance), Irradiance: textures.resolve(baked.Irradiance), BRDFLUT: textures.resolve(baked.BRDFLUT),
-			SphericalHarmonics: frame.Environment.IBL.SphericalHarmonics,
+			SphericalHarmonics: world.IBL.SphericalHarmonics,
 		}
 	}
 	probes, notes := environmentProbes(ir.Environment.Probes, textures.resolve)
-	frame.EnvironmentProbes = probes
+	world.Probes = probes
+	if reflect.ValueOf(world).Elem().IsZero() {
+		frame.Environment.World = nil
+	}
 	frame.Diagnostics = append(frame.Diagnostics, notes...)
 	for _, object := range ir.Objects {
 		moveObject(&object, opts.Time)
@@ -679,8 +687,9 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		SkyColor: env.SkyColor, SkyIntensity: env.SkyIntensity, GroundColor: env.GroundColor,
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
-		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind),
-		ClusteredLighting: env.ClusteredLighting}
+		FogColor: env.FogColor, FogDensity: env.FogDensity,
+		World: &engine.RenderWorld{Sky: renderSky(env.Sky), Ocean: renderOcean(env.Ocean), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind),
+			ClusteredLighting: env.ClusteredLighting}}
 }
 
 func renderWind(w *scene.WindIR) *engine.RenderWind {
@@ -706,6 +715,20 @@ func renderSubsurface(c *scene.HairSSSConfig) *engine.RenderSubsurface {
 	return &engine.RenderSubsurface{ScatterRadius: c.ScatterRadius, Samples: c.SampleCount}
 }
 
+func renderOcean(o *scene.Ocean) *engine.RenderOcean {
+	if o == nil {
+		return nil
+	}
+	drawn := &engine.RenderOcean{Level: o.Level, WindDirection: o.WindDirection, WaveHeight: o.WaveHeight, WaveLength: o.WaveLength,
+		Choppiness: o.Choppiness, Speed: o.Speed, DeepColor: o.DeepColor, ShallowColor: o.ShallowColor, ScatterColor: o.ScatterColor,
+		FoamColor: o.FoamColor, Clarity: o.Clarity, Roughness: o.Roughness, Foam: o.Foam, Surf: o.Surf, Extent: o.Extent}
+	if o.Bathymetry != nil {
+		seabed := engine.RenderOceanBathymetry(*o.Bathymetry)
+		drawn.Bathymetry = &seabed
+	}
+	return drawn
+}
+
 func renderSky(sky *scene.Sky) *engine.RenderSky {
 	if sky == nil {
 		return nil
@@ -729,6 +752,10 @@ func renderSky(sky *scene.Sky) *engine.RenderSky {
 			out.Night = &engine.RenderSkyNight{StarDensity: night.StarDensity, StarBrightness: night.StarBrightness, StarSeed: night.StarSeed,
 				MoonDirection: [3]float64{night.MoonDirection.X, night.MoonDirection.Y, night.MoonDirection.Z},
 				MoonPhase:     night.MoonPhase, MoonRadius: night.MoonRadius, MoonIntensity: night.MoonIntensity}
+		}
+		if clouds := sky.Clouds; clouds != nil {
+			drawn := engine.RenderSkyClouds(*clouds)
+			out.Clouds = &drawn
 		}
 	}
 	return out

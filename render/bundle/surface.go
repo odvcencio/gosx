@@ -166,7 +166,7 @@ func surfaceBlendState(mode string) *gpu.BlendState {
 	}
 }
 
-func (r *Renderer) drawSurfaces(pass gpu.RenderPassEncoder, b engine.RenderBundle, mode string) error {
+func (r *Renderer) drawSurfaces(pass gpu.RenderPassEncoder, b *engine.RenderBundle, mode string) error {
 	if len(b.Surfaces) == 0 {
 		return nil
 	}
@@ -269,7 +269,7 @@ func surfaceRenderPass(surface engine.RenderSurface) string {
 	}
 }
 
-func materialForSurface(b engine.RenderBundle, surface engine.RenderSurface) materialFingerprint {
+func materialForSurface(b *engine.RenderBundle, surface engine.RenderSurface) materialFingerprint {
 	if surface.MaterialIndex < 0 || surface.MaterialIndex >= len(b.Materials) {
 		fp := defaultVertexColorMaterial()
 		fp.useVertexColor = false

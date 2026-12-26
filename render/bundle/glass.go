@@ -79,7 +79,7 @@ func hasGlass(materials []engine.RenderMaterial) bool {
 
 // glassLevelCount is how many levels the copy of the scene has in this frame, or
 // zero when nothing reads it.
-func glassLevelCount(b engine.RenderBundle, width, height int) int {
+func glassLevelCount(b *engine.RenderBundle, width, height int) int {
 	if !hasGlass(b.Materials) {
 		return 0
 	}

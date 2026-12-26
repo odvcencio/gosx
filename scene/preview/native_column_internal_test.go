@@ -94,7 +94,7 @@ var nativeColumn = map[capability.Feature]columnCase{
 			if !same(before, after) {
 				t.Error("light clusters change the picture")
 			}
-			if !after.Bundle.Environment.ClusteredLighting || len(after.Bundle.Diagnostics) != 0 {
+			if !worldIn(after.Bundle).ClusteredLighting || len(after.Bundle.Diagnostics) != 0 {
 				t.Errorf("light clusters do not reach the renderer: %+v", after.Bundle.Diagnostics)
 			}
 		}},
@@ -133,7 +133,30 @@ var nativeColumn = map[capability.Feature]columnCase{
 			}
 		}},
 	capability.FeatureOcean: {
-		gap: func(ir *scene.SceneIR) { ir.Environment.Ocean = &scene.Ocean{} }, report: "ocean"},
+		gap: func(ir *scene.SceneIR) {
+			ir.Environment.Ocean = &scene.Ocean{Spectrum: &scene.OceanSpectrum{}}
+		},
+		report: "ocean.spectrum",
+		works: func(t *testing.T) {
+			ir := probeScene()
+			ir.Environment.Ocean = &scene.Ocean{Level: -0.4}
+			if same(renderProbe(t, ir), renderProbe(t, probeScene())) {
+				t.Error("an ocean changes no pixel")
+			}
+			heights, err := scene.HeightmapFromFunc(9, 9, func(u, v float64) float64 { return u })
+			if err != nil {
+				t.Fatal(err)
+			}
+			baked, err := scene.BakeShoreline(&scene.Terrain{Width: 10, HeightScale: 4, Position: scene.Vector3{Y: -2.4}, Heightmap: heights}, -0.4, scene.OceanShoreline{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			shore := probeScene()
+			shore.Environment.Ocean = &scene.Ocean{Level: -0.4, Bathymetry: baked}
+			if same(renderProbe(t, shore), renderProbe(t, ir)) {
+				t.Error("a shore changes no pixel")
+			}
+		}},
 	capability.FeatureSkyEnvironment: {works: func(t *testing.T) {
 		ir := probeScene()
 		ir.Environment.IBL = bakedGreen(t)
@@ -141,13 +164,14 @@ var nativeColumn = map[capability.Feature]columnCase{
 	}},
 	capability.FeatureSkyPhysical: {
 		gap: func(ir *scene.SceneIR) {
-			ir.Environment.Sky = &scene.Sky{Mode: "physical", Clouds: &scene.SkyClouds{Coverage: 1}, NeuralIBL: "/sky.mll"}
+			ir.Environment.Sky = &scene.Sky{Mode: "physical", NeuralIBL: "/sky.mll"}
 		},
-		report: "sky.clouds",
+		report: "sky.neuralIBL",
 		works: func(t *testing.T) {
 			skyWorks(t, probeScene(), scene.Sky{Mode: "Physical"}, scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, 1, 0)},
 				scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, 1, 0), HorizonTint: "#ff0000", HorizonTintStrength: 1},
-				scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, -1, 0)}, scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, -1, 0), Night: &scene.SkyNight{}})
+				scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, -1, 0)}, scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, -1, 0), Night: &scene.SkyNight{}},
+				scene.Sky{Mode: "physical", SunDirection: scene.Vec3(0, 1, 0), Clouds: &scene.SkyClouds{Coverage: 0.6}})
 		}},
 	capability.FeatureSkyGradient: {works: func(t *testing.T) {
 		skyWorks(t, probeScene(), scene.Sky{TopColor: "#0000ff"}, scene.Sky{Mode: "gradient", HorizonColor: "#0000ff"}, scene.Sky{Mode: "gradient", BottomColor: "#0000ff"})
@@ -328,7 +352,6 @@ var nativeGaps = map[string][]columnCase{
 	"ribbons":       {{gap: func(ir *scene.SceneIR) { ir.Ribbons = []scene.RibbonIR{{ID: "trail"}} }, report: "unsupported_ribbon"}},
 	"splats":        {{gap: func(ir *scene.SceneIR) { ir.Splats = []scene.SplatIR{{ID: "scan"}} }, report: "unsupported_splat"}},
 	"HTML surfaces": {{gap: func(ir *scene.SceneIR) { ir.HTML = []scene.HTMLIR{{ID: "panel"}} }, report: "unsupported_html"}},
-	"terrain":       {{gap: func(ir *scene.SceneIR) { ir.Environment.Terrain = &scene.TerrainIR{} }, report: "terrain"}},
 }
 
 func same(a, b *Result) bool { return bytes.Equal(a.Image.Pix, b.Image.Pix) }
@@ -448,6 +471,13 @@ func TestNativeColumnMatchesTheRenderer(t *testing.T) {
 				base = func() scene.SceneIR {
 					ir := probeScene()
 					ir.Environment.Sky = &scene.Sky{Mode: "physical"}
+					return ir
+				}
+			}
+			if feature == capability.FeatureOcean {
+				base = func() scene.SceneIR {
+					ir := probeScene()
+					ir.Environment.Ocean = &scene.Ocean{}
 					return ir
 				}
 			}

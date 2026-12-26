@@ -164,7 +164,7 @@ Budget your counts. A density of 0.5 per square meter over a 512 m terrain is ab
 - **WebGPU:** the renderer writes `wind = (dirX, dirZ, speed, time)` and `windGust = (gust, gustScale, gustSpeed, frequency)` as two `vec4f` at byte 160 of the frame uniform buffer (group 0, binding 0). Append `wind: vec4f, windGust: vec4f` to a custom shader's `FrameUniforms` struct.
 - **WebGL2:** any mesh or instanced mesh program that declares `uniform vec4 u_wind[3]` (standard, `CustomMaterial` or Selena) receives them, followed by `(sway, height, 0, 0)`; `sway` is zero outside a swaying batch.
 
-The native renderer sways the same batches in the same way, in a desktop window at the time of the frame and in a preview or poster at `preview.Options.Time`. It does not draw the terrain under them yet, and reports that.
+The native renderer sways the same batches in the same way, in a desktop window at the time of the frame and in a preview or poster at `preview.Options.Time`. It draws the terrain under them too, with the patches, layers and shadows of the browser.
 
 ## Shorelines
 
@@ -179,7 +179,7 @@ Set `Ocean.Shoreline` with a terrain present and `Ocean.Bathymetry` nil. When th
 
 ## WebGPU and WebGL2
 
-WebGPU is the primary backend. WebGL2 draws the same terrain, scatter, wind and shoreline with fewer resources:
+WebGPU is the primary backend. The native renderer draws the terrain like the browser's WebGPU backend, in windows, previews and posters; it reads a `Src` from a local file or data URL, or takes the `Heightmap` of the props. WebGL2 draws the same terrain, scatter, wind and shoreline with fewer resources:
 
 | | WebGPU | WebGL2 |
 |---|---|---|

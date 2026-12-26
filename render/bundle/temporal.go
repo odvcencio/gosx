@@ -249,7 +249,7 @@ func (c temporalCamera) cutsHistory(next temporalCamera) bool {
 // prepareTemporal builds the effect and returns the matrix to draw the scene
 // with. The first frame and a frame after a cut draw without a shift; FXAA smooths
 // them.
-func (r *Renderer) prepareTemporal(b engine.RenderBundle, viewProj mat4, width, height int, time float64) (mat4, error) {
+func (r *Renderer) prepareTemporal(b *engine.RenderBundle, viewProj mat4, width, height int, time float64) (mat4, error) {
 	_, asked := temporalEffect(b.PostEffects)
 	active := asked && r.hdrFormat == gpu.FormatRGBA16Float
 	follows := active || motionBlurEffect(b.PostEffects) != nil
@@ -294,7 +294,7 @@ func (r *Renderer) prepareTemporal(b engine.RenderBundle, viewProj mat4, width, 
 
 // finishTemporal looks for meshes that moved and writes the numbers of the
 // effect, before the first pass that needs them.
-func (r *Renderer) finishTemporal(b engine.RenderBundle, drawn mat4) error {
+func (r *Renderer) finishTemporal(b *engine.RenderBundle, drawn mat4) error {
 	if !r.temporalFollows {
 		return nil
 	}

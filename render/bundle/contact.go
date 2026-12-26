@@ -93,7 +93,7 @@ type contactLayer struct {
 
 // prepareContacts builds the effect and writes its numbers. drawn is the matrix of
 // the main pass.
-func (r *Renderer) prepareContacts(b engine.RenderBundle, effects []nativePostFXEffect, drawn mat4, depthView gpu.TextureView) error {
+func (r *Renderer) prepareContacts(b *engine.RenderBundle, effects []nativePostFXEffect, drawn mat4, depthView gpu.TextureView) error {
 	index := nativeEffectIndex(effects, nativePostFXContacts)
 	if index < 0 {
 		if r.contactPipeline != nil {
@@ -127,7 +127,7 @@ func (r *Renderer) prepareContacts(b engine.RenderBundle, effects []nativePostFX
 	return nil
 }
 
-func contactUniforms(b engine.RenderBundle, effect engine.RenderPostEffect, drawn mat4) (out [contactUniformSize]byte) {
+func contactUniforms(b *engine.RenderBundle, effect engine.RenderPostEffect, drawn mat4) (out [contactUniformSize]byte) {
 	var values [contactUniformSize / 4]float32
 	var matrices [48]float32
 	screenMatrices(matrices[:], b.Camera, drawn)

@@ -25,7 +25,7 @@ const (
 
 // resolveProbeLight reads the environment's harmonics only when no image lights
 // the scene.
-func resolveProbeLight(b engine.RenderBundle, imageLit bool) probeLight {
+func resolveProbeLight(b *engine.RenderBundle, imageLit bool) probeLight {
 	var out probeLight
 	for i := range b.Lights {
 		light := &b.Lights[i]
@@ -39,7 +39,7 @@ func resolveProbeLight(b engine.RenderBundle, imageLit bool) probeLight {
 		tint := parseCSSColor(light.Color, [3]float32{1, 1, 1})
 		out.add(light.Coefficients, [3]float64{float64(tint[0]) * intensity, float64(tint[1]) * intensity, float64(tint[2]) * intensity}, 0)
 	}
-	if own := b.Environment.IBL.SphericalHarmonics; own != nil && !imageLit {
+	if own := worldOf(b.Environment.World).IBL.SphericalHarmonics; own != nil && !imageLit {
 		intensity := b.Environment.EnvIntensity
 		if intensity == 0 {
 			intensity = 1

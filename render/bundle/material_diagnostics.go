@@ -13,7 +13,7 @@ import (
 // Program availability never upgrades that fallback into an execution claim.
 func MaterialDiagnostics(b engine.RenderBundle) []engine.RenderDiagnostic {
 	var cache materialDiagnosticsCache
-	return cache.update(b)
+	return cache.update(&b)
 }
 
 // Cache only the warning's value (material index and available target mask).
@@ -38,7 +38,7 @@ type materialDiagnosticEntry struct {
 
 var diagnosticTargets = [...]string{"wgsl", "glsl", "metal", "gles"}
 
-func (c *materialDiagnosticsCache) update(b engine.RenderBundle) []engine.RenderDiagnostic {
+func (c *materialDiagnosticsCache) update(b *engine.RenderBundle) []engine.RenderDiagnostic {
 	c.out = c.out[:0]
 	c.out = appendPostEffectDiagnostics(c.out, b, c.post)
 	hasCustom := false

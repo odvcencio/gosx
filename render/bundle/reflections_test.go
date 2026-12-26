@@ -76,7 +76,7 @@ func TestReflectionsRunAtTheirPlace(t *testing.T) {
 		"after":  {[]engine.RenderPostEffect{taa, ssr}, 0},
 		"alone":  {[]engine.RenderPostEffect{ssr}, 1},
 	} {
-		if got := effectsBeforeTemporal(test.effects, resolveNativePostFXEffects(engine.RenderBundle{PostEffects: test.effects})); got != test.before {
+		if got := effectsBeforeTemporal(test.effects, resolveNativePostFXEffects(&engine.RenderBundle{PostEffects: test.effects})); got != test.before {
 			t.Errorf("%s: %d effects run before TAA, want %d", name, got, test.before)
 		}
 	}

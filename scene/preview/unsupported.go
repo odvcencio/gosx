@@ -46,14 +46,14 @@ var sceneFields = fieldTable{
 
 var environmentFields = fieldTable{
 	drawn: "AmbientColor AmbientIntensity SkyColor SkyIntensity GroundColor GroundIntensity Wind ClusteredLighting " +
-		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity AreaLights",
+		"EnvMap EnvIntensity EnvRotation Exposure ToneMapping FogColor FogDensity AreaLights Terrain",
 	ignored: "Haze VolumetricFog StudioIBL LightModel " +
-		"Ocean WaterWakes Terrain Foliage Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU " +
+		"WaterWakes Foliage Crowds AutoExposure VisBuffer VSM GI PathTracer TAAU " +
 		"ElioVFX ElioSynth WorldStream PlanarReflector SelenaEffect SelenaPostChain FloatingOrigin " +
 		"SWRaster RadianceCascades Optics GPUBVH Transition InState OutState Live",
 	// environmentDiagnostic reports an IBL that lights nothing, hair strands and parts of
-	// a physical sky. environmentProbes reports a probe that it cannot use.
-	elsewhere: "IBL Sky HairSSS Probes",
+	// a physical sky and of the ocean. environmentProbes reports a probe that it cannot use.
+	elsewhere: "IBL Sky Ocean HairSSS Probes",
 	inert:     "PipelineIDBCache GPUDriven FrameGraph",
 }
 

@@ -102,7 +102,7 @@ func TestScatteredPlantsSwayInTheFrame(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := result.Bundle
-	if wind := frame.Environment.Wind; wind == nil || wind.Speed != 6 || wind.DirectionZ != 1 || wind.GustScale != 24 {
+	if wind := worldIn(frame).Wind; wind == nil || wind.Speed != 6 || wind.DirectionZ != 1 || wind.GustScale != 24 {
 		t.Errorf("the frame has the wind %+v", wind)
 	}
 	if len(frame.InstancedMeshes) == 0 {

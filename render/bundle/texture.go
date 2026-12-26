@@ -134,6 +134,7 @@ func (r *Renderer) evictTextureCacheEntries(key string) {
 	r.dropSpriteImage(key)
 	r.dropLayerMaps(key)
 	r.imageProbes.forget(key)
+	r.oceanImage, r.oceanImageTex = "", nil
 	for _, k := range []string{key, materialTextureCacheKey(key, true)} {
 		if old := r.textureCache[k]; old != nil && old.tex != nil {
 			old.tex.Destroy()

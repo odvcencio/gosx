@@ -293,7 +293,7 @@ type occlusionLayer struct {
 
 // prepareOcclusion builds the effect and writes its numbers. drawn is the matrix of
 // the main pass.
-func (r *Renderer) prepareOcclusion(b engine.RenderBundle, effects []nativePostFXEffect, drawn mat4, depthView gpu.TextureView, width, height int) error {
+func (r *Renderer) prepareOcclusion(b *engine.RenderBundle, effects []nativePostFXEffect, drawn mat4, depthView gpu.TextureView, width, height int) error {
 	index := nativeEffectIndex(effects, nativePostFXOcclusion)
 	r.occlusionActive = index >= 0
 	if index < 0 {
@@ -322,7 +322,7 @@ func (r *Renderer) prepareOcclusion(b engine.RenderBundle, effects []nativePostF
 	return nil
 }
 
-func (r *Renderer) occlusionUniforms(b engine.RenderBundle, effect engine.RenderPostEffect, drawn mat4) (out [occlusionUniformSize]byte) {
+func (r *Renderer) occlusionUniforms(b *engine.RenderBundle, effect engine.RenderPostEffect, drawn mat4) (out [occlusionUniformSize]byte) {
 	var values [occlusionUniformSize / 4]float32
 	inverseView := screenMatrices(values[:48], b.Camera, drawn)
 	before, history := drawn, float32(0)

@@ -263,7 +263,7 @@ func effectsBeforeTemporal(all []engine.RenderPostEffect, native []nativePostFXE
 
 // prepareReflections builds the effect and writes its numbers. drawn is the matrix
 // of the main pass.
-func (r *Renderer) prepareReflections(b engine.RenderBundle, effects []nativePostFXEffect, drawn mat4, depthView gpu.TextureView, width, height int) error {
+func (r *Renderer) prepareReflections(b *engine.RenderBundle, effects []nativePostFXEffect, drawn mat4, depthView gpu.TextureView, width, height int) error {
 	index := nativeEffectIndex(effects, nativePostFXReflections)
 	if index < 0 {
 		if r.reflectionUniform != nil {

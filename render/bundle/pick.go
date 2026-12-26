@@ -131,7 +131,7 @@ func (r *Renderer) completePick(req *pickRequest, result PickResult, err error) 
 // allocates a staging buffer and records a 1×1 texture→buffer copy from
 // the id buffer at the pick coordinates. Called between the main pass and
 // the present pass so the id buffer has just been written.
-func (r *Renderer) recordPickCopy(enc gpu.CommandEncoder, b engine.RenderBundle, surfaceWidth, surfaceHeight int) {
+func (r *Renderer) recordPickCopy(enc gpu.CommandEncoder, b *engine.RenderBundle, surfaceWidth, surfaceHeight int) {
 	r.pickMu.Lock()
 	req := r.pendingPick
 	if req == nil || req.inFlight || req.submitted {
@@ -370,7 +370,7 @@ func renderObjectPickable(object engine.RenderObject) bool {
 // It writes into Renderer-owned slices that grow one way, so a steady-state
 // frame allocates nothing. It deliberately builds no per-instance results —
 // pickTargetsForRequest does that, and only when a pick is queued.
-func (r *Renderer) updatePickSpans(b engine.RenderBundle) {
+func (r *Renderer) updatePickSpans(b *engine.RenderBundle) {
 	r.pickSpans = r.pickSpans[:0]
 	r.pickBases = resetUint32s(r.pickBases, len(b.InstancedMeshes))
 	r.objectPickBases = resetUint32s(r.objectPickBases, len(b.Objects))
@@ -440,7 +440,7 @@ func resetUint32s(dst []uint32, n int) []uint32 {
 // to collect geometry for the instances the ray crosses. Only crossed instances
 // enter the hits map, so the map stays small no matter how many instances the
 // scene draws.
-func (r *Renderer) pickTargetsForRequest(b engine.RenderBundle, x, y, width, height int) *pickTargets {
+func (r *Renderer) pickTargetsForRequest(b *engine.RenderBundle, x, y, width, height int) *pickTargets {
 	targets := &pickTargets{ray: pickRayForCamera(b.Camera, x, y, width, height)}
 	if len(r.pickSpans) > 0 {
 		targets.spans = append(make([]pickSpan, 0, len(r.pickSpans)), r.pickSpans...)
@@ -493,7 +493,7 @@ type primitiveHit struct {
 // Each instance first gets a bounding-sphere test that respects the scale baked
 // into its transform. That rejects most instances with 4 multiplies instead of
 // a full triangle walk.
-func collectPickHits(targets *pickTargets, b engine.RenderBundle, bases, objectBases, surfaceBases []uint32) {
+func collectPickHits(targets *pickTargets, b *engine.RenderBundle, bases, objectBases, surfaceBases []uint32) {
 	ray := targets.ray
 	addHit := func(span pickSpan, id uint32, hit primitiveHit) {
 		out := span.result(id)

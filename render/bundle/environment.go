@@ -29,8 +29,19 @@ type environmentTextures struct {
 	probes *imageProbes
 }
 
+// emptyWorld is never written.
+var emptyWorld engine.RenderWorld
+
+// worldOf returns an empty world for nil, so that a reader needs no check of its own.
+func worldOf(world *engine.RenderWorld) *engine.RenderWorld {
+	if world == nil {
+		return &emptyWorld
+	}
+	return world
+}
+
 func (r *Renderer) ensureEnvironmentBindGroups(env engine.RenderEnvironment) error {
-	textures, err := r.environment(env, nil)
+	textures, err := r.environment(env)
 	if err != nil {
 		return err
 	}
@@ -76,18 +87,19 @@ func (r *Renderer) fallbackEnvironment() (environmentTextures, error) {
 }
 
 // environment finds or loads the light of the whole scene and of its probes.
-func (r *Renderer) environment(env engine.RenderEnvironment, probes []engine.RenderEnvironmentProbe) (environmentTextures, error) {
+func (r *Renderer) environment(env engine.RenderEnvironment) (environmentTextures, error) {
 	textures, err := r.sceneEnvironment(env)
 	if err != nil {
 		return textures, err
 	}
-	return r.addProbes(textures, env, probes), nil
+	return r.addProbes(textures, worldOf(env.World)), nil
 }
 
 // sceneEnvironment prefers baked light to an environment map, as the browser does.
 func (r *Renderer) sceneEnvironment(env engine.RenderEnvironment) (environmentTextures, error) {
-	if first := cmp.Or(env.IBL.Radiance, env.IBL.Irradiance, env.IBL.BRDFLUT); first != "" {
-		if textures, ok := r.bakedEnvironment(env.IBL); ok {
+	baked := &worldOf(env.World).IBL
+	if first := cmp.Or(baked.Radiance, baked.Irradiance, baked.BRDFLUT); first != "" {
+		if textures, ok := r.bakedEnvironment(*baked); ok {
 			return textures, nil
 		}
 		r.notePlaceholder(first, "the native renderer could not read the baked image light, so it uses the environment map or the ambient colors; it needs a radiance cube, an irradiance cube and a BRDF table, as KTX2 files")

@@ -14,7 +14,7 @@ import (
 func lightEnvironment(env scene.EnvironmentIR, hasLights bool) engine.RenderEnvironment {
 	out := renderEnvironment(env)
 	out.NoDefaultLight = true
-	if hasLights || setsLight(env) || env.LightModel != "" || env.AutoExposure != nil || out.Sky != nil && out.Sky.Mode == "physical" {
+	if hasLights || setsLight(env) || env.LightModel != "" || env.AutoExposure != nil || physicalSky(out.World) {
 		return out
 	}
 	// The browser states these colors in sRGB for its physical light model:
@@ -23,6 +23,10 @@ func lightEnvironment(env scene.EnvironmentIR, hasLights bool) engine.RenderEnvi
 	out.SkyColor, out.SkyIntensity = "#dae9ff", 1.15
 	out.GroundColor, out.GroundIntensity = "#ffb583", 0.2
 	return out
+}
+
+func physicalSky(world *engine.RenderWorld) bool {
+	return world != nil && world.Sky != nil && world.Sky.Mode == "physical"
 }
 
 func setsLight(env scene.EnvironmentIR) bool {
@@ -36,8 +40,8 @@ func setsLight(env scene.EnvironmentIR) bool {
 // The browser draws them black too, but says nothing about it.
 func unlitDiagnostic(frame *engine.RenderBundle) (engine.RenderDiagnostic, bool) {
 	env := &frame.Environment
-	if len(frame.Lights) > 0 || len(frame.EnvironmentProbes) > 0 || env.AmbientIntensity != 0 || env.SkyIntensity != 0 || env.GroundIntensity != 0 ||
-		env.EnvMap != "" || env.IBL != (engine.RenderIBL{}) || env.Sky != nil && env.Sky.Mode == "physical" {
+	if len(frame.Lights) > 0 || env.AmbientIntensity != 0 || env.SkyIntensity != 0 || env.GroundIntensity != 0 ||
+		env.EnvMap != "" || env.World != nil && (len(env.World.Probes) > 0 || env.World.IBL != (engine.RenderIBL{})) || physicalSky(env.World) {
 		return engine.RenderDiagnostic{}, false
 	}
 	for _, mesh := range frame.InstancedMeshes {

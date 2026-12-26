@@ -553,7 +553,7 @@ func destroyParticleResources(p *particleResources) {
 // integrating state from time t-dt to t. Must be recorded before the main
 // render pass since writeBuffer for the uniforms has to happen outside an
 // open render pass encoder.
-func (r *Renderer) recordParticleUpdates(enc gpu.CommandEncoder, b engine.RenderBundle, dt, tSeconds float64, viewProj mat4, cameraPos [4]float32) error {
+func (r *Renderer) recordParticleUpdates(enc gpu.CommandEncoder, b *engine.RenderBundle, dt, tSeconds float64, viewProj mat4, cameraPos [4]float32) error {
 	if len(b.ComputeParticles) == 0 {
 		return nil
 	}
@@ -752,7 +752,7 @@ func (r *Renderer) ensureParticleRenderOverride(cp engine.RenderComputeParticles
 // drawParticles is invoked inside the main render pass after lit instanced
 // meshes — particles benefit from additive blending and depth-test-only
 // (not write) so they composite over opaque geometry.
-func (r *Renderer) drawParticles(pass gpu.RenderPassEncoder, b engine.RenderBundle) {
+func (r *Renderer) drawParticles(pass gpu.RenderPassEncoder, b *engine.RenderBundle) {
 	if len(b.ComputeParticles) == 0 {
 		return
 	}

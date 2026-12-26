@@ -83,14 +83,14 @@ func (r *Renderer) sceneFeatures(b *engine.RenderBundle, shadowLight int) litFea
 			features |= litLocalShadows
 		}
 	}
-	env := &b.Environment
-	if env.EnvMap+env.IBL.Radiance+env.IBL.Irradiance+env.IBL.BRDFLUT != "" {
+	world := worldOf(b.Environment.World)
+	if b.Environment.EnvMap+world.IBL.Radiance+world.IBL.Irradiance+world.IBL.BRDFLUT != "" {
 		features |= litImageLight
 	}
-	if env.ClusteredLighting {
+	if world.ClusteredLighting {
 		features |= litClusters
 	}
-	if len(b.EnvironmentProbes) > 0 {
+	if len(world.Probes) > 0 {
 		features |= litProbes
 	}
 	r.materialFPs.reset(len(b.Materials))
@@ -105,12 +105,19 @@ func (r *Renderer) sceneFeatures(b *engine.RenderBundle, shadowLight int) litFea
 type litRecipe struct {
 	desc    gpu.RenderPipelineDesc
 	skinned bool
+	terrain bool
 }
 
-func (recipe *litRecipe) source(features litFeatures) string {
+func (recipe *litRecipe) source(features litFeatures) (string, error) {
 	source := litWGSL
 	if recipe.skinned {
 		source = skinnedLitWGSL()
+	}
+	if recipe.terrain {
+		var err error
+		if source, err = terrainLitSource(); err != nil {
+			return "", err
+		}
 	}
 	switch recipe.desc.Fragment.EntryPoint {
 	case "fs_main":
@@ -119,13 +126,17 @@ func (recipe *litRecipe) source(features litFeatures) string {
 	default:
 		features &= litRelief // moves the texture that bends the normal
 	}
-	return litSource(source, features)
+	return litSource(source, features), nil
 }
 
 // build may run beside a frame, so it touches nothing of the renderer.
 func (recipe *litRecipe) build(device gpu.Device, features litFeatures) (gpu.RenderPipeline, error) {
 	desc := recipe.desc
-	shader, err := device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: recipe.source(features), Label: desc.Label})
+	source, err := recipe.source(features)
+	if err != nil {
+		return nil, err
+	}
+	shader, err := device.CreateShaderModule(gpu.ShaderDesc{SourceWGSL: source, Label: desc.Label})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", desc.Label, err)
 	}
@@ -278,10 +289,14 @@ func (r *Renderer) litVariantReady(v *litVariant, name string, edit func(*gpu.Re
 		return true
 	}
 	recipes := r.litVariantRecipes(name, edit)
-	if slices.ContainsFunc(r.lit.ready, func(have litResult) bool { return have.label == recipes[1].desc.Label }) {
-		return true
-	}
-	return !r.startLitWork(r.lit.features, recipes[:], nil)
+	return r.litRecipesReady(recipes[:])
+}
+
+// litRecipesReady is litVariantReady for pipelines that do not exist yet.
+func (r *Renderer) litRecipesReady(recipes []litRecipe) bool {
+	last := recipes[len(recipes)-1].desc.Label
+	return r.lit.waits || slices.ContainsFunc(r.lit.ready, func(have litResult) bool { return have.label == last }) ||
+		!r.startLitWork(r.lit.features, recipes, nil)
 }
 
 func (r *Renderer) ensureLitPipelines() error {
@@ -315,6 +330,9 @@ func (r *Renderer) dropLitPipelines() {
 	r.lit.ready = nil
 	for _, v := range r.litVariants() {
 		v.destroy()
+	}
+	for _, p := range r.terrain.passes() {
+		p.destroy()
 	}
 	for _, group := range [...]*gpu.BindGroup{&r.litBindGrp, &r.skinnedLitBindGrp} {
 		if *group != nil {

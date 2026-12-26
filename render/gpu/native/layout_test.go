@@ -237,7 +237,7 @@ func TestMetalAndDirect3DAcceptEveryBundlePipeline(t *testing.T) {
 		mesh.ID, mesh.DepthWrite = mesh.ID+"-depth", new(true)
 		frame.InstancedMeshes = append(frame.InstancedMeshes, mesh)
 	}
-	frame.Environment.ClusteredLighting = true
+	frame.Environment.World.ClusteredLighting = true
 	for range 16 { // enough lights for clusters
 		frame.Lights = append(frame.Lights, engine.RenderLight{Kind: "point", Color: "#ffffff", Intensity: 1, Range: 1})
 	}

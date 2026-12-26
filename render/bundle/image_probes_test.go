@@ -32,9 +32,8 @@ func newProbeRig(t *testing.T, material engine.RenderMaterial, probes ...engine.
 	material.Kind = "standard"
 	return &probeRig{Renderer: r, device: device, bundle: engine.RenderBundle{
 		Background: "#000000", Materials: []engine.RenderMaterial{material},
-		Environment:       engine.RenderEnvironment{ToneMapping: "linear", NoDefaultLight: true},
-		EnvironmentProbes: probes,
-		Camera:            engine.RenderCamera{Mode: "orthographic", Z: 5, Left: -1, Right: 1, Bottom: -1, Top: 1, Near: 0.1, Far: 10},
+		Environment: engine.RenderEnvironment{ToneMapping: "linear", NoDefaultLight: true, World: &engine.RenderWorld{Probes: probes}},
+		Camera:      engine.RenderCamera{Mode: "orthographic", Z: 5, Left: -1, Right: 1, Bottom: -1, Top: 1, Near: 0.1, Far: 10},
 		// This light shines on the back. Without any light the renderer adds one.
 		Lights:          []engine.RenderLight{{Kind: "directional", DirectionZ: 1, Intensity: 1}},
 		InstancedMeshes: []engine.RenderInstancedMesh{{ID: "wall", Kind: "cube", Size: 1, InstanceCount: 1, Transforms: scaledTransform(3, 0, 0, -1)}},
@@ -80,14 +79,17 @@ func TestProbesReplaceTheLightInsideTheirBoxes(t *testing.T) {
 	for name, env := range map[string]engine.RenderEnvironment{
 		"no light":       {},
 		"ambient colors": {AmbientColor: "#0000ff", AmbientIntensity: 1},
-		"baked light":    {IBL: evenLight(t, blue)},
+		"baked light":    {World: &engine.RenderWorld{IBL: evenLight(t, blue)}},
 		"panorama":       {EnvMap: flatHDR(0, 0, 128, 129)},
 	} {
 		env.ToneMapping, env.NoDefaultLight = "linear", true
 		rig := newProbeRig(t, white)
 		rig.bundle.Environment = env
 		before := rig.at(t, 0.5)
-		rig.bundle.EnvironmentProbes = []engine.RenderEnvironmentProbe{probeBetween("left", -4, 0, evenLight(t, red))}
+		if rig.bundle.Environment.World == nil {
+			rig.bundle.Environment.World = &engine.RenderWorld{}
+		}
+		rig.bundle.Environment.World.Probes = []engine.RenderEnvironmentProbe{probeBetween("left", -4, 0, evenLight(t, red))}
 		if got := rig.at(t, -0.5); !colorsNear(got, [3]uint8{255, 0, 0}, 3) {
 			t.Errorf("%s: inside the box the wall is %v, want red", name, got)
 		}
@@ -118,8 +120,8 @@ func TestProbeFadesInFromItsEdge(t *testing.T) {
 	if got, want := rig.at(t, 0), linearToSRGBByte(0.5); !colorsNear(got, [3]uint8{want, 0, 0}, 5) {
 		t.Errorf("half of the way in, the wall is %v, want %d", got, want)
 	}
-	rig.bundle.EnvironmentProbes[0].Intensity = 0.25
-	rig.bundle.EnvironmentProbes[0].BlendDistance = 0.01
+	rig.bundle.Environment.World.Probes[0].Intensity = 0.25
+	rig.bundle.Environment.World.Probes[0].BlendDistance = 0.01
 	if got, want := rig.at(t, 0), linearToSRGBByte(0.25); !colorsNear(got, [3]uint8{want, 0, 0}, 3) {
 		t.Errorf("with a quarter of the intensity the wall is %v, want %d", got, want)
 	}
@@ -155,7 +157,7 @@ func TestProbeReflectionsFollowTheWalls(t *testing.T) {
 		probe := probeBetween("room", -4, 4, light)
 		rig := newProbeRig(t, material, probe)
 		for _, captured := range []float64{0, -1, 1} {
-			rig.bundle.EnvironmentProbes[0].Position[0] = captured
+			rig.bundle.Environment.World.Probes[0].Position[0] = captured
 			for _, x := range []float64{-0.9, -0.4, 0.4, 0.9} {
 				if got := rig.at(t, x); (got[0] > got[1]) != (hit(x) > captured) {
 					t.Errorf("clearcoat %g, captured at %g: %g reflects %v", material.Clearcoat, captured, x, got)
@@ -163,8 +165,8 @@ func TestProbeReflectionsFollowTheWalls(t *testing.T) {
 			}
 		}
 		// Outside of the walls only the direction of the ray counts.
-		rig.bundle.EnvironmentProbes[0].Position = [3]float64{3, 0, -2}
-		rig.bundle.EnvironmentProbes[0].Projection = &engine.RenderBox{Min: [3]float64{-4, -4, -4}, Max: [3]float64{4, 4, 0}}
+		rig.bundle.Environment.World.Probes[0].Position = [3]float64{3, 0, -2}
+		rig.bundle.Environment.World.Probes[0].Projection = &engine.RenderBox{Min: [3]float64{-4, -4, -4}, Max: [3]float64{4, 4, 0}}
 		if left, right := rig.at(t, -0.9), rig.at(t, 0.9); left[0] > left[1] || right[0] < right[1] {
 			t.Errorf("clearcoat %g: outside of the room the reflections are %v and %v", material.Clearcoat, left, right)
 		}
@@ -199,7 +201,7 @@ func TestUnusableProbesAreReported(t *testing.T) {
 		bad := probeBetween("bad", 0, 4, evenLight(t, green))
 		change(&bad)
 		rig := newProbeRig(t, white, probeBetween("good", -4, 0, good), bad)
-		rig.bundle.Environment = engine.RenderEnvironment{AmbientColor: "#0000ff", AmbientIntensity: 1, ToneMapping: "linear", NoDefaultLight: true}
+		rig.bundle.Environment = engine.RenderEnvironment{AmbientColor: "#0000ff", AmbientIntensity: 1, ToneMapping: "linear", NoDefaultLight: true, World: rig.bundle.Environment.World}
 		if got := rig.at(t, -0.5); !colorsNear(got, [3]uint8{255, 0, 0}, 3) {
 			t.Errorf("%s: the other probe gives %v", name, got)
 		}
@@ -222,15 +224,15 @@ func TestProbeCubesStayUntilTheFilesChange(t *testing.T) {
 	rig := newProbeRig(t, white, probe)
 	rig.draw(t)
 	kept := rig.imageProbes.radiance
-	rig.bundle.EnvironmentProbes[0].Position[1] = 0.5
+	rig.bundle.Environment.World.Probes[0].Position[1] = 0.5
 	if rig.draw(t); rig.imageProbes.radiance != kept {
 		t.Error("a probe that moves is loaded again")
 	}
-	rig.bundle.EnvironmentProbes[0].IBL = evenLight(t, green)
+	rig.bundle.Environment.World.Probes[0].IBL = evenLight(t, green)
 	if got := rig.at(t, 0); !colorsNear(got, [3]uint8{0, 255, 0}, 3) {
 		t.Errorf("with other files the wall is %v, want green", got)
 	}
-	rig.bundle.EnvironmentProbes = nil
+	rig.bundle.Environment.World.Probes = nil
 	if rig.draw(t); rig.imageProbes.radiance != nil {
 		t.Error("a scene without probes keeps their cubes")
 	}
@@ -270,7 +272,7 @@ func TestProbeNoteGoesAway(t *testing.T) {
 	if rig.draw(t); len(rig.Stats().Unsupported) != 1 {
 		t.Fatalf("a broken probe has the notes %+v", rig.Stats().Unsupported)
 	}
-	rig.bundle.EnvironmentProbes[0].BlendDistance = 0.01
+	rig.bundle.Environment.World.Probes[0].BlendDistance = 0.01
 	if rig.draw(t); len(rig.Stats().Unsupported) != 0 {
 		t.Errorf("a repaired probe has the notes %+v", rig.Stats().Unsupported)
 	}
@@ -297,10 +299,10 @@ func TestSkinnedMeshesUseTheirPose(t *testing.T) {
 		dark.Color = "#000000"
 		rig.bundle.Materials = []engine.RenderMaterial{skin, dark}
 		if spreads {
-			rig.bundle.Environment.Subsurface = &engine.RenderSubsurface{ScatterRadius: 12}
+			rig.bundle.Environment.World.Subsurface = &engine.RenderSubsurface{ScatterRadius: 12}
 		}
 		if probes {
-			rig.bundle.EnvironmentProbes = []engine.RenderEnvironmentProbe{probeBetween("room", -0.2, 4, evenLight(t, green))}
+			rig.bundle.Environment.World.Probes = []engine.RenderEnvironmentProbe{probeBetween("room", -0.2, 4, evenLight(t, green))}
 		}
 		palette, err := rig.CreateBonePalette(1)
 		if err != nil {

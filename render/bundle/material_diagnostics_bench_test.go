@@ -29,11 +29,11 @@ func BenchmarkMaterialDiagnostics(b *testing.B) {
 			bundle := diagnosticScaleBundle(count)
 			var cache materialDiagnosticsCache
 			var stats frameStatsRecorder
-			stats.setMaterialFallbacks(cache.update(bundle))
+			stats.setMaterialFallbacks(cache.update(&bundle))
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				stats.setMaterialFallbacks(cache.update(bundle))
+				stats.setMaterialFallbacks(cache.update(&bundle))
 			}
 		})
 		b.Run(fmt.Sprintf("materials=%d/one-shot", count), func(b *testing.B) {

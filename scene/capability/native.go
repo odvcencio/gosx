@@ -41,14 +41,14 @@ var Native = map[Feature]NativeNote{
 	FeatureLineDashed:                {NativeSupported, ""},
 	FeatureManyLights:                {NativeSupported, ""},
 	FeatureMipStreaming:              {NativeUnsupported, "surface textures of custom materials are not loaded"},
-	FeatureOcean:                     {NativeUnsupported, "no ocean surface is drawn"},
+	FeatureOcean:                     {NativePartial, "spectral waves, mirrored objects, masks and wakes are not drawn"},
 	FeaturePathTracing:               {NativeUnsupported, "the scene is always rasterized"},
 	FeatureRectAreaLight:             {NativeSupported, ""},
 	FeatureRectAreaSpecular:          {NativeSupported, ""},
 	FeatureSkinning:                  {NativeSupported, ""},
 	FeatureSkyEnvironment:            {NativeSupported, ""},
 	FeatureSkyGradient:               {NativeSupported, ""},
-	FeatureSkyPhysical:               {NativePartial, "clouds and neural image light are not drawn"},
+	FeatureSkyPhysical:               {NativePartial, "neural image light is not drawn"},
 	FeatureTemporalUpscale:           {NativeUnsupported, "temporal anti-aliasing runs, but at full resolution"},
 	FeatureTransmission:              {NativeSupported, ""},
 	FeatureVirtualShadowMaps:         {NativeUnsupported, "one ordinary shadow map is drawn instead"},
@@ -70,7 +70,6 @@ var NativeGaps = map[string]string{
 	"ribbons":                      "there is no ribbon pipeline",
 	"splats":                       "there is no Gaussian splat pipeline",
 	"HTML surfaces":                "the renderer draws no page elements over the scene",
-	"terrain":                      "no terrain mesh is built",
 }
 
 func nativeGapNames() []string {

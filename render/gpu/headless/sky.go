@@ -7,6 +7,9 @@ import (
 	"m31labs.dev/gosx/internal/skymodel"
 )
 
+// skyBlock is the uniform of skyWGSL.
+type skyBlock [19][4]float32
+
 // drawSky is the CPU copy of skyWGSL in render/bundle/sky.go.
 func (r *RenderPassEncoder) drawSky() {
 	target, ok := r.colorRasterTarget()
@@ -14,7 +17,7 @@ func (r *RenderPassEncoder) drawSky() {
 	if !ok || group == nil {
 		return
 	}
-	var sky [14][4]float32
+	var sky skyBlock
 	var image, cube textureBinding
 	for _, entry := range group.desc.Entries {
 		switch entry.Binding {
@@ -34,7 +37,9 @@ func (r *RenderPassEncoder) drawSky() {
 	}
 	right, up, forward, top, horizon, bottom := sky[0], sky[1], sky[2], sky[3], sky[4], sky[5]
 	turn := sceneLighting{panorama: image, envParams: [4]float32{0, forward[3]}}
-	physical := physicalSky(sky)
+	physical := physicalSky(&sky)
+	clouds := cloudsOf(&sky, physical)
+	heightAt := func(y int) float32 { return 1 - float32((float32(y)+0.5)*2)/float32(target.height) }
 	rayAt := func(x int, ndcY float32) [3]float32 {
 		ndcX := float32((float32(x)+0.5)*2)/float32(target.width) - 1
 		var ray [3]float32
@@ -45,7 +50,7 @@ func (r *RenderPassEncoder) drawSky() {
 	}
 	night := sky[12][0] > 0 || sky[12][3] > 0 || sky[13][2] > 0
 	for y := range target.height {
-		ndcY := 1 - float32((float32(y)+0.5)*2)/float32(target.height)
+		ndcY := heightAt(y)
 		for x := range target.width {
 			ray := rayAt(x, ndcY)
 			color := [4]float32{horizon[0], horizon[1], horizon[2], 1}
@@ -85,13 +90,22 @@ func (r *RenderPassEncoder) drawSky() {
 					color[i] = encodeSRGBChannel(color[i])
 				}
 			}
+			if clouds.coverage > 0 {
+				light, alpha := clouds.color(ray, rayAt(x^1, ndcY), rayAt(x, heightAt(y^1)))
+				for i, v := range light {
+					if sky[6][0] > 0.5 && alpha > 0 {
+						v = float64(float64(encodeSRGBChannel(float32(v/alpha))) * alpha)
+					}
+					color[i] = min(float32(v)+float32(color[i]*float32(1-alpha)), maxLight)
+				}
+			}
 			writeRasterColor(target, x, y, color)
 		}
 	}
 }
 
 // physicalSky reads the terms that putPhysicalSky in render/bundle wrote.
-func physicalSky(sky [14][4]float32) skymodel.Terms {
+func physicalSky(sky *skyBlock) skymodel.Terms {
 	betaR, betaM, sun, extra := sky[7], sky[8], sky[9], sky[10]
 	terms := skymodel.Terms{SunE: float64(betaR[3]), SunFade: float64(betaM[3]), DiskCos: float64(sun[3]),
 		G: float64(extra[0]), TintStrength: float64(extra[2]), Darken: float64(extra[3])}

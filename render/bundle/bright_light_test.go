@@ -19,7 +19,7 @@ func TestVeryBrightPassesStayFinite(t *testing.T) {
 	rays := sunBehindBar(engine.RenderPostEffect{Kind: "godrays"}, bloom)
 	rays.Lights[0].Color, rays.Lights[0].Intensity = "#ffffff", 1e7
 	for name, b := range map[string]engine.RenderBundle{
-		"sky":      {Environment: engine.RenderEnvironment{EnvMap: flatHDR(255, 255, 255, 143), Sky: &engine.RenderSky{Mode: "environment", Intensity: 100}}, PostEffects: []engine.RenderPostEffect{bloom}},
+		"sky":      {Environment: engine.RenderEnvironment{EnvMap: flatHDR(255, 255, 255, 143), World: &engine.RenderWorld{Sky: &engine.RenderSky{Mode: "environment", Intensity: 100}}}, PostEffects: []engine.RenderPostEffect{bloom}},
 		"decal":    decal,
 		"god rays": rays,
 	} {

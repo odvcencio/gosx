@@ -396,6 +396,8 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					base = renderProbe(t, ir)
 				}
 				switch name {
+				case "Terrain":
+					field.Set(reflect.ValueOf((&scene.Terrain{Heightmap: &scene.Heightmap{Columns: 2, Rows: 2, Data: []uint16{0, 0, 0, 0}}, Width: 8}).SceneIR()))
 				case "Overlay":
 					value.FieldByName(name).SetString("always")
 				case "OverlayOrder":

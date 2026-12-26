@@ -85,7 +85,7 @@ func endsOnScreen(effect *engine.RenderPostEffect) bool {
 
 // planTone finds the place of the tone curve. forced is set when a pass outside
 // the list of effects needs light.
-func planTone(b engine.RenderBundle, forced bool) tonePlan {
+func planTone(b *engine.RenderBundle, forced bool) tonePlan {
 	effects := b.PostEffects
 	plan := tonePlan{at: -1}
 	runs, shader := false, false
@@ -133,8 +133,8 @@ func planTone(b engine.RenderBundle, forced bool) tonePlan {
 // effectsNeedLight is the browser's rule for a scene that lists no tone curve.
 // Before a background near white the light would be so bright that the edges before
 // it lose their antialiasing.
-func effectsNeedLight(b engine.RenderBundle, effects []engine.RenderPostEffect) bool {
-	if len(b.InstancedMeshes) == 0 && len(b.Objects) == 0 && len(b.MeshObjects) == 0 && b.Environment.Sky == nil {
+func effectsNeedLight(b *engine.RenderBundle, effects []engine.RenderPostEffect) bool {
+	if len(b.InstancedMeshes) == 0 && len(b.Objects) == 0 && len(b.MeshObjects) == 0 && worldOf(b.Environment.World).Sky == nil {
 		return false
 	}
 	onLight := false
@@ -147,7 +147,7 @@ func effectsNeedLight(b engine.RenderBundle, effects []engine.RenderPostEffect) 
 		}
 	}
 	background := parseBackground(b.Background)
-	return onLight && (b.Environment.Sky != nil || max(background.R, background.G, background.B) < 0.9)
+	return onLight && (worldOf(b.Environment.World).Sky != nil || max(background.R, background.G, background.B) < 0.9)
 }
 
 // withToneCurve puts the pass of the tone curve in its place among the effects, and
@@ -192,7 +192,7 @@ func lightOfScreenColor(value float64, cfg toneMapConfig) float64 {
 }
 
 // backgroundColor is what the main pass clears to.
-func (r *Renderer) backgroundColor(b engine.RenderBundle, plan tonePlan, display [4]float32) gpu.Color {
+func (r *Renderer) backgroundColor(b *engine.RenderBundle, plan tonePlan, display [4]float32) gpu.Color {
 	background := parseBackground(b.Background)
 	cfg := resolveToneMapConfig(b)
 	for _, channel := range [...]*float64{&background.R, &background.G, &background.B} {
