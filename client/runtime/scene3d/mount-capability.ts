@@ -343,15 +343,15 @@
     return Math.max(0, sceneNumber(props?.deferPostFXDelayMS ?? props?.postFXDelayMS, 0));
   }
 
-  async function sceneYieldForPosterPaint(mount: any, props: any, capability: any) {
-    if (!sceneMountWantsWebGLFirst(props, capability)) return;
+  async function sceneYieldForPosterPaint(mount: any, props: any) {
+    if (!(sceneForcesWebGL(props) || sceneRequiresWebGL(props) || !scenePrefersWebGPU(props) || !(typeof sceneWebGPUAvailable === "function" && sceneWebGPUAvailable()))) return;
     if (!(mount.getAttribute?.("data-gosx-scene3d-poster") || mount.closest?.("[data-gosx-scene3d-poster-stage]"))) return;
     if ((typeof document !== "undefined" && document.visibilityState === "hidden") || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return;
     await new Promise<void>((resolve) => {
       let done = false;
       const finish = () => { if (done) return; done = true; clearTimeout(guard); resolve(); };
-      const guard = setTimeout(finish, 80);
-      window.requestAnimationFrame(() => { setTimeout(finish, 0); });
+      const guard = setTimeout(finish, 1000);
+      window.requestAnimationFrame(() => { window.requestAnimationFrame(finish); });
     });
   }
 

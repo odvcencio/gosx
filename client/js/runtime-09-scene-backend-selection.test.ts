@@ -2443,29 +2443,64 @@ test("Scene3D WebGL-first mount inside a poster stage yields for a paint frame b
     return { mount, env, raf, timers };
   };
 
-  // 1. Poster stage: waits for requestAnimationFrame -> setTimeout(0) before WebGL init.
+  // 1. Poster stage: waits for double requestAnimationFrame BEFORE capability probe and WebGL init.
   const poster = createMountEnv(true);
   await flushAsyncWork();
+  assert.equal(poster.env.context.__gosx?.scene3dWebGLProbe, undefined, "poster-stage WebGL mount must yield before sceneProbeWebGLRenderer");
   assert.equal(poster.env.context.__webglCreates || 0, 0, "poster-stage WebGL mount must yield before WebGL init");
-  assert.ok(poster.raf.count() >= 1, "poster-stage WebGL mount must schedule requestAnimationFrame before init");
+  assert.ok(poster.raf.count() >= 1, "poster-stage WebGL mount must schedule first requestAnimationFrame");
   poster.raf.flush();
-  poster.timers.runDelay(0);
   await flushAsyncWork();
-  assert.equal(poster.env.context.__webglCreates, 1, "poster-stage WebGL mount must initialize after paint yield");
+  assert.equal(poster.env.context.__gosx?.scene3dWebGLProbe, undefined, "poster-stage WebGL mount must wait for second rAF before sceneProbeWebGLRenderer");
+  assert.equal(poster.env.context.__webglCreates || 0, 0, "poster-stage WebGL mount must wait for second rAF before WebGL init");
+  assert.ok(poster.raf.count() >= 1, "poster-stage WebGL mount must schedule second requestAnimationFrame");
+  poster.raf.flush();
+  await flushAsyncWork();
+  assert.ok(poster.env.context.__gosx?.scene3dWebGLProbe, "poster-stage WebGL mount must probe WebGL after double-rAF paint yield");
+  assert.equal(poster.env.context.__webglCreates, 1, "poster-stage WebGL mount must initialize after double-rAF paint yield");
 
-  // 2. Bare mount without poster stage: initializes immediately without waiting on rAF.
+  // 2. Bare mount without poster stage: probes and initializes immediately without waiting on rAF.
   const bare = createMountEnv(false);
   await flushAsyncWork();
+  assert.ok(bare.env.context.__gosx?.scene3dWebGLProbe, "bare WebGL mount must probe immediately without waiting on rAF");
   assert.equal(bare.env.context.__webglCreates, 1, "bare WebGL mount must not wait on requestAnimationFrame before init");
 
-  // 3. Superseded before paint frame settles: WebGL init is skipped.
-  const superseded = createMountEnv(true);
+  // 3. Superseded before second rAF settles: probe and WebGL init are both skipped.
+  const stage3 = new FakeElement("div", null);
+  stage3.setAttribute("data-gosx-scene3d-poster-stage", "true");
+  const mount3 = new FakeElement("div", null);
+  mount3.id = "scene-webgl-superseded";
+  stage3.appendChild(mount3);
+  const env3 = createContext({
+    elements: [stage3],
+    enableWebGL2: true,
+    fetchRoutes: {
+      "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource },
+      "/gosx/bootstrap-feature-scene3d-webgl.js": {
+        text: `window.__webglCreates = 0; ${bootstrapFeatureScene3DWebGLSource}`,
+      },
+    },
+    manifest: undefined,
+  });
+  const raf3 = installManualRAF(env3.context);
+  installManualTimers(env3.context);
+  runScript(bootstrapRuntimeSource, env3.context, "bootstrap-runtime.js");
+  runScript(bootstrapFeatureScene3DSource, env3.context, "bootstrap-feature-scene3d.js");
+  let current = true;
+  const supersededPromise = env3.context.__gosx_engine_factories.GoSXScene3D({
+    mount: mount3,
+    props: { forceWebGL: true },
+    isCurrent: () => current,
+  });
   await flushAsyncWork();
-  assert.equal(superseded.env.context.__webglCreates || 0, 0);
-  assert.ok(superseded.raf.count() >= 1);
-  superseded.mount.__gosxScene3DOwner = {};
-  superseded.raf.flush();
-  superseded.timers.runDelay(0);
+  assert.equal(env3.context.__gosx?.scene3dWebGLProbe, undefined);
+  assert.ok(raf3.count() >= 1);
+  current = false;
+  raf3.flush();
   await flushAsyncWork();
-  assert.equal(superseded.env.context.__webglCreates || 0, 0, "superseded mount must skip WebGL init after paint yield");
+  raf3.flush();
+  await flushAsyncWork();
+  await supersededPromise;
+  assert.equal(env3.context.__gosx?.scene3dWebGLProbe, undefined, "superseded mount must skip sceneProbeWebGLRenderer");
+  assert.equal(env3.context.__webglCreates || 0, 0, "superseded mount must skip WebGL init after paint yield");
 });
