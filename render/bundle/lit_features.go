@@ -83,14 +83,14 @@ func (r *Renderer) sceneFeatures(b *engine.RenderBundle, shadowLight int) litFea
 			features |= litLocalShadows
 		}
 	}
-	env := &b.Environment
-	if env.EnvMap+env.IBL.Radiance+env.IBL.Irradiance+env.IBL.BRDFLUT != "" {
+	world := worldOf(b.Environment.World)
+	if b.Environment.EnvMap+world.IBL.Radiance+world.IBL.Irradiance+world.IBL.BRDFLUT != "" {
 		features |= litImageLight
 	}
-	if env.ClusteredLighting {
+	if world.ClusteredLighting {
 		features |= litClusters
 	}
-	if len(b.EnvironmentProbes) > 0 {
+	if len(world.Probes) > 0 {
 		features |= litProbes
 	}
 	r.materialFPs.reset(len(b.Materials))

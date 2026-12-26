@@ -47,9 +47,9 @@ func TestBakedLightKeepsEnergy(t *testing.T) {
 	want := linearToSRGBByte(0.5)
 	for _, metalness := range []float64{0, 1} {
 		for _, roughness := range []float64{0.1, 0.5, 1} {
-			env := engine.RenderEnvironment{IBL: baked, ToneMapping: "linear",
+			env := engine.RenderEnvironment{ToneMapping: "linear",
 				// The baked light replaces these colors.
-				AmbientColor: "#ff00ff", AmbientIntensity: 5, SkyColor: "#ff00ff", SkyIntensity: 5, GroundColor: "#ff00ff", GroundIntensity: 5}
+				AmbientColor: "#ff00ff", AmbientIntensity: 5, SkyColor: "#ff00ff", SkyIntensity: 5, GroundColor: "#ff00ff", GroundIntensity: 5, World: &engine.RenderWorld{IBL: baked}}
 			got := drawWall(t, env, engine.RenderMaterial{Kind: "standard", Color: "#ffffff", Metalness: metalness, Roughness: roughness}, nil)
 			if !colorsNear(got, [3]uint8{want, want, want}, 2) {
 				t.Errorf("metalness %g, roughness %g: %v, want %d", metalness, roughness, got, want)
@@ -62,7 +62,7 @@ func TestBakedLightPicksTheMipLevelByRoughness(t *testing.T) {
 	red, green, blue := ibl.Vec3{X: 1}, ibl.Vec3{Y: 1}, ibl.Vec3{Z: 1}
 	baked := engine.RenderIBL{Radiance: flatCube(t, red, green, blue), Irradiance: flatCube(t, ibl.Vec3{}), BRDFLUT: brdfTable(t)}
 	for i, roughness := range []float64{0.001, 0.5, 1} {
-		got := drawWall(t, engine.RenderEnvironment{IBL: baked, ToneMapping: "linear"}, engine.RenderMaterial{Kind: "standard", Color: "#ffffff", Metalness: 1, Roughness: roughness}, nil)
+		got := drawWall(t, engine.RenderEnvironment{ToneMapping: "linear", World: &engine.RenderWorld{IBL: baked}}, engine.RenderMaterial{Kind: "standard", Color: "#ffffff", Metalness: 1, Roughness: roughness}, nil)
 		for c := range got {
 			if bright := got[c] > 150; bright != (c == i) {
 				t.Errorf("roughness %g: %v, want only channel %d bright", roughness, got, i)
@@ -86,7 +86,7 @@ func TestBakedLightTurnsWithTheEnvironment(t *testing.T) {
 		turn float64
 		red  bool
 	}{{0, false}, {1.5707963, true}, {-1.5707963, false}} {
-		got := drawWall(t, engine.RenderEnvironment{IBL: baked, EnvRotation: tc.turn, ToneMapping: "linear"}, mirror, nil)
+		got := drawWall(t, engine.RenderEnvironment{EnvRotation: tc.turn, ToneMapping: "linear", World: &engine.RenderWorld{IBL: baked}}, mirror, nil)
 		if red := got[0] > got[1]; red != tc.red {
 			t.Errorf("turned by %g: %v, want red %v", tc.turn, got, tc.red)
 		}
@@ -110,7 +110,7 @@ func TestBakedLightNeedsAllThreeTextures(t *testing.T) {
 		"swapped":      {Radiance: table, Irradiance: white, BRDFLUT: table},
 	} {
 		var renderer *Renderer
-		got := drawWall(t, engine.RenderEnvironment{IBL: baked, EnvMap: flatHDR(0, 128, 0, 129), ToneMapping: "linear"}, mirror, func(r *Renderer) { renderer = r })
+		got := drawWall(t, engine.RenderEnvironment{EnvMap: flatHDR(0, 128, 0, 129), ToneMapping: "linear", World: &engine.RenderWorld{IBL: baked}}, mirror, func(r *Renderer) { renderer = r })
 		if !colorsNear(got, [3]uint8{0, 255, 0}, 4) {
 			t.Errorf("%s: %v, want the green of the environment map", name, got)
 		}

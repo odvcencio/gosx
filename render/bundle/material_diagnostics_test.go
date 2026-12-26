@@ -67,7 +67,7 @@ func TestMaterialDiagnosticsTracksMutableBundle(t *testing.T) {
 	var cache materialDiagnosticsCache
 	assert := func(indices []int, targets []string) {
 		t.Helper()
-		got := cache.update(b)
+		got := cache.update(&b)
 		if len(got) != len(indices) {
 			t.Fatalf("diagnostics: %+v, want material indices %v", got, indices)
 		}
@@ -114,14 +114,14 @@ func TestMaterialFallbackStatsOwnReusedDiagnostics(t *testing.T) {
 	b := diagnosticScaleBundle(2)
 	var cache materialDiagnosticsCache
 	var stats frameStatsRecorder
-	stats.setMaterialFallbacks(cache.update(b))
+	stats.setMaterialFallbacks(cache.update(&b))
 	before := stats.snapshot()
 	b.MeshObjects[0].VertexCount = 0
-	cache.update(b)
+	cache.update(&b)
 	if got := stats.snapshot(); !reflect.DeepEqual(got.MaterialFallbacks, before.MaterialFallbacks) {
 		t.Fatal("cache mutation changed the published snapshot")
 	}
-	stats.setMaterialFallbacks(cache.update(b))
+	stats.setMaterialFallbacks(cache.update(&b))
 	if len(before.MaterialFallbacks) != 2 || !strings.HasPrefix(before.MaterialFallbacks[0].Message, "material 0:") {
 		t.Fatal("publishing a new frame changed a caller's prior snapshot")
 	}
@@ -131,9 +131,9 @@ func TestMaterialDiagnosticsSteadyFrameAllocatesNothing(t *testing.T) {
 	b := diagnosticScaleBundle(100)
 	var cache materialDiagnosticsCache
 	var stats frameStatsRecorder
-	stats.setMaterialFallbacks(cache.update(b))
+	stats.setMaterialFallbacks(cache.update(&b))
 	if allocs := testing.AllocsPerRun(100, func() {
-		stats.setMaterialFallbacks(cache.update(b))
+		stats.setMaterialFallbacks(cache.update(&b))
 	}); allocs != 0 {
 		t.Fatalf("steady diagnostics allocate %g times per frame, want zero", allocs)
 	}

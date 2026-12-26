@@ -85,13 +85,13 @@ func TestPickStagingFailure(t *testing.T) {
 	r := &Renderer{device: d}
 	var failure error
 	r.QueuePickResultWithError(1, 1, func(_ PickResult, err error) { failure = err })
-	r.recordPickCopy(&fakeEncoder{}, engine.RenderBundle{}, 4, 4)
+	r.recordPickCopy(&fakeEncoder{}, &engine.RenderBundle{}, 4, 4)
 	if failure == nil || r.pendingPick != nil {
 		t.Fatalf("staging error=%v pending=%v", failure, r.pendingPick)
 	}
 	var legacy PickResult
 	r.QueuePickResult(1, 1, func(result PickResult) { legacy = result })
-	r.recordPickCopy(&fakeEncoder{}, engine.RenderBundle{}, 4, 4)
+	r.recordPickCopy(&fakeEncoder{}, &engine.RenderBundle{}, 4, 4)
 	if legacy != backgroundPickResult() {
 		t.Fatalf("legacy staging failure = %+v, want background", legacy)
 	}
@@ -155,7 +155,7 @@ func TestQueuePickLeavesInFlightStagingOwnedByReadback(t *testing.T) {
 
 func TestUpdatePickSpansAssignsStableObjectInstanceIDs(t *testing.T) {
 	r := &Renderer{}
-	r.updatePickSpans(engine.RenderBundle{
+	r.updatePickSpans(&engine.RenderBundle{
 		InstancedMeshes: []engine.RenderInstancedMesh{
 			{ID: "left", InstanceCount: 2},
 			{ID: "empty"},
@@ -188,11 +188,11 @@ func TestUpdatePickSpansReusesBackingSlices(t *testing.T) {
 			{ID: "grid", InstanceCount: 4096},
 		},
 	}
-	r.updatePickSpans(b)
+	r.updatePickSpans(&b)
 	basesPtr := &r.pickBases[0]
 	spansPtr := &r.pickSpans[0]
 
-	allocs := testing.AllocsPerRun(20, func() { r.updatePickSpans(b) })
+	allocs := testing.AllocsPerRun(20, func() { r.updatePickSpans(&b) })
 	if allocs != 0 {
 		t.Fatalf("updatePickSpans allocs per frame = %v, want 0", allocs)
 	}
@@ -226,8 +226,8 @@ func TestPickTargetsForRequestAddsPrimitiveHitMetadata(t *testing.T) {
 		}},
 	}
 	r := &Renderer{}
-	r.updatePickSpans(b)
-	targets := r.pickTargetsForRequest(b, 100, 100, 201, 201)
+	r.updatePickSpans(&b)
+	targets := r.pickTargetsForRequest(&b, 100, 100, 201, 201)
 
 	got := targets.resultForID(1)
 	if got.ObjectID != "hero" || got.ObjectIndex != 0 || got.InstanceIndex != 0 {
@@ -263,8 +263,8 @@ func TestPickTargetsForRequestAddsSurfaceUVMetadata(t *testing.T) {
 		}},
 	}
 	r := &Renderer{}
-	r.updatePickSpans(b)
-	targets := r.pickTargetsForRequest(b, 100, 100, 201, 201)
+	r.updatePickSpans(&b)
+	targets := r.pickTargetsForRequest(&b, 100, 100, 201, 201)
 
 	got := targets.resultForID(1)
 	if got.ObjectID != "panel" || got.ObjectIndex != 0 || got.InstanceIndex != -1 {
@@ -312,8 +312,8 @@ func TestPickTargetsForRequestExposesClickRayOnHitsAndBackground(t *testing.T) {
 		}},
 	}
 	r := &Renderer{}
-	r.updatePickSpans(b)
-	targets := r.pickTargetsForRequest(b, 100, 100, 201, 201)
+	r.updatePickSpans(&b)
+	targets := r.pickTargetsForRequest(&b, 100, 100, 201, 201)
 
 	got := targets.resultForID(1)
 	if math.Abs(float64(got.RayOrigin[0])) > 0.001 || math.Abs(float64(got.RayOrigin[1])) > 0.001 || math.Abs(float64(got.RayOrigin[2]-6)) > 0.001 {
@@ -362,8 +362,8 @@ func TestPickTargetsForRequestKeepsHitsMapSmall(t *testing.T) {
 		}},
 	}
 	r := &Renderer{}
-	r.updatePickSpans(b)
-	targets := r.pickTargetsForRequest(b, 100, 100, 201, 201)
+	r.updatePickSpans(&b)
+	targets := r.pickTargetsForRequest(&b, 100, 100, 201, 201)
 
 	if len(targets.hits) != 1 {
 		t.Fatalf("hits = %d, want only the instance under the cursor", len(targets.hits))
@@ -448,7 +448,7 @@ func TestRecordPickCopyRerecordsAfterUnsubmittedFrame(t *testing.T) {
 	r.pendingPick = req
 
 	enc1 := &fakeEncoder{}
-	r.recordPickCopy(enc1, engine.RenderBundle{}, 4, 4)
+	r.recordPickCopy(enc1, &engine.RenderBundle{}, 4, 4)
 	if enc1.textureCopies != 1 {
 		t.Fatalf("first frame copies = %d, want 1", enc1.textureCopies)
 	}
@@ -459,7 +459,7 @@ func TestRecordPickCopyRerecordsAfterUnsubmittedFrame(t *testing.T) {
 	// never called. The next frame must record the copy again instead
 	// of reading back from the never-submitted staging buffer.
 	enc2 := &fakeEncoder{}
-	r.recordPickCopy(enc2, engine.RenderBundle{}, 4, 4)
+	r.recordPickCopy(enc2, &engine.RenderBundle{}, 4, 4)
 	if enc2.textureCopies != 1 {
 		t.Fatalf("retry frame copies = %d, want the copy re-recorded", enc2.textureCopies)
 	}

@@ -98,13 +98,13 @@ func TestStaticShadowCasterLeavesTheCascades(t *testing.T) {
 	if got := countStaticShadowPasses(enc); got != 0 {
 		t.Fatalf("an unflagged caster drew %d static passes, want 0", got)
 	}
-	if !renderer.frameCastsShadow(staticShadowBundle(0.3, 0, false)) {
+	if !renderer.frameCastsShadow(new(staticShadowBundle(0.3, 0, false))) {
 		t.Fatal("an unflagged caster no longer reaches the cascades")
 	}
 	if err := renderer.Frame(staticShadowBundle(0.3, 0, true), 320, 180, 0); err != nil {
 		t.Fatalf("Frame: %v", err)
 	}
-	if renderer.frameCastsShadow(staticShadowBundle(0.3, 0, true)) {
+	if renderer.frameCastsShadow(new(staticShadowBundle(0.3, 0, true))) {
 		t.Fatal("a static caster still reaches the cascades while the static layer is active")
 	}
 }

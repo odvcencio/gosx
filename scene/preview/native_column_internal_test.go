@@ -94,7 +94,7 @@ var nativeColumn = map[capability.Feature]columnCase{
 			if !same(before, after) {
 				t.Error("light clusters change the picture")
 			}
-			if !after.Bundle.Environment.ClusteredLighting || len(after.Bundle.Diagnostics) != 0 {
+			if !worldIn(after.Bundle).ClusteredLighting || len(after.Bundle.Diagnostics) != 0 {
 				t.Errorf("light clusters do not reach the renderer: %+v", after.Bundle.Diagnostics)
 			}
 		}},

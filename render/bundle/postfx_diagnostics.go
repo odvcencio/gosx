@@ -14,7 +14,7 @@ import (
 // A live renderer also checks for a registered CPU implementation of each
 // custom pass when publishing per-frame diagnostics.
 func PostEffectDiagnostics(b engine.RenderBundle) []engine.RenderDiagnostic {
-	return appendPostEffectDiagnostics(nil, b, nil)
+	return appendPostEffectDiagnostics(nil, &b, nil)
 }
 
 type postExecutorLookup interface{ HasPostExecutor(label string) bool }
@@ -22,7 +22,7 @@ type postExecutorLookup interface{ HasPostExecutor(label string) bool }
 // A new diagnostic code added here must also be added to the filter in
 // withPostEffectDiagnostics (scene/preview/preview.go), or the preview reports
 // it twice. TestWithPostEffectDiagnosticsReportsEachCodeOnce checks the filter.
-func appendPostEffectDiagnostics(out []engine.RenderDiagnostic, b engine.RenderBundle, post postExecutorLookup) []engine.RenderDiagnostic {
+func appendPostEffectDiagnostics(out []engine.RenderDiagnostic, b *engine.RenderBundle, post postExecutorLookup) []engine.RenderDiagnostic {
 	for i, effect := range b.PostEffects {
 		kind := nativePostEffectKind(effect.Kind)
 		if kind == "" {

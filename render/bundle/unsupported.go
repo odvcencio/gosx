@@ -18,14 +18,14 @@ import (
 // A Renderer runs the same checks each frame and returns them, together with
 // the textures it had to replace, in FrameStats.Unsupported.
 func UnsupportedDiagnostics(b engine.RenderBundle) []engine.RenderDiagnostic {
-	return appendUnsupportedDiagnostics(nil, b)
+	return appendUnsupportedDiagnostics(nil, &b)
 }
 
 // unsupportedDiagnostics finds the gaps of one frame and reuses its slice, so a
 // steady frame allocates nothing.
 type unsupportedDiagnostics struct{ out []engine.RenderDiagnostic }
 
-func (u *unsupportedDiagnostics) update(b engine.RenderBundle, placeholders []engine.RenderDiagnostic, temporal bool) []engine.RenderDiagnostic {
+func (u *unsupportedDiagnostics) update(b *engine.RenderBundle, placeholders []engine.RenderDiagnostic, temporal bool) []engine.RenderDiagnostic {
 	u.out = append(appendUnsupportedDiagnostics(u.out[:0], b), placeholders...)
 	if _, asked := temporalEffect(b.PostEffects); asked && !temporal {
 		u.out = append(u.out, nativeUnsupported("scene.native.unsupported_temporal", "taa",
@@ -41,7 +41,7 @@ func nativeUnsupported(feature, target, message string) engine.RenderDiagnostic 
 // appendUnsupportedDiagnostics must know every field of engine.RenderBundle.
 // TestEveryRenderBundleFieldIsDrawnOrReported fails for a field that is neither
 // drawn nor reported here.
-func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b engine.RenderBundle) []engine.RenderDiagnostic {
+func appendUnsupportedDiagnostics(out []engine.RenderDiagnostic, b *engine.RenderBundle) []engine.RenderDiagnostic {
 	primary := shadowDirectionalIndex(b.Lights)
 	for i := range b.Lights {
 		if b.Lights[i].CastShadow && i != primary && !localShadowFits(b.Lights, i, primary) {

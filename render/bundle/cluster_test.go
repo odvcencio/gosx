@@ -13,7 +13,7 @@ import (
 func clusterScene(lights int) engine.RenderBundle {
 	b := engine.RenderBundle{
 		Camera:      engine.RenderCamera{Z: 6, FOV: 0.9, Near: 0.1, Far: 50},
-		Environment: engine.RenderEnvironment{ClusteredLighting: true},
+		Environment: engine.RenderEnvironment{World: &engine.RenderWorld{ClusteredLighting: true}},
 		Materials:   []engine.RenderMaterial{{Color: "#ffffff"}},
 		InstancedMeshes: []engine.RenderInstancedMesh{{ID: "box", Kind: "box", Width: 1, Height: 1, Depth: 1, InstanceCount: 1,
 			Transforms: []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}},
@@ -77,12 +77,12 @@ func TestLightListsFollowTheirInputs(t *testing.T) {
 	expect("more lights than the buffer held", []fakeDispatch{{2, 1, 1}, full[1]})
 	expect("the same lights again", nil)
 
-	b.Environment.ClusteredLighting = false
+	b.Environment.World.ClusteredLighting = false
 	b.Lights[3].X = 8
 	if built, used := clusterFrame(t, r, d, b, 1920, 1080); len(built) != 0 || used {
 		t.Errorf("without the setting the frame builds %v, and reads the lists: %t", built, used)
 	}
-	b.Environment.ClusteredLighting = true
+	b.Environment.World.ClusteredLighting = true
 	expect("a light that moved while the setting was off", []fakeDispatch{{2, 1, 1}, full[1]})
 
 	// The lists of a frame that never reached the device are not there.

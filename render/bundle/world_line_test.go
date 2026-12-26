@@ -90,7 +90,7 @@ func TestWorldLineMaterials(t *testing.T) {
 	}
 
 	b := lineScene([]engine.RenderMaterial{additive, {Opacity: 0.5}, {Kind: "matte", Opacity: 1}}, [2]float64{}, [2]float64{}, [2]float64{})
-	_, _, ranges := (&Renderer{}).worldLineBufferBytes(b)
+	_, _, ranges := (&Renderer{}).worldLineBufferBytes(&b)
 	if want := [3]worldLineRange{{0, 2}, {2, 2}, {4, 2}}; ranges != want {
 		t.Errorf("ranges = %v, want one line in each pass: %v", ranges, want)
 	}

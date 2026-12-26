@@ -25,7 +25,7 @@ func TestWideLinesTakeTheirPass(t *testing.T) {
 	b := wideLineScene([]engine.RenderMaterial{{Opacity: 0.5, BlendMode: "additive"}, {Opacity: 0.5}, {Opacity: 1}, {Opacity: 1}}, [2]float64{}, [2]float64{}, [2]float64{}, [2]float64{})
 	b.Objects[3].LineWidth = 1
 	r := &Renderer{}
-	_, _, thin := r.worldLineBufferBytes(b)
+	_, _, thin := r.worldLineBufferBytes(&b)
 	if want := [3]worldLineRange{{0, 1}, {1, 1}, {2, 1}}; r.wideRanges != want {
 		t.Errorf("wide ranges = %v, want one segment in each pass: %v", r.wideRanges, want)
 	}
@@ -34,7 +34,7 @@ func TestWideLinesTakeTheirPass(t *testing.T) {
 	}
 	b.Objects[3].LineDash = true
 	r.wideScratch = nil
-	if r.worldLineBufferBytes(b); r.wideRanges[0].count != 2 {
+	if r.worldLineBufferBytes(&b); r.wideRanges[0].count != 2 {
 		t.Errorf("a thin dashed line is not in the wide stream: %v", r.wideRanges)
 	}
 }

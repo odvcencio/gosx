@@ -205,7 +205,7 @@ func (r *Renderer) holdLastVertices() {
 // TrackInstances, because its transforms cost memory and time. Objects that come
 // with their vertices in the world, and meshes that a compute pass moves, follow
 // the camera alone.
-func (r *Renderer) prepareMotion(b engine.RenderBundle, drawn mat4) error {
+func (r *Renderer) prepareMotion(b *engine.RenderBundle, drawn mat4) error {
 	r.motionMovers = r.motionMovers[:0]
 	if r.motionRecords == nil {
 		r.motionRecords = make(map[motionKey]*motionRecord)
@@ -416,7 +416,7 @@ func (r *Renderer) motionGroup(pipeline gpu.RenderPipeline, index int, depthView
 }
 
 // recordMotion draws the meshes that moved, the see-through ones last.
-func (r *Renderer) recordMotion(enc gpu.CommandEncoder, b engine.RenderBundle, depthView gpu.TextureView) error {
+func (r *Renderer) recordMotion(enc gpu.CommandEncoder, b *engine.RenderBundle, depthView gpu.TextureView) error {
 	if len(r.motionMovers) == 0 {
 		return nil
 	}

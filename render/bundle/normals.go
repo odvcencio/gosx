@@ -42,7 +42,7 @@ func (r *Renderer) normalsInput() gpu.TextureView {
 
 // prepareLitTarget builds the target when an effect of this frame reads it and the
 // frame has a solid mesh.
-func (r *Renderer) prepareLitTarget(t *litTarget, b engine.RenderBundle, wanted bool, width, height int) error {
+func (r *Renderer) prepareLitTarget(t *litTarget, b *engine.RenderBundle, wanted bool, width, height int) error {
 	if !wanted {
 		if t.targets[0] != nil {
 			t.release()
@@ -75,7 +75,7 @@ func (r *Renderer) prepareLitTarget(t *litTarget, b engine.RenderBundle, wanted 
 	if err := r.ensureLitVariant(&t.litVariant, t.name, t.edit); err != nil {
 		return err
 	}
-	return r.bindLitVariant(&t.litVariant, t.name, b.Environment, b.EnvironmentProbes)
+	return r.bindLitVariant(&t.litVariant, t.name, b.Environment)
 }
 
 // edit turns the description of an opaque pipeline into one for this target.
@@ -84,7 +84,7 @@ func (t *litTarget) edit(d *gpu.RenderPipelineDesc) {
 	d.Fragment.Targets = []gpu.ColorTargetState{{Format: t.format, WriteMask: gpu.ColorWriteAll}}
 }
 
-func (r *Renderer) drawsSolidMesh(b engine.RenderBundle) bool {
+func (r *Renderer) drawsSolidMesh(b *engine.RenderBundle) bool {
 	for i := range r.meshStates {
 		if r.meshStates[i].solid() {
 			return true
@@ -105,7 +105,7 @@ func (r *Renderer) drawsSolidMesh(b engine.RenderBundle) bool {
 
 // recordLitTarget draws the solid meshes of the main pass again. The colors that
 // the shader also works out are dropped by the compiler of the driver.
-func (r *Renderer) recordLitTarget(enc gpu.CommandEncoder, t *litTarget, b engine.RenderBundle) error {
+func (r *Renderer) recordLitTarget(enc gpu.CommandEncoder, t *litTarget, b *engine.RenderBundle) error {
 	if !t.active {
 		return nil
 	}

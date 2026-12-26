@@ -401,7 +401,7 @@ func (r *Renderer) composeGroup(layout gpu.BindGroupLayout, source gpu.TextureVi
 	return group, nil
 }
 
-func resolveBloomConfig(b engine.RenderBundle) bloomConfig {
+func resolveBloomConfig(b *engine.RenderBundle) bloomConfig {
 	cfg := bloomConfig{
 		threshold: defaultBloomThreshold,
 		intensity: 0,
@@ -461,7 +461,7 @@ func isToneMapEffect(effect engine.RenderPostEffect) bool {
 	return false
 }
 
-func resolveToneMapConfig(b engine.RenderBundle) toneMapConfig {
+func resolveToneMapConfig(b *engine.RenderBundle) toneMapConfig {
 	cfg := toneMapConfig{
 		mode:     strings.TrimSpace(b.Environment.ToneMapping),
 		exposure: b.Environment.Exposure,

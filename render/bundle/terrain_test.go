@@ -123,7 +123,7 @@ func TestTerrainSelectionMatchesTheBrowser(t *testing.T) {
 func terrainScene(ground *engine.RenderTerrain) engine.RenderBundle {
 	return engine.RenderBundle{
 		Background: "#ff00ff", Camera: engine.RenderCamera{X: 28, Y: 90, Z: 150, RotationX: 0.75, FOV: 1, Near: 0.5, Far: 2000},
-		Environment: engine.RenderEnvironment{AmbientColor: "#ffffff", AmbientIntensity: 0.4, Terrain: ground},
+		Environment: engine.RenderEnvironment{AmbientColor: "#ffffff", AmbientIntensity: 0.4, World: &engine.RenderWorld{Terrain: ground}},
 		Lights:      []engine.RenderLight{{Kind: "directional", Color: "#ffffff", Intensity: 2, DirectionX: -0.2, DirectionY: -1, DirectionZ: -0.1}},
 	}
 }
@@ -478,7 +478,7 @@ func BenchmarkFrameNullTerrain(b *testing.B) {
 	}
 	defer r.Destroy()
 	scene := terrainScene(waves())
-	scene.Environment.Terrain.CastShadow, scene.Lights[0].CastShadow = true, true
+	scene.Environment.World.Terrain.CastShadow, scene.Lights[0].CastShadow = true, true
 	for i := 0; b.Loop(); i++ {
 		scene.Camera.X = float64(i % 50)
 		if err := r.Frame(scene, 1280, 720, 0); err != nil {

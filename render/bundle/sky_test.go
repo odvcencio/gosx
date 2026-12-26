@@ -42,7 +42,7 @@ func skyPixel(img *image.RGBA, x, y int) [3]uint8 {
 }
 
 func TestGradientSkyFollowsTheHeight(t *testing.T) {
-	env := engine.RenderEnvironment{Sky: &engine.RenderSky{Mode: "gradient", TopColor: "#2040ff", HorizonColor: "#e0c080", BottomColor: "#103010"}}
+	env := engine.RenderEnvironment{World: &engine.RenderWorld{Sky: &engine.RenderSky{Mode: "gradient", TopColor: "#2040ff", HorizonColor: "#e0c080", BottomColor: "#103010"}}}
 	at := func(img *image.RGBA, row int, pole, horizon [3]float64) {
 		t.Helper()
 		// The ray of a pixel row, in the column beside the middle.
@@ -82,7 +82,7 @@ func TestEnvironmentSkyShowsThePicture(t *testing.T) {
 	sky := engine.RenderSky{Mode: "environment", HorizonColor: "#406080"}
 	center := func(env engine.RenderEnvironment, turn float64) [3]uint8 {
 		t.Helper()
-		env.Sky = &sky
+		env.World = &engine.RenderWorld{Sky: &sky}
 		img := drawSkyFrame(t, engine.RenderBundle{Environment: env, Camera: engine.RenderCamera{RotationY: turn}}, Config{SRGBColors: true})
 		return skyPixel(img, 20, 20)
 	}
@@ -117,7 +117,7 @@ func TestEnvironmentSkyBlurPicksTheMipLevel(t *testing.T) {
 		want            [3]uint8
 	}{{0, 0, [3]uint8{255, 0, 0}}, {0.5, 1, [3]uint8{0, 255, 0}}, {1, 2, [3]uint8{0, 0, 255}}, {7, 1, [3]uint8{0, 0, 188}}} {
 		sky := engine.RenderSky{Mode: "environment", Blur: tc.blur, Intensity: tc.intensity}
-		img := drawSkyFrame(t, engine.RenderBundle{Environment: engine.RenderEnvironment{IBL: baked, Sky: &sky}}, Config{SRGBColors: true})
+		img := drawSkyFrame(t, engine.RenderBundle{Environment: engine.RenderEnvironment{World: &engine.RenderWorld{IBL: baked, Sky: &sky}}}, Config{SRGBColors: true})
 		if got := skyPixel(img, 10, 10); !colorsNear(got, tc.want, 1) {
 			t.Errorf("blur %g at intensity %g: %v, want %v", tc.blur, tc.intensity, got, tc.want)
 		}
@@ -134,7 +134,7 @@ func TestEnvironmentSkyFollowsANewTexture(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Destroy()
-	env := engine.RenderEnvironment{EnvMap: "studio", Sky: &engine.RenderSky{Mode: "environment"}}
+	env := engine.RenderEnvironment{EnvMap: "studio", World: &engine.RenderWorld{Sky: &engine.RenderSky{Mode: "environment"}}}
 	for _, tc := range []struct {
 		light ibl.Vec3
 		want  [3]uint8
@@ -172,7 +172,7 @@ func TestSkyStaysBehindTheScene(t *testing.T) {
 		t.Helper()
 		if err := r.Frame(engine.RenderBundle{
 			Background: "#ff00ff", Camera: engine.RenderCamera{Z: 5, FOV: 1}, PostEffects: effects,
-			Environment:     engine.RenderEnvironment{ToneMapping: "linear", Sky: sky},
+			Environment:     engine.RenderEnvironment{ToneMapping: "linear", World: &engine.RenderWorld{Sky: sky}},
 			Materials:       []engine.RenderMaterial{{Kind: "flat", Color: "#ffffff", Unlit: true}},
 			InstancedMeshes: []engine.RenderInstancedMesh{{ID: "box", Kind: "cube", Size: 1, InstanceCount: 1, Transforms: scaledTransform(1, 0, 0, 0)}},
 		}, size, size, 0); err != nil {
@@ -245,7 +245,7 @@ func TestPhysicalSkyShowsTheModel(t *testing.T) {
 		"tinted": {SunDirection: [3]float64{0.3, 0.2, -0.9}, HorizonTint: "#ff8c68", HorizonTintStrength: 0.4, ZenithDarken: 0.2, SunDiskRadius: -1},
 	} {
 		sky.Mode = "physical"
-		img := drawSkyFrame(t, engine.RenderBundle{Environment: engine.RenderEnvironment{Sky: &sky}}, Config{SRGBColors: true})
+		img := drawSkyFrame(t, engine.RenderBundle{Environment: engine.RenderEnvironment{World: &engine.RenderWorld{Sky: &sky}}}, Config{SRGBColors: true})
 		sun := sky.SunDirection
 		if sun == ([3]float64{}) {
 			sun = [3]float64{0, math.Sin(6 * math.Pi / 180), -math.Cos(6 * math.Pi / 180)}
@@ -313,7 +313,7 @@ func TestNightSkyShowsStarsAndMoon(t *testing.T) {
 	draw := func(sunHeight float64, night *engine.RenderSkyNight) *image.RGBA {
 		t.Helper()
 		sky := &engine.RenderSky{Mode: "physical", SunDirection: [3]float64{0.3, sunHeight, 0.9}, Night: night}
-		return drawSkyFrame(t, engine.RenderBundle{Environment: engine.RenderEnvironment{Sky: sky}}, Config{SRGBColors: true})
+		return drawSkyFrame(t, engine.RenderBundle{Environment: engine.RenderEnvironment{World: &engine.RenderWorld{Sky: sky}}}, Config{SRGBColors: true})
 	}
 	same := func(a, b *image.RGBA) bool { return bytes.Equal(a.Pix, b.Pix) }
 	bright := func(img *image.RGBA) (count int) {

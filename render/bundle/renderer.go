@@ -872,16 +872,16 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return nil
 	}
 	r.frame++
-	r.stats.setMaterialFallbacks(r.materialDiagnostics.update(b))
+	r.stats.setMaterialFallbacks(r.materialDiagnostics.update(&b))
 	b = applyNativeAnimations(b, timeSeconds)
-	b.PostEffects = r.raysFirst(b)
-	r.updatePickSpans(b)
+	b.PostEffects = r.raysFirst(&b)
+	r.updatePickSpans(&b)
 	var shadowLightIndex int
-	r.lightRecords, shadowLightIndex = resolveSceneLights(b, r.lightRecords)
+	r.lightRecords, shadowLightIndex = resolveSceneLights(&b, r.lightRecords)
 	if err := r.prepareLit(r.sceneFeatures(&b, shadowLightIndex)); err != nil {
 		return err
 	}
-	if err := r.prepareMeshStates(b); err != nil {
+	if err := r.prepareMeshStates(&b); err != nil {
 		return err
 	}
 	depthView, err := r.ensureDepth(width, height)
@@ -889,22 +889,22 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 
-	viewProj, err := r.prepareTemporal(b, computeMVP(b.Camera, width, height), width, height, timeSeconds)
+	viewProj, err := r.prepareTemporal(&b, computeMVP(b.Camera, width, height), width, height, timeSeconds)
 	if err != nil {
 		return err
 	}
-	lightDir, lightColor, ambientColor := resolveDirectionalLight(b)
-	skyColor, groundColor := resolveHemisphereAmbient(b)
+	lightDir, lightColor, ambientColor := resolveDirectionalLight(&b)
+	skyColor, groundColor := resolveHemisphereAmbient(&b)
 	// The cascade fit needs the framebuffer aspect. computeMVP applies it to the
 	// projection, so a cascade fitted without it covers the wrong volume.
 	cascades := computeCascades(b.Camera, lightDir, r.cascadeLambda, float32(width)/float32(height))
 
-	if err := r.prepareTerrain(b); err != nil {
+	if err := r.prepareTerrain(&b); err != nil {
 		return err
 	}
 	// The light array has to reach the GPU before the scene uniform, because the
 	// uniform carries the count the shader loops to.
-	if err := r.resolveLocalShadows(b, shadowLightIndex); err != nil {
+	if err := r.resolveLocalShadows(&b, shadowLightIndex); err != nil {
 		return err
 	}
 	if err := r.ensureLightStorage(len(r.lightRecords)); err != nil {
@@ -922,7 +922,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if shadowLightIndex >= lightCount {
 		shadowLightIndex = -1
 	}
-	clustered, err := r.prepareClusters(b, width, height, lightCount, lightsChanged)
+	clustered, err := r.prepareClusters(&b, width, height, lightCount, lightsChanged)
 	if err != nil {
 		return err
 	}
@@ -931,7 +931,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		clusterRow = clusterView(r.clusters.next.view)
 	}
 
-	static := r.resolveStaticShadow(b, lightDir, shadowLightIndex)
+	static := r.resolveStaticShadow(&b, lightDir, shadowLightIndex)
 	r.staticShadowActive = static.active
 	var staticParams [4]float32
 	if static.active {
@@ -946,12 +946,12 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if b.Camera.Mode == "orthographic" {
 		orthographic = 1
 	}
-	env, err := r.environment(b.Environment, b.EnvironmentProbes)
+	env, err := r.environment(b.Environment)
 	if err != nil {
 		return err
 	}
 	envParams := environmentParams(b.Environment, env)
-	glassLevels := glassLevelCount(b, width, height)
+	glassLevels := glassLevelCount(&b, width, height)
 	if env.levels != 0 {
 		envParams[2], envParams[3] = 0, float32(env.levels)
 		ambientColor, skyColor, groundColor = [4]float32{}, [4]float32{}, [4]float32{}
@@ -971,11 +971,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		staticLightViewProj: static.matrix,
 		staticParams:        staticParams,
 		fogParams:           fogParams(b.Environment),
-		displayParams:       r.displayParams(b),
-		imageProbes:         r.probeBlock(env, b.EnvironmentProbes),
-		wind:                windUniform(b.Environment.Wind, timeSeconds),
+		displayParams:       r.displayParams(&b),
+		imageProbes:         r.probeBlock(env, worldOf(b.Environment.World).Probes),
+		wind:                windUniform(worldOf(b.Environment.World).Wind, timeSeconds),
 		clusterView:         clusterRow,
-		probes:              resolveProbeLight(b, env.levels != 0 || strings.TrimSpace(b.Environment.EnvMap) != ""),
+		probes:              resolveProbeLight(&b, env.levels != 0 || strings.TrimSpace(b.Environment.EnvMap) != ""),
 	}))
 	for i := 0; i < cascadeCount; i++ {
 		putFloat32s(r.shadowUniformScratch[:], cascades.viewProjs[i][:])
@@ -1007,7 +1007,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	// 1) GPU-driven culling: compute pass writes a compacted visible-
 	// transforms buffer + indirect draw args per InstancedMesh. It also
 	// uploads per-mesh source transforms that the shadow pass binds directly.
-	if err := r.recordCullPass(enc, b, frustum, cascades); err != nil {
+	if err := r.recordCullPass(enc, &b, frustum, cascades); err != nil {
 		return err
 	}
 	r.recordClusters(enc)
@@ -1015,7 +1015,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.runExternalPasses(enc, compute.PhaseAfterCull); err != nil {
 		return err
 	}
-	if err := r.prepareObjectMeshResources(b); err != nil {
+	if err := r.prepareObjectMeshResources(&b); err != nil {
 		return err
 	}
 
@@ -1026,16 +1026,16 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	//
 	// A frame with no caster skips all three passes, but only once the cascades
 	// are known clear. Read shadowCascadesClear for why the state is needed.
-	casters := shadowLightIndex >= 0 && r.frameCastsShadow(b)
-	if err := r.selectTerrain(b, viewProj, height, cascades.viewProjs, casters); err != nil {
+	casters := shadowLightIndex >= 0 && r.frameCastsShadow(&b)
+	if err := r.selectTerrain(&b, viewProj, height, cascades.viewProjs, casters); err != nil {
 		return err
 	}
 	for i := 0; i < cascadeCount; i++ {
-		r.recordShadowPass(enc, b, i, casters)
+		r.recordShadowPass(enc, &b, i, casters)
 	}
 	// 2a) The static layer: drawn when the light or a static caster changed.
-	staticPass := r.recordStaticShadowPass(enc, b, static)
-	if err := r.recordLocalShadowPasses(enc, b); err != nil {
+	staticPass := r.recordStaticShadowPass(enc, &b, static)
+	if err := r.recordLocalShadowPasses(enc, &b); err != nil {
 		return err
 	}
 
@@ -1057,11 +1057,11 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	cameraPos := [4]float32{
 		float32(b.Camera.X), float32(b.Camera.Y), float32(b.Camera.Z), 1,
 	}
-	if err := r.recordParticleUpdates(enc, b, dt, timeSeconds, viewProj, cameraPos); err != nil {
+	if err := r.recordParticleUpdates(enc, &b, dt, timeSeconds, viewProj, cameraPos); err != nil {
 		return err
 	}
-	bloom := resolveBloomConfig(b)
-	nativePostFX := withSubsurface(resolveNativePostFXEffects(b), b)
+	bloom := resolveBloomConfig(&b)
+	nativePostFX := withSubsurface(resolveNativePostFXEffects(&b), &b)
 	r.pruneCustomPostPipelines(nativePostFX)
 
 	// The main pass now writes into the HDR intermediate instead of the
@@ -1075,13 +1075,13 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 	r.configureBloom(bloom)
-	display := r.displayParams(b)
-	tone := r.planTone(b)
+	display := r.displayParams(&b)
+	tone := r.planTone(&b)
 	nativePostFX = tone.withToneCurve(nativePostFX, b.PostEffects)
-	if err := r.prepareToneCurve(resolveToneMapConfig(b), tone); err != nil {
+	if err := r.prepareToneCurve(resolveToneMapConfig(&b), tone); err != nil {
 		return err
 	}
-	r.configureToneMap(resolveToneMapConfig(b), !tone.light || tone.early, !tone.early || tone.bloomBehind)
+	r.configureToneMap(resolveToneMapConfig(&b), !tone.light || tone.early, !tone.early || tone.bloomBehind)
 	if err := r.ensurePostFX(width, height); err != nil {
 		return err
 	}
@@ -1099,49 +1099,49 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 	// The pass of the normals copies the scene bind groups, so it follows them.
 	needNormals := nativeEffectIndex(nativePostFX, nativePostFXReflections) >= 0 || nativeEffectIndex(nativePostFX, nativePostFXOcclusion) >= 0
-	if err := r.prepareLitTarget(&r.normals, b, needNormals, width, height); err != nil {
+	if err := r.prepareLitTarget(&r.normals, &b, needNormals, width, height); err != nil {
 		return err
 	}
-	if err := r.prepareSubsurface(b, width, height); err != nil {
+	if err := r.prepareSubsurface(&b, width, height); err != nil {
 		return err
 	}
-	if err := r.prepareTerrainPasses(b); err != nil {
+	if err := r.prepareTerrainPasses(&b); err != nil {
 		return err
 	}
-	if err := r.prepareWeighted(b, width, height); err != nil {
+	if err := r.prepareWeighted(&b, width, height); err != nil {
 		return err
 	}
-	if err := r.prepareOverlays(b); err != nil {
+	if err := r.prepareOverlays(&b); err != nil {
 		return err
 	}
-	if err := r.prepareOcclusion(b, nativePostFX, viewProj, depthView, width, height); err != nil {
+	if err := r.prepareOcclusion(&b, nativePostFX, viewProj, depthView, width, height); err != nil {
 		return err
 	}
-	if err := r.prepareReflections(b, nativePostFX, viewProj, depthView, width, height); err != nil {
+	if err := r.prepareReflections(&b, nativePostFX, viewProj, depthView, width, height); err != nil {
 		return err
 	}
-	if err := r.prepareDecals(b, nativePostFX, viewProj, depthView); err != nil {
+	if err := r.prepareDecals(&b, nativePostFX, viewProj, depthView); err != nil {
 		return err
 	}
-	if err := r.prepareContacts(b, nativePostFX, viewProj, depthView); err != nil {
+	if err := r.prepareContacts(&b, nativePostFX, viewProj, depthView); err != nil {
 		return err
 	}
 	if err := r.prepareFinish(b.PostEffects, nativePostFX); err != nil {
 		return err
 	}
-	if err := r.prepareRays(b, nativePostFX, viewProj, depthView, width, height); err != nil {
+	if err := r.prepareRays(&b, nativePostFX, viewProj, depthView, width, height); err != nil {
 		return err
 	}
-	if err := r.prepareSky(b, env, display, width, height, timeSeconds); err != nil {
+	if err := r.prepareSky(&b, env, display, width, height, timeSeconds); err != nil {
 		return err
 	}
-	if err := r.prepareOcean(b, viewProj, display, width, height, timeSeconds); err != nil {
+	if err := r.prepareOcean(&b, viewProj, display, width, height, timeSeconds); err != nil {
 		return err
 	}
-	if err := r.preparePoints(b, viewProj, display, width, height); err != nil {
+	if err := r.preparePoints(&b, viewProj, display, width, height); err != nil {
 		return err
 	}
-	if err := r.prepareSprites(b, width, height); err != nil {
+	if err := r.prepareSprites(&b, width, height); err != nil {
 		return err
 	}
 
@@ -1151,10 +1151,10 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		return err
 	}
 
-	if err := r.finishTemporal(b, viewProj); err != nil {
+	if err := r.finishTemporal(&b, viewProj); err != nil {
 		return err
 	}
-	if err := r.prepareMotionBlur(b, viewProj, depthView, width, height); err != nil {
+	if err := r.prepareMotionBlur(&b, viewProj, depthView, width, height); err != nil {
 		return err
 	}
 
@@ -1166,7 +1166,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		View:       r.hdrView,
 		LoadOp:     gpu.LoadOpClear,
 		StoreOp:    gpu.StoreOpStore,
-		ClearValue: r.backgroundColor(b, tone, display),
+		ClearValue: r.backgroundColor(&b, tone, display),
 	}
 	// pick ID = 0 means "background / not a pickable surface".
 	r.mainColorAttachments[1] = gpu.RenderPassColorAttachment{
@@ -1241,23 +1241,23 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 		}
 	}
 
-	if err := r.drawObjectMeshes(mainPass, b); err != nil {
+	if err := r.drawObjectMeshes(mainPass, &b); err != nil {
 		mainPass.End()
 		return err
 	}
 	r.drawTerrain(mainPass, &r.terrain.main)
-	if err := r.drawDepthless(mainPass, b); err != nil {
+	if err := r.drawDepthless(mainPass, &b); err != nil {
 		mainPass.End()
 		return err
 	}
 	if len(b.Surfaces) > 0 {
 		r.pruneSurfaceCache(b.Surfaces)
 	}
-	if err := r.drawSurfaces(mainPass, b, surfacePassOpaque); err != nil {
+	if err := r.drawSurfaces(mainPass, &b, surfacePassOpaque); err != nil {
 		mainPass.End()
 		return err
 	}
-	if err := r.uploadWorldLines(b, viewProj, width, height); err != nil {
+	if err := r.uploadWorldLines(&b, viewProj, width, height); err != nil {
 		mainPass.End()
 		return err
 	}
@@ -1272,12 +1272,12 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 	for _, mode := range [...]string{surfacePassAlpha, surfacePassAdditive} {
 		if mode == surfacePassAdditive || !r.weightedActive {
-			if err := r.drawBlendedMeshes(mainPass, b, viewProj, mode == surfacePassAdditive); err != nil {
+			if err := r.drawBlendedMeshes(mainPass, &b, viewProj, mode == surfacePassAdditive); err != nil {
 				mainPass.End()
 				return err
 			}
 		}
-		if err := r.drawSurfaces(mainPass, b, mode); err != nil {
+		if err := r.drawSurfaces(mainPass, &b, mode); err != nil {
 			mainPass.End()
 			return err
 		}
@@ -1288,7 +1288,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 
 	if !r.weightedActive {
-		if err := r.drawOverlays(mainPass, b); err != nil {
+		if err := r.drawOverlays(mainPass, &b); err != nil {
 			mainPass.End()
 			return err
 		}
@@ -1298,14 +1298,14 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 
 	// Particles last in the main pass so they composite additively over the
 	// opaque lit geometry, with depth test but no depth write.
-	r.drawParticles(mainPass, b)
+	r.drawParticles(mainPass, &b)
 
 	mainPass.End()
 
-	if err := r.recordWeighted(enc, b, viewProj, depthView); err != nil {
+	if err := r.recordWeighted(enc, &b, viewProj, depthView); err != nil {
 		return err
 	}
-	if err := r.recordOverlays(enc, b, depthView); err != nil {
+	if err := r.recordOverlays(enc, &b, depthView); err != nil {
 		return err
 	}
 
@@ -1313,9 +1313,9 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	// into a staging buffer for async readback after submission. Must run
 	// between the main pass (which writes the id buffer) and any later
 	// passes that might clobber it.
-	r.recordPickCopy(enc, b, width, height)
+	r.recordPickCopy(enc, &b, width, height)
 
-	if err := r.recordMotion(enc, b, depthView); err != nil {
+	if err := r.recordMotion(enc, &b, depthView); err != nil {
 		return err
 	}
 
@@ -1327,7 +1327,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 
 	for _, target := range [...]*litTarget{&r.normals, &r.strengths} {
-		if err := r.recordLitTarget(enc, target, b); err != nil {
+		if err := r.recordLitTarget(enc, target, &b); err != nil {
 			return err
 		}
 	}
@@ -1396,7 +1396,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	}
 
 	// Publish after the passes, so an image replaced in this frame is listed.
-	r.stats.setUnsupported(r.unsupported.update(b, r.placeholders, r.temporalActive))
+	r.stats.setUnsupported(r.unsupported.update(&b, r.placeholders, r.temporalActive))
 
 	// After submission, kick off the async pick readback if one was queued.
 	// Runs in a goroutine — the frame completes immediately.
@@ -1621,7 +1621,7 @@ func (r *Renderer) runExternalPasses(enc gpu.CommandEncoder, phase compute.PassP
 // A mesh whose transforms did not change since the last frame keeps the bytes
 // already resident in its input buffer. Static geometry therefore costs one
 // comparison of the source transforms and no upload at all.
-func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle, frustum [6][4]float32, cascades cascadeData) error {
+func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b *engine.RenderBundle, frustum [6][4]float32, cascades cascadeData) error {
 	if len(r.meshStates) == 0 {
 		return nil
 	}
@@ -1668,7 +1668,7 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 		// Omitting it writes 0xffffffff, which makes min() select arrayLength
 		// and lets the kernel compact zero-matrix records past the live count.
 		r.device.Queue().WriteBuffer(cull.cullUniform, 0,
-			r.cullUniformBytes(frustum, uint32(st.vertexCount), st.radius+windReach(b.Environment.Wind, b.InstancedMeshes[i].Wind), uint32(st.instanceCount)))
+			r.cullUniformBytes(frustum, uint32(st.vertexCount), st.radius+windReach(worldOf(b.Environment.World).Wind, b.InstancedMeshes[i].Wind), uint32(st.instanceCount)))
 		if !r.castsIntoCascades(st) {
 			// A mesh that stopped casting shadows keeps its caster buffers, but
 			// nothing reads them. Skip the writes and the dispatch. A static
@@ -1722,7 +1722,7 @@ func (r *Renderer) recordCullPass(enc gpu.CommandEncoder, b engine.RenderBundle,
 // "no caster" for a frame that would draw one. It can report a caster for a frame
 // whose object mesh cache turns out empty, which costs one pass and no
 // correctness.
-func (r *Renderer) frameCastsShadow(b engine.RenderBundle) bool {
+func (r *Renderer) frameCastsShadow(b *engine.RenderBundle) bool {
 	if r.terrain.casts() {
 		return true
 	}
@@ -1752,7 +1752,7 @@ func (r *Renderer) frameCastsShadow(b engine.RenderBundle) bool {
 // else cleared the map. shadowCascadesClear records that the last submitted pass
 // drew nothing, which is the only condition under which the stale contents are
 // the same as a fresh clear.
-func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b engine.RenderBundle, cascade int, hasCasters bool) {
+func (r *Renderer) recordShadowPass(enc gpu.CommandEncoder, b *engine.RenderBundle, cascade int, hasCasters bool) {
 	if !hasCasters && r.shadowCascadesClear {
 		return
 	}
@@ -2614,7 +2614,7 @@ func fogParams(env engine.RenderEnvironment) [4]float32 {
 // browser runtime does this in every scene whose effects need no light, so the
 // background, unlit colors and lines stay as authored and see-through surfaces
 // blend screen colors. See planTone. An external pass needs the light too.
-func (r *Renderer) displayParams(b engine.RenderBundle) [4]float32 {
+func (r *Renderer) displayParams(b *engine.RenderBundle) [4]float32 {
 	if r.planTone(b).light {
 		return [4]float32{}
 	}
@@ -2630,7 +2630,7 @@ func (r *Renderer) displayParams(b engine.RenderBundle) [4]float32 {
 }
 
 // planTone is planTone for this renderer, whose external passes may need light.
-func (r *Renderer) planTone(b engine.RenderBundle) tonePlan {
+func (r *Renderer) planTone(b *engine.RenderBundle) tonePlan {
 	return planTone(b, slices.ContainsFunc(r.externalPasses, func(p compute.ExternalComputePass) bool {
 		return p.Phase() == compute.PhaseBeforePostFX
 	}))
@@ -2698,7 +2698,7 @@ func shadowDirectionalIndex(lights []engine.RenderLight) int {
 // resolveDirectionalLight picks a primary directional light from the bundle's
 // Lights + Environment. If none exist it falls back to a tasteful default —
 // unlit demos should still render usefully.
-func resolveDirectionalLight(b engine.RenderBundle) (dir [3]float32, color [4]float32, ambient [4]float32) {
+func resolveDirectionalLight(b *engine.RenderBundle) (dir [3]float32, color [4]float32, ambient [4]float32) {
 	dir = [3]float32{-0.4, -1.0, -0.3}
 	color = [4]float32{1, 0.96, 0.9, 1.0} // w = intensity
 	ambient = [4]float32{0.35, 0.38, 0.45, 0.35}
@@ -2737,7 +2737,7 @@ func resolveDirectionalLight(b engine.RenderBundle) (dir [3]float32, color [4]fl
 // Environment for the hemisphere-ambient IBL approximation. When unset,
 // defaults to a soft overcast (warm sky, cool ground) tuned to read well
 // with primitive geometry.
-func resolveHemisphereAmbient(b engine.RenderBundle) (sky [4]float32, ground [4]float32) {
+func resolveHemisphereAmbient(b *engine.RenderBundle) (sky [4]float32, ground [4]float32) {
 	env := b.Environment
 	if env.NoDefaultLight {
 		return scaledLight(env.SkyColor, [3]float32{0.88, 0.94, 1}, env.SkyIntensity),
@@ -2837,7 +2837,7 @@ func lightKindCode(kind string) float32 {
 // what both browser renderers do.
 //
 // out is reused across frames. Pass the previous slice to allocate nothing.
-func resolveSceneLights(b engine.RenderBundle, out []packedLight) ([]packedLight, int) {
+func resolveSceneLights(b *engine.RenderBundle, out []packedLight) ([]packedLight, int) {
 	out = out[:0]
 	for _, l := range b.Lights {
 		var rec packedLight

@@ -75,7 +75,7 @@ type meshFrameState struct {
 // buffers on first sight and reuses them afterwards. Call it before the first
 // render pass: ensureMaterial writes a uniform buffer, and a queue write
 // inside an open pass is illegal.
-func (r *Renderer) prepareMeshStates(b engine.RenderBundle) error {
+func (r *Renderer) prepareMeshStates(b *engine.RenderBundle) error {
 	meshes := b.InstancedMeshes
 	if cap(r.meshStates) < len(meshes) {
 		grown := make([]meshFrameState, len(meshes))

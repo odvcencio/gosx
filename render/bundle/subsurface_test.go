@@ -64,7 +64,7 @@ func TestSubsurfaceResourcesFollowTheScene(t *testing.T) {
 		}
 		b.Materials = []engine.RenderMaterial{{Key: "skin", Color: "#e0b8a0", Subsurface: strength}}
 		if radius > 0 {
-			b.Environment.Subsurface = &engine.RenderSubsurface{ScatterRadius: radius}
+			b.Environment.World = &engine.RenderWorld{Subsurface: &engine.RenderSubsurface{ScatterRadius: radius}}
 		}
 		if err := r.Frame(b, size, size, 0); err != nil {
 			t.Fatal(err)

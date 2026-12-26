@@ -58,7 +58,7 @@ func TestCloudsCoverAndDrift(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer r.Destroy()
-		b := engine.RenderBundle{Environment: engine.RenderEnvironment{Sky: &engine.RenderSky{Mode: "physical", SunDirection: [3]float64{0, sunHeight, 0.6}, Clouds: clouds, Night: night}}}
+		b := engine.RenderBundle{Environment: engine.RenderEnvironment{World: &engine.RenderWorld{Sky: &engine.RenderSky{Mode: "physical", SunDirection: [3]float64{0, sunHeight, 0.6}, Clouds: clouds, Night: night}}}}
 		b.Camera.FOV = math.Pi / 2
 		if err := r.Frame(b, size, size, seconds); err != nil {
 			t.Fatal(err)

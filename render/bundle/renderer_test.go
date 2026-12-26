@@ -853,11 +853,11 @@ func TestBoardPainterPipelineSelectedForOrtho2DObjects(t *testing.T) {
 		WorldColors:      []float64{1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1},
 		WorldVertexCount: 3,
 	}
-	if err := r.prepareObjectMeshResources(b); err != nil {
+	if err := r.prepareObjectMeshResources(&b); err != nil {
 		t.Fatalf("prepareObjectMeshResources: %v", err)
 	}
 	pass := &fakeRenderPass{}
-	if err := r.drawObjectMeshes(pass, b); err != nil {
+	if err := r.drawObjectMeshes(pass, &b); err != nil {
 		t.Fatalf("drawObjectMeshes: %v", err)
 	}
 	if !stringSliceContains(pass.pipelineLabels, "bundle.lit.boardPainter") {
@@ -897,7 +897,7 @@ func TestSkinBuffersRefreshWhenJointIndicesChange(t *testing.T) {
 		}
 	}
 	firstJoint := func(b engine.RenderBundle) uint32 {
-		if err := r.prepareMeshStates(b); err != nil {
+		if err := r.prepareMeshStates(&b); err != nil {
 			t.Fatalf("prepareMeshStates: %v", err)
 		}
 		st := r.meshStates[0]

@@ -215,7 +215,7 @@ func TestOneDirectionalLightPacksWhatTheOldSingleLightPathUploaded(t *testing.T)
 	})
 	lights, scene := renderLightFrame(t, b)
 
-	dir, color, _ := resolveDirectionalLight(b)
+	dir, color, _ := resolveDirectionalLight(&b)
 	packedDir := unitVector([3]float32{readFloat(lights, 4), readFloat(lights, 5), readFloat(lights, 6)})
 	for i := range dir {
 		if absDiff(packedDir[i], dir[i]) > 1e-6 {
@@ -518,12 +518,12 @@ func benchLightPack(b *testing.B, count int) {
 	bundle := lightsBundle(lights...)
 	var r Renderer
 	r.lightStorageCap = lightCapacityMax
-	records, _ := resolveSceneLights(bundle, nil)
+	records, _ := resolveSceneLights(&bundle, nil)
 	r.lightStorageBytes(records)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		records, _ = resolveSceneLights(bundle, records)
+		records, _ = resolveSceneLights(&bundle, records)
 		r.lightStorageBytes(records)
 	}
 }
@@ -549,13 +549,13 @@ func TestPackingLightsAllocatesNothingOnASteadyFrame(t *testing.T) {
 		engine.RenderLight{Kind: "directional", Color: "#ffffff", Intensity: 1, DirectionY: -1},
 	)
 	var records []packedLight
-	records, _ = resolveSceneLights(b, records)
+	records, _ = resolveSceneLights(&b, records)
 	var r Renderer
 	r.lightStorageCap = lightCapacityMin
 	r.lightStorageBytes(records)
 
 	allocs := testing.AllocsPerRun(50, func() {
-		records, _ = resolveSceneLights(b, records)
+		records, _ = resolveSceneLights(&b, records)
 		r.lightStorageBytes(records)
 	})
 	if allocs != 0 {

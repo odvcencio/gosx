@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"io"
 	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -375,19 +376,23 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 	materialIndexes := make(map[string]int)
 	frame.Environment.EnvMap = textures.resolve(frame.Environment.EnvMap)
 	ground, terrainNotes := renderTerrain(ir.Environment.Terrain, textures)
-	frame.Environment.Terrain = ground
+	world := frame.Environment.World
+	world.Terrain = ground
 	frame.Diagnostics = append(frame.Diagnostics, terrainNotes...)
 	if own := ir.Environment.IBL.SphericalHarmonics; len(own) >= 9 {
-		frame.Environment.IBL.SphericalHarmonics = (*[9][3]float64)(own)
+		world.IBL.SphericalHarmonics = (*[9][3]float64)(own)
 	}
 	if baked, ok := bakedLight(ir.Environment.IBL); ok {
-		frame.Environment.IBL = engine.RenderIBL{
+		world.IBL = engine.RenderIBL{
 			Radiance: textures.resolve(baked.Radiance), Irradiance: textures.resolve(baked.Irradiance), BRDFLUT: textures.resolve(baked.BRDFLUT),
-			SphericalHarmonics: frame.Environment.IBL.SphericalHarmonics,
+			SphericalHarmonics: world.IBL.SphericalHarmonics,
 		}
 	}
 	probes, notes := environmentProbes(ir.Environment.Probes, textures.resolve)
-	frame.EnvironmentProbes = probes
+	world.Probes = probes
+	if reflect.ValueOf(world).Elem().IsZero() {
+		frame.Environment.World = nil
+	}
 	frame.Diagnostics = append(frame.Diagnostics, notes...)
 	for _, object := range ir.Objects {
 		moveObject(&object, opts.Time)
@@ -682,8 +687,9 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		SkyColor: env.SkyColor, SkyIntensity: env.SkyIntensity, GroundColor: env.GroundColor,
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
-		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Ocean: renderOcean(env.Ocean), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind),
-		ClusteredLighting: env.ClusteredLighting}
+		FogColor: env.FogColor, FogDensity: env.FogDensity,
+		World: &engine.RenderWorld{Sky: renderSky(env.Sky), Ocean: renderOcean(env.Ocean), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind),
+			ClusteredLighting: env.ClusteredLighting}}
 }
 
 func renderWind(w *scene.WindIR) *engine.RenderWind {

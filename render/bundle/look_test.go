@@ -136,13 +136,13 @@ func TestDisplayParamsFollowTheOutput(t *testing.T) {
 		"skipped effect":    {true, gpu.FormatBGRA8Unorm, skipped, [4]float32{2, 1, 1, 0}},
 	} {
 		r := &Renderer{srgbColors: tc.srgb, surfaceFormat: tc.format}
-		if got := r.displayParams(tc.bundle); got != tc.want {
+		if got := r.displayParams(&tc.bundle); got != tc.want {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 	}
 	// An sRGB surface encodes on store, so an authored color goes in decoded.
 	r := &Renderer{srgbColors: true, surfaceFormat: gpu.FormatBGRA8UnormSRGB}
-	if got, want := r.authoredColor(0.5, r.displayParams(scene)), linearizeSRGB(0.5); got != want {
+	if got, want := r.authoredColor(0.5, r.displayParams(&scene)), linearizeSRGB(0.5); got != want {
 		t.Errorf("authored 0.5 goes in as %v, want %v", got, want)
 	}
 }

@@ -66,17 +66,17 @@ func TestOceanParametersMatchTheBrowser(t *testing.T) {
 	array := func(v scene.Vector3) [3]float64 { return [3]float64{v.X, v.Y, v.Z} }
 	for _, tc := range cases {
 		b := engine.RenderBundle{Camera: engine.RenderCamera{X: 1, Y: 2, Z: 3}}
-		b.Environment.Ocean = &tc.Ocean
+		b.Environment.World = &engine.RenderWorld{Ocean: &tc.Ocean}
 		if s := tc.Sky; s != nil {
 			sky := &engine.RenderSky{Mode: s.Mode, TopColor: s.TopColor, HorizonColor: s.HorizonColor, BottomColor: s.BottomColor,
 				Intensity: s.Intensity, SunDirection: array(s.SunDirection), Clouds: s.Clouds}
 			if n := s.Night; n != nil {
 				sky.Night = &engine.RenderSkyNight{MoonPhase: n.MoonPhase, MoonRadius: n.MoonRadius, MoonIntensity: n.MoonIntensity, MoonDirection: array(n.MoonDirection)}
 			}
-			b.Environment.Sky = sky
+			b.Environment.World.Sky = sky
 		}
 		var got [4 * oceanVectors]float32
-		(&Renderer{srgbColors: true}).putOcean(got[:], b, [4]float32{}, 320, 240, 12)
+		(&Renderer{srgbColors: true}).putOcean(got[:], &b, [4]float32{}, 320, 240, 12)
 		if tc.Ocean.Bathymetry != nil {
 			putSeabed(got[:], tc.Ocean.Bathymetry)
 		}
@@ -99,7 +99,7 @@ func TestOceanMovesWithTheQuery(t *testing.T) {
 	const size = 41
 	shows := func(x, y, z, seconds float64) bool {
 		b := engine.RenderBundle{
-			Environment: engine.RenderEnvironment{Ocean: &engine.RenderOcean{WaveHeight: 2, WaveLength: 30, WindDirection: 20}},
+			Environment: engine.RenderEnvironment{World: &engine.RenderWorld{Ocean: &engine.RenderOcean{WaveHeight: 2, WaveLength: 30, WindDirection: 20}}},
 			Camera:      engine.RenderCamera{X: x, Y: 30, Z: z, RotationX: math.Pi / 2, FOV: 0.02, Near: 0.1, Far: 5000},
 			Materials:   []engine.RenderMaterial{{Kind: "flat", Color: "#ff0000"}},
 			InstancedMeshes: []engine.RenderInstancedMesh{{ID: "box", Kind: "box", Width: 0.1, Height: 0.001, Depth: 0.1, InstanceCount: 1,
@@ -127,7 +127,7 @@ func TestOceanMovesWithTheQuery(t *testing.T) {
 func TestOceanReflectsTheLight(t *testing.T) {
 	const size = 64
 	draw := func(o *engine.RenderOcean, sky *engine.RenderSky) *image.RGBA {
-		b := engine.RenderBundle{Environment: engine.RenderEnvironment{Ocean: o, Sky: sky}}
+		b := engine.RenderBundle{Environment: engine.RenderEnvironment{World: &engine.RenderWorld{Ocean: o, Sky: sky}}}
 		b.Camera = engine.RenderCamera{Y: 3, Z: 5, RotationX: 0.4, FOV: 1, Near: 0.1, Far: 5000}
 		return drawOceanScene(t, b, size, 2)
 	}
@@ -152,7 +152,7 @@ func TestOceanReflectsTheLight(t *testing.T) {
 	if toward[0] <= behind[0]+5 {
 		t.Errorf("the sea is %.0f toward the sun and %.0f away from it", toward, behind)
 	}
-	if img := draw(nil, gradient("#ff0000")); !bytes.Equal(img.Pix, drawOceanScene(t, engine.RenderBundle{Environment: engine.RenderEnvironment{Sky: gradient("#ff0000")},
+	if img := draw(nil, gradient("#ff0000")); !bytes.Equal(img.Pix, drawOceanScene(t, engine.RenderBundle{Environment: engine.RenderEnvironment{World: &engine.RenderWorld{Sky: gradient("#ff0000")}},
 		Camera: engine.RenderCamera{Y: 3, Z: 5, RotationX: 0.4, FOV: 1, Near: 0.1, Far: 5000}}, size, 9).Pix) {
 		t.Error("a scene without an ocean moves")
 	}
@@ -184,7 +184,7 @@ func TestSeabedShowsThroughShallowWater(t *testing.T) {
 	defer r.Destroy()
 	seabed := &engine.RenderOceanBathymetry{Src: "missing-seabed.png", MinX: -4, MinZ: -4, MaxX: 3, MaxZ: 4, MinHeight: -20, MaxHeight: 1}
 	b := engine.RenderBundle{
-		Environment: engine.RenderEnvironment{Ocean: &engine.RenderOcean{WaveHeight: 0.05, Surf: 1e-9, Foam: 1e-9, Bathymetry: seabed}},
+		Environment: engine.RenderEnvironment{World: &engine.RenderWorld{Ocean: &engine.RenderOcean{WaveHeight: 0.05, Surf: 1e-9, Foam: 1e-9, Bathymetry: seabed}}},
 		Camera:      engine.RenderCamera{Y: 6, RotationX: math.Pi / 2, FOV: 1, Near: 0.1, Far: 100},
 		Materials:   []engine.RenderMaterial{{Kind: "flat", Color: "#ff0000"}},
 		InstancedMeshes: []engine.RenderInstancedMesh{{ID: "ground", Kind: "box", Width: 20, Height: 0.1, Depth: 20, InstanceCount: 1,
@@ -230,5 +230,38 @@ func TestSeabedShowsThroughShallowWater(t *testing.T) {
 	}
 	if land := red(); land[0] < 200 {
 		t.Errorf("over dry land the picture is %v", land)
+	}
+}
+
+// TestClickGoesThroughTheWater clicks on a box that lies under the sea.
+func TestClickGoesThroughTheWater(t *testing.T) {
+	const size = 16
+	device, surface := headless.New(size, size)
+	r, err := New(Config{Device: device, Surface: surface})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Destroy()
+	picked := make(chan PickResult, 1)
+	r.QueuePickResultWithError(size/2, size/2, func(result PickResult, err error) {
+		if err != nil {
+			t.Error(err)
+		}
+		picked <- result
+	})
+	if err := r.Frame(engine.RenderBundle{
+		Environment: engine.RenderEnvironment{World: &engine.RenderWorld{Ocean: &engine.RenderOcean{WaveHeight: 0.05}}},
+		Camera:      engine.RenderCamera{Y: 6, RotationX: math.Pi / 2, FOV: 1, Near: 0.1, Far: 100},
+		Materials:   []engine.RenderMaterial{{Kind: "flat", Color: "#ff0000"}},
+		InstancedMeshes: []engine.RenderInstancedMesh{{ID: "wreck", Kind: "box", Width: 4, Height: 0.1, Depth: 4, InstanceCount: 1,
+			Transforms: []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1}}},
+	}, size, size, 0); err != nil {
+		t.Fatal(err)
+	}
+	if c := skyPixel(device.Framebuffer(), size/2, size/2); c[0] > c[2] {
+		t.Errorf("the water doesn't hide the box: %v", c)
+	}
+	if got := <-picked; got.ObjectID != "wreck" {
+		t.Errorf("picked %+v, want the box under the water", got)
 	}
 }
