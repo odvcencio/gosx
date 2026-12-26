@@ -302,8 +302,9 @@ type RenderOcean struct {
 	Reflections *RenderOceanReflections `json:"reflections,omitempty"`
 }
 
-// RenderOceanReflections has the fields of scene.OceanReflections. The renderer draws the
-// "ssr" part of Mode, which finds in the picture what the water reflects.
+// RenderOceanReflections has the fields of scene.OceanReflections. The "ssr" part of Mode
+// finds in the picture what the water reflects. The "planar" part draws the opaque meshes
+// with PlanarReflection once more, as seen from below the water.
 type RenderOceanReflections struct {
 	Mode       string  `json:"mode"`
 	Resolution float64 `json:"resolution,omitempty"` // of the copies, from 0.125 to 1; zero means 0.5
@@ -782,6 +783,10 @@ type RenderInstancedMesh struct {
 	Vertices *RenderMeshVertices `json:"vertices,omitempty"`
 	// Wind bends the mesh in the wind of RenderEnvironment. A skinned mesh ignores it.
 	Wind *RenderInstancedWind `json:"wind,omitempty"`
+	// PlanarReflection draws the mesh in the mirror of a sea with "planar" reflections.
+	// scene/preview sets it for every mesh and model without PlanarReflection: false, and
+	// not for an InstancedMesh, as in the browser.
+	PlanarReflection bool `json:"planarReflection,omitempty"`
 }
 
 // RenderParticleEmitter describes an emitter for the render bundle particle system.

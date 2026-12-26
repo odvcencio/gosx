@@ -435,6 +435,7 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Vertices: vertices, MaterialIndex: materialIndex, InstanceCount: 1,
 			Transforms: objectMatrix(object), CastShadow: object.CastShadow, StaticShadow: object.StaticShadow, ReceiveShadow: object.ReceiveShadow,
 			DepthWrite: object.DepthWrite, Overlay: object.Overlay, OverlayOrder: object.OverlayOrder,
+			PlanarReflection: object.PlanarReflection == nil || *object.PlanarReflection,
 		})
 	}
 	for _, mesh := range ir.InstancedMeshes {
@@ -474,6 +475,8 @@ func BundleIR(ir scene.SceneIR, opts Options) engine.RenderBundle {
 			Attributes: cloneAttributes(mesh.Attributes), CastShadow: mesh.CastShadow, ReceiveShadow: mesh.ReceiveShadow,
 			DepthWrite: mesh.DepthWrite, Overlay: mesh.Overlay, OverlayOrder: mesh.OverlayOrder,
 			Wind: renderInstancedWind(mesh.Wind),
+			// The browser mirrors the copies of a model file, and no others.
+			PlanarReflection: mesh.Kind == "gltf-mesh",
 		})
 	}
 	for _, points := range ir.Points {

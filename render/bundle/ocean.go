@@ -210,6 +210,7 @@ type oceanLayer struct {
 	oceanImage    string
 	oceanImageTex *textureResources
 	mirror        oceanMirror
+	planar        litTarget // the scene from below the water
 }
 
 // oceanSurface draws one kind of sea.
@@ -217,14 +218,14 @@ type oceanSurface struct {
 	waves, mirrors bool // it has the waves of a spectrum, it reflects the scene
 	pipeline       gpu.RenderPipeline
 	group          gpu.BindGroup
-	reads          [3]gpu.TextureView // what group binds: the seabed, the copies of oceanMirror
+	reads          [4]gpu.TextureView // what group binds: the seabed, the copies of oceanMirror, planar
 }
 
 func (r *Renderer) prepareOcean(b *engine.RenderBundle, viewProj mat4, depthView gpu.TextureView, display [4]float32, width, height int, seconds float64) error {
 	ocean := worldOf(b.Environment.World).Ocean
 	r.oceanDrawn = nil
 	if ocean == nil {
-		r.mirror.release()
+		r.releaseMirror()
 		return nil
 	}
 	waves, mirrors := ocean.Spectrum != nil, reflectsScene(ocean)
@@ -241,14 +242,18 @@ func (r *Renderer) prepareOcean(b *engine.RenderBundle, viewProj mat4, depthView
 	surface.waves, surface.mirrors = waves, mirrors
 	seabed, err := r.seabedTexture(ocean.Bathymetry)
 	if err == nil {
-		err = r.prepareMirror(ocean, viewProj, depthView, width, height)
+		err = r.prepareMirror(b, ocean, viewProj, depthView, width, height)
 	}
 	if err == nil {
 		view := r.fallbackTexture.view
 		if seabed != nil {
 			view = seabed.view
 		}
-		err = r.buildOcean(surface, [3]gpu.TextureView{view, r.mirror.views[0], r.mirror.views[1]})
+		planar := r.planar.views[0]
+		if planar == nil {
+			planar = r.mirror.views[0] // the shader reads none then
+		}
+		err = r.buildOcean(surface, [4]gpu.TextureView{view, r.mirror.views[0], r.mirror.views[1], planar})
 	}
 	if err == nil && waves {
 		err = r.prepareSwell(b, ocean, surface, seconds)
@@ -314,7 +319,7 @@ func (r *Renderer) readableTexture(url string, linear bool, message string) (*te
 }
 
 // buildOcean makes what a surface needs to draw, and binds the textures that it reads.
-func (r *Renderer) buildOcean(surface *oceanSurface, reads [3]gpu.TextureView) error {
+func (r *Renderer) buildOcean(surface *oceanSurface, reads [4]gpu.TextureView) error {
 	var err error
 	if r.oceanBuffer == nil {
 		if r.oceanBuffer, err = r.device.CreateBuffer(gpu.BufferDesc{Size: oceanUniformSize, Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst, Label: "bundle.ocean.uniform"}); err != nil {
@@ -355,7 +360,7 @@ func (r *Renderer) buildOcean(surface *oceanSurface, reads [3]gpu.TextureView) e
 	if surface.mirrors {
 		entries = append(entries, gpu.BindGroupEntry{Binding: 3, Buffer: r.mirror.uniform, Size: mirrorUniformSize},
 			gpu.BindGroupEntry{Binding: 5, TextureView: reads[1]}, gpu.BindGroupEntry{Binding: 6, TextureView: reads[2]},
-			gpu.BindGroupEntry{Binding: 7, TextureView: reads[1]}) // for the picture of a mirrored camera, which is off
+			gpu.BindGroupEntry{Binding: 7, TextureView: reads[3]})
 	}
 	surface.reads = reads
 	surface.group, err = r.device.CreateBindGroup(gpu.BindGroupDesc{Layout: surface.pipeline.GetBindGroupLayout(0), Entries: entries, Label: "bundle.ocean.bindgroup"})
@@ -440,7 +445,9 @@ func (r *Renderer) drawOcean(pass gpu.RenderPassEncoder) {
 
 func (r *Renderer) destroyOcean() {
 	r.destroySwell()
+	r.releaseMirror()
 	r.mirror.destroy()
+	r.planar.destroy()
 	for _, kernel := range r.swell.kernels {
 		if kernel != nil {
 			kernel.Destroy()

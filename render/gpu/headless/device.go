@@ -1548,6 +1548,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	label, normalsOnly := strings.CutSuffix(label, ".normals")
 	label, strengthOnly := strings.CutSuffix(label, ".subsurface")
 	label, weighted := strings.CutSuffix(label, ".weighted")
+	label = strings.TrimSuffix(label, ".mirror")
 	if label != "bundle.unlit" && label != "bundle.lit" && label != "bundle.lit.skinned" && label != "bundle.shadow" {
 		return
 	}
@@ -1640,6 +1641,7 @@ func (r *RenderPassEncoder) rasterizeDraw(vertexCount, instanceCount, firstVerte
 	if isLit {
 		program := newLitProgram(lighting, material)
 		program.normalsOnly, program.strengthOnly = normalsOnly, strengthOnly
+		program.clockwise = r.pipeline.desc.Primitive.FrontFace == gpu.FrontFaceCW
 		program.tinted = tints(readVertexColor(colorBuf, 0))
 		if weighted {
 			program.weighted = r.weighted(target)
@@ -3204,6 +3206,9 @@ type litProgram struct {
 	// glassScale is that of the current instance.
 	glassScale float32
 
+	// clockwise is true for a pipeline whose front faces are those.
+	clockwise bool
+
 	// backSide is true while the fill draws a triangle that faces away.
 	backSide bool
 
@@ -4271,7 +4276,7 @@ func rasterizeTriangle(target rasterTarget, verts [3]rasterVertex, shading *litP
 		return
 	}
 	if shading != nil {
-		shading.backSide = shading.orientation != 0 && (area > 0) != (shading.orientation > 0)
+		shading.backSide = shading.orientation != 0 && (area > 0) != ((shading.orientation > 0) != shading.clockwise)
 		if shading.backSide && shading.material.look&lookDoubleSided == 0 {
 			return
 		}
