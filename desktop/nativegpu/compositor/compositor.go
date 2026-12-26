@@ -216,11 +216,6 @@ func (s *clipStack) pop() {
 	s.recomputeBounds()
 }
 
-func (s *clipStack) reset(physW, physH int) {
-	s.bounds = displaylist.Rect{X: 0, Y: 0, W: float32(physW), H: float32(physH)}
-	s.entries = s.entries[:0]
-}
-
 func (s *clipStack) recomputeBounds() {
 	if len(s.entries) == 0 {
 		return

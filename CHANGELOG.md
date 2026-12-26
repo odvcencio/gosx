@@ -12,6 +12,8 @@
 
 ### Added
 
+- **Native desktop fonts** — Use `compositor.MeasureStyledText` to measure regular or italic text with the same advances and kerning as the glyph atlas. Use `compositor.UnregisterFont` to release a family when its owner closes. Registering identical bytes for the same style now reuses the loaded font.
+
 - **More of a scene in the native renderer (`render/bundle`, `scene/preview`):**
   - `scene/preview` and `gosx scene` draw `Props.OrthographicCamera`, from typed props and from JSON, with the same edges and zoom as the browser. Shadow cascades fit its box. `preview.Options.OrthographicCamera` sets one directly.
   - Fog (`fogColor`, `fogDensity`) fades meshes as in the browser. Particles stay clear of it, and `scene.native.unsupported_particle-fog` says so.
