@@ -800,6 +800,11 @@ func (c *debounceCoalescer) schedule(now time.Time, _ bool) (time.Duration, bool
 	return delay, true
 }
 
+// overdue reports whether a burst has waited maxWait.
+func (c *debounceCoalescer) overdue(now time.Time) bool {
+	return !c.firstAt.IsZero() && now.Sub(c.firstAt) >= c.maxWait
+}
+
 func (c *debounceCoalescer) flushed() {
 	c.firstAt = time.Time{}
 }
