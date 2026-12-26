@@ -1,6 +1,8 @@
 package compositor
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"image"
@@ -71,6 +73,8 @@ type loadedFont struct {
 }
 
 type registeredFontEntry struct {
+	source []byte            // aliases the private SFNT data, nil for compressed fonts
+	digest [sha256.Size]byte // only used for WOFF sources
 	family string
 	weight int
 	italic bool
@@ -140,6 +144,46 @@ func HasRegisteredFont(family string) bool {
 	return defaultFontCache().hasRegisteredFont(family)
 }
 
+// UnregisterFont releases all styles registered under family. Hosts sharing
+// the compositor should use a distinct family name for each independent owner.
+// Discard display lists using the family before releasing it.
+func UnregisterFont(family string) {
+	c := defaultFontCache()
+	norm := normalizeFontFamilyName(family)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, entry := range c.registered[norm] {
+		c.retireLocked(entry.gen)
+	}
+	delete(c.registered, norm)
+}
+
+// The generation also identifies synthetic italic variants. Atlas entries
+// use generation-specific keys and expire with the atlas.
+func (c *fontCache) retireLocked(gen uint64) {
+	for key, face := range c.faces {
+		if key.variant.gen == gen {
+			_ = face.Close()
+			delete(c.faces, key)
+			delete(c.metrics, key)
+		}
+	}
+	for variant := range c.fonts {
+		if variant.gen == gen {
+			delete(c.fonts, variant)
+		}
+	}
+}
+
+func (c *fontCache) registeredLocked(family string, weight int, italic bool, source []byte, digest [sha256.Size]byte) bool {
+	for _, entry := range c.registered[family] {
+		if entry.weight == weight && entry.italic == italic && entry.digest == digest && bytes.Equal(entry.source, source) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *fontCache) registerFont(family string, weight int, italic bool, fontBytes []byte) error {
 	norm := normalizeFontFamilyName(family)
 	if norm == "" {
@@ -149,10 +193,28 @@ func (c *fontCache) registerFont(family string, weight int, italic bool, fontByt
 		return errors.New("nativegpu: font data is empty")
 	}
 	normWeight := normalizeFontWeight(weight)
+	// Plain fonts already retain their original SFNT data. For WOFF,
+	// remember only a digest so we can skip decompression on a repeat load
+	// without keeping the compressed input alive.
+	source := fontBytes
+	var digest [sha256.Size]byte
+	if isWOFF1(fontBytes) || isWOFF2(fontBytes) {
+		digest = sha256.Sum256(fontBytes)
+		source = nil
+	}
+	c.mu.Lock()
+	same := c.registeredLocked(norm, normWeight, italic, source, digest)
+	c.mu.Unlock()
+	if same {
+		return nil
+	}
 
 	// Copy caller bytes so later mutation cannot corrupt the parsed sfnt table slices.
 	data := make([]byte, len(fontBytes))
 	copy(data, fontBytes)
+	if source != nil {
+		source = data
+	}
 
 	if isWOFF1(data) {
 		decoded, err := DecodeWOFF1(data)
@@ -186,6 +248,10 @@ func (c *fontCache) registerFont(family string, weight int, italic bool, fontByt
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
+	// A concurrent registration may have completed during parsing.
+	if c.registeredLocked(norm, normWeight, italic, source, digest) {
+		return nil
+	}
 	c.nextGen++
 	gen := c.nextGen
 	key := fmt.Sprintf("reg:%s:%d:%t:g%d", norm, normWeight, italic, gen)
@@ -196,6 +262,8 @@ func (c *fontCache) registerFont(family string, weight int, italic bool, fontByt
 		synthetic: false,
 	}
 	entry := &registeredFontEntry{
+		source: source,
+		digest: digest,
 		family: norm,
 		weight: normWeight,
 		italic: italic,
@@ -207,6 +275,7 @@ func (c *fontCache) registerFont(family string, weight int, italic bool, fontByt
 	replaced := false
 	for i, existing := range entries {
 		if existing.weight == normWeight && existing.italic == italic {
+			c.retireLocked(existing.gen)
 			entries[i] = entry
 			replaced = true
 			break
@@ -605,6 +674,45 @@ func (c *fontCache) MeasureText(text, family string, size float32, weight int) (
 	return w, h
 }
 
+// MeasureStyledText returns the advance and line height in logical pixels
+// using the compositor's font selection, glyph hinting and pair kerning.
+// It supports registered families, fallback lists and italic variants.
+func MeasureStyledText(text, family string, size float32, weight int, italic bool) (width, height float32) {
+	if size <= 0 {
+		size = 14
+	}
+	px := int(math.Round(float64(size)))
+	px = min(256, max(6, px))
+	c := defaultFontCache()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v := c.resolveVariantLocked(family, weight, italic)
+	face, lf, m := c.faceLocked(v, px)
+	if face == nil {
+		return float32(len([]rune(text))) * size * 0.6, size * 1.25
+	}
+	var buf sfnt.Buffer
+	var prev sfnt.GlyphIndex
+	scale := fixed.I(px)
+	for _, r := range text {
+		glyph, err := lf.sfnt.GlyphIndex(&buf, r)
+		if err != nil {
+			prev = 0
+			continue
+		}
+		if prev != 0 && glyph != 0 {
+			if kern, err := lf.sfnt.Kern(&buf, prev, glyph, scale, font.HintingFull); err == nil {
+				width += float32(kern) / 64
+			}
+		}
+		if adv, err := lf.sfnt.GlyphAdvance(&buf, glyph, scale, font.HintingFull); err == nil {
+			width += float32(adv) / 64
+		}
+		prev = glyph
+	}
+	return width, max(size, float32(m.Ascent+m.Descent)/64)
+}
+
 // glyphEntry holds atlas placement and rasterized positioning metrics for one glyph.
 type glyphEntry struct {
 	rect     textlayout.AtlasRect
@@ -735,11 +843,13 @@ func (a *glyphAtlas) getOrRasterize(fc *fontCache, v fontVariant, pxSize int, r 
 	}
 	a.mu.Unlock()
 
+	// Glyph's mask belongs to the face until its next call. Keep the
+	// face locked until the atlas has a private copy.
 	dr, mask, maskp, adv, ok := face.Glyph(fixed.P(0, 0), r)
-	fc.mu.Unlock()
 
 	advPx := float32(adv) / 64.0
 	if !ok || mask == nil || dr.Empty() {
+		fc.mu.Unlock()
 		e := glyphEntry{advance: advPx, empty: true}
 		a.mu.Lock()
 		a.entries[key] = e
@@ -752,6 +862,7 @@ func (a *glyphAtlas) getOrRasterize(fc *fontCache, v fontVariant, pxSize int, r 
 	// Convert mask sub-image to tight alpha bytes.
 	alpha := image.NewAlpha(image.Rect(0, 0, gw, gh))
 	draw.Draw(alpha, alpha.Bounds(), mask, maskp, draw.Src)
+	fc.mu.Unlock()
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
