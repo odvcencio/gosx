@@ -293,7 +293,7 @@
   function sampler(query: any, q: any, seconds: number): any {
     const sample = function (x: number, z: number): any {
       const w = lastWater;
-      if (!w) return query.sample(q, x, z, seconds);
+      if (!w) return query.sample(q.table || q, x, z, seconds); // no graph runs, so the ordinary waves are drawn
       const r = query.sample(q, x - w.x, z - w.z, w.time);
       r.x += w.x; r.z += w.z;
       return r;

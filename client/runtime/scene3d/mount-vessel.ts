@@ -77,7 +77,7 @@
       const local=aboard?vModel.inversePoint(model.pose,Object.assign({},camera,{y:camera.y-lastBob})):null;
       lastBob=0;
       // A spectral ocean's waves live in the water frame, and on WebGPU its graph answers the buoyancy points (see sampler in ocean-fft.ts); without it these are the plain CPU swell waves.
-      const q=oceanSync.query(helpers.lowHardware()),fft=G('ocean_fft_api'),ws=fft?fft.sampler(query,q,waterSeconds):null,sample=ws?ws.sample:(x: any,z: any)=>query.sample(q,x,z,waterSeconds);
+      const q=oceanSync.query(helpers.lowHardware()),fft=G('ocean_fft_api'),ws=fft?fft.sampler(query,q,waterSeconds):null,sample=ws?ws.sample:(x: any,z: any)=>query.sample(q.table||q,x,z,waterSeconds);
       const probe=sceneVesselWaveProbe(ws?ws.probed:sample);
       if(first) {if(!link)state.y=sample(state.x,state.z).y;physics.presentation(state,true);first=false;}
       const input=link?link.input:vInput.value(controls.input,true);
