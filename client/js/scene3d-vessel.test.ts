@@ -465,6 +465,18 @@ test('mounted vessel rebuilds spectral query, updates state.ocean and reloads ba
  assert.ok(loadedSrcs.includes('/bathy-v2.png'),'reloads bathymetry when bathymetry.src changes: '+loadedSrcs);
  h.handle.dispose();
 });
+test('mounted vessel floats on the ordinary waves of a spectral ocean before the spectral code is there',async()=>{
+ const h=await mountScene(true,60,false,false,false,false,{navigation:true,quickBoard:true}),page=h.env.context;
+ const query=page.__gosx_scene3d_ocean_query,sample=query.sample,swells=new Set<boolean>();
+ query.sample=(q: {swell?: unknown},...at: number[])=>{swells.add(!!q.swell);return sample(q,...at);};
+ const state = h.mount.__gosxScene3DState as unknown as { environment: { ocean: object } };
+ state.environment.ocean={level:0,waveHeight:0.8,waveLength:18,choppiness:0.6,speed:1,surf:0.5,swellWaves:[{dx:1,dz:0,k:0.1,omega:0.99,amplitude:2,phase:0.2}]};
+ h.event(h.mount,'gosx:scene3d:vessel-command',{detail:{nodeId:'ship',action:'helm'}});
+ h.raf.flush(500);h.raf.flush(550);
+ assert.deepEqual([...swells],[false]);
+ query.sample=sample;
+ h.handle.dispose();
+});
 test('mounted vessel reloads bathymetry when mapping changes with same src and refreshes ocean on reset before advance',async()=>{
  const h=await mountScene(true,60,false,false,false,false,{navigation:true,quickBoard:true});
  const origImage=h.env.context.Image,loaded: any[]=[];

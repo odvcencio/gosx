@@ -2,11 +2,11 @@
 (function() {
   const smooth = (a: any, b: any, x: any) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
   const slope = (a: any, b: any, x: any) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return 6 * t * (1 - t) / (b - a); };
-  function create(ocean: any, quality: any, floor: any, normalized: any = false) {
+  function create(ocean: any, quality: any, floor: any, normalized: any = false): any {
     // Public Ocean props use zero as the default marker. Mounted scenes have
     // already applied defaults; retain explicit zero values in that form.
     const o = Object.assign({}, ocean), data = new Float32Array(84), safeFloor = sceneOceanFloor(floor);
-    if (Array.isArray(o.swellWaves) && o.swellWaves.length > 0) return sceneOceanSwell(o, data, safeFloor, normalized);
+    if (Array.isArray(o.swellWaves) && o.swellWaves.length > 0) return Object.assign(sceneOceanSwell(o, data, safeFloor, normalized), { table: create(Object.assign({}, o, { swellWaves: null }), quality, safeFloor, normalized) });
     if (!normalized) for (const [key, fallback] of Object.entries({waveHeight:.8, waveLength:18, choppiness:.6, speed:1, surf:.5})) {
       if (!Number.isFinite(o[key]) || o[key] === 0) o[key] = fallback;
     }
@@ -68,7 +68,7 @@
       return b.minHeight + value * (b.maxHeight - b.minHeight);
     };
   }
-  function probe(host: any, ocean: any, seconds: any, seq: any, quality: any) { const n = Math.min(64, Math.max(0, Math.floor(host[10]) || 0)); if (!n) return; if (host.gerstnerFor !== ocean || host.gerstnerQ !== quality) { host.gerstnerFor = ocean; host.gerstnerQ = quality; host.gerstner = create(Array.isArray(ocean.swellWaves) ? Object.assign({}, ocean, { swellWaves: null }) : ocean, quality, ocean.bathymetry, true); } for (let i = 0; i < n; i++) { const s = sample(host.gerstner, host[18 + 2 * i], host[19 + 2 * i], seconds); host[146 + 3 * i] = s.y; host[147 + 3 * i] = s.normal.x; host[148 + 3 * i] = s.normal.z; } host[11] = seq; host[12] = 0; host[13] = 3; host[14] = n; host[15] = 0; host[16] = performance.timeOrigin + performance.now(); host[17]++; host[339] = host[338]; }
+  function probe(host: any, ocean: any, seconds: any, seq: any, quality: any) { const n = Math.min(64, Math.max(0, Math.floor(host[10]) || 0)); if (!n) return; if (host.gerstnerFor !== ocean || host.gerstnerQ !== quality) { host.gerstnerFor = ocean; host.gerstnerQ = quality; const q = create(ocean, quality, ocean.bathymetry, true); host.gerstner = q.table || q; } for (let i = 0; i < n; i++) { const s = sample(host.gerstner, host[18 + 2 * i], host[19 + 2 * i], seconds); host[146 + 3 * i] = s.y; host[147 + 3 * i] = s.normal.x; host[148 + 3 * i] = s.normal.z; } host[11] = seq; host[12] = 0; host[13] = 3; host[14] = n; host[15] = 0; host[16] = performance.timeOrigin + performance.now(); host[17]++; host[339] = host[338]; }
   window.__gosx_scene3d_ocean_query_api = window.__gosx_scene3d_ocean_query = { create, evaluate, sample, bathymetry, probe };
 })();
 function sceneOceanFloor(f: any) { return typeof f === "function" ? f : () => -1e4; }
