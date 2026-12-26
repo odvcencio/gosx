@@ -24,6 +24,7 @@ const {
   FakeElement,
   createContext,
   installManualRAF,
+  installManualTimers,
   runScript,
   flushAsyncWork,
   loadVideoSyncJSEngineFactory,
@@ -154,6 +155,11 @@ for (const [name, source] of [["bootstrap-runtime.js", bootstrapRuntimeSource], 
   await env.context.__gosx_dispose_page();
 });
 
+// aborted rejects when the page ends the request.
+const aborted = (init: { signal?: AbortSignal | null }) => new Promise<never>((_, reject) => {
+  init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+});
+
 // openKernelPage opens a page with bootstrap.js alone. Its Go runtime loads when
 // the test calls start, or fails when it calls fail. The runtime of a page with
 // hubs is always there. The engines log their mounts, and the page logs its events.
@@ -164,7 +170,7 @@ function openKernelPage(engines: object[], elements: FakeElement[] = []) {
   const env = createContext({
     elements: ["kernel", "plain", "late", "next"].map((id) => { const mount = new FakeElement("div", null); mount.id = id + "-root"; return mount; }).concat(elements),
     engineFactories: { Helper(ctx) { log.push(ctx.id); return {}; } },
-    fetchRoutes: { "/runtime.wasm": () => answered, "/collab.wasm": { bytes: [] }, "/gosx/surface/runtime.js": { text: "" } },
+    fetchRoutes: { "/runtime.wasm": (_url, init) => Promise.race([answered, aborted(init)]), "/collab.wasm": { bytes: [] }, "/gosx/surface/runtime.js": { text: "" } },
     manifest: { runtime: { path: "/runtime.wasm" }, engines },
   });
   env.document.addEventListener("gosx:ready", () => log.push("ready"));
@@ -291,6 +297,68 @@ test("a page that needs the Go runtime mounts when the load that the page before
   await flushAsyncWork();
   assert.deepEqual(page.log, ["kernel", "ready", "next", "ready"]);
   assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm"]);
+});
+
+const needsRuntime = (page: ReturnType<typeof openKernelPage>) => ({ runtime: page.runtime, engines: [kernelPageEngine("next", { runtime: "shared" })] });
+
+test("a page that needs the Go runtime loads it again if the download of the page before stands still", async () => {
+  const kernel = (page: ReturnType<typeof openKernelPage>) => ({ runtime: page.runtime, engines: [kernelPageEngine("plain", { runtime: "kernel" })] });
+  const ways: Record<string, (page: ReturnType<typeof openKernelPage>) => Promise<void>> = {
+    navigation: (page) => page.navigate(needsRuntime(page)),
+    "streamed part": (page) => page.gosx.applyManifestDelta(needsRuntime(page)),
+    // The second page or part with a kernel engine goes on with the same download.
+    "second kernel page": async (page) => { await page.navigate(kernel(page)); await flushAsyncWork(); await page.navigate(needsRuntime(page)); },
+    "streamed kernel part": async (page) => { await page.gosx.applyManifestDelta(kernel(page)); await page.navigate(needsRuntime(page)); },
+  };
+  for (const [name, open] of Object.entries(ways)) {
+    const page = openKernelPage([kernelPageEngine("kernel", { runtime: "kernel" })]);
+    await flushAsyncWork();
+    const timers = installManualTimers(page.env.context);
+    const next = open(page);
+    await flushAsyncWork();
+    await flushAsyncWork();
+    assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm"], name);
+    assert.ok(!page.log.includes("next"), name);
+    timers.runInterval(20000);
+    await flushAsyncWork();
+    assert.deepEqual(page.runtimeLoads(), ["/runtime.wasm", "/runtime.wasm"], name);
+    // Chrome's cache can still wait for the first download, and would keep the second waiting.
+    assert.deepEqual(page.env.fetchCalls.map((entry) => entry.init?.cache), ["default", "reload"], name);
+    page.start();
+    await next;
+    await flushAsyncWork();
+    assert.deepEqual(page.log.slice(-2), ["next", "ready"], name);
+    assert.equal(page.env.consoleLogs.error.length, 1, name);
+    assert.equal(timers.runInterval(20000), 0, name);
+  }
+});
+
+test("a page that needs the Go runtime doesn't end a slow download that goes on", async () => {
+  const page = openKernelPage([kernelPageEngine("plain")]);
+  await flushAsyncWork();
+  let body!: ReadableStreamDefaultController<Uint8Array>;
+  let loads = 0;
+  page.env.context.fetch = async (_url: string, init: RequestInit) => {
+    loads++;
+    return new Response(new ReadableStream({ start(controller) { body = controller; init.signal?.addEventListener("abort", () => controller.error(new Error("aborted"))); } }));
+  };
+  await page.gosx.applyManifestDelta({ runtime: page.runtime, engines: [kernelPageEngine("late", { runtime: "kernel" })] });
+  const timers = installManualTimers(page.env.context);
+  const next = page.navigate(needsRuntime(page));
+  await flushAsyncWork();
+  for (let part = 0; part < 5; part++) {
+    body.enqueue(new Uint8Array(0)); // The manifest has the hash of no bytes.
+    await flushAsyncWork();
+    timers.runDelay(20000);
+    timers.runInterval(20000);
+    await flushAsyncWork();
+  }
+  assert.equal(loads, 1);
+  body.close();
+  await next;
+  await flushAsyncWork();
+  assert.deepEqual([loads, page.log], [1, ["plain", "ready", "late", "next", "ready"]]);
+  assert.deepEqual(page.env.consoleLogs.error, []);
 });
 
 test("a page that needs a runtime which the page before couldn't load tries again", async () => {
