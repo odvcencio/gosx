@@ -121,7 +121,7 @@ interface PageNamespace {
   reportIssue(issue: EngineIssue): void;
   document: { get(): object };
   scene3d?: {
-    dispatchPoseFrame?: DispatchFrame; dispatchMotionFrame?: DispatchFrame; dispatchClipFrame?: DispatchFrame;
+    dispatchPoseFrame?: DispatchFrame; dispatchMotionFrame?: DispatchFrame; dispatchClipFrame?: DispatchFrame; dispatchCrowdFrame?: DispatchFrame;
     whenReady?(target: string, options: { signal: AbortSignal }): Promise<boolean>;
     oceanWater?(target: string, sink?: OceanSink, stop?: boolean): Float64Array;
   };
@@ -515,6 +515,30 @@ test("binary frames reach the Scene3D entry points without copying", async () =>
   assert.equal(stats.frameBytes, 3 + 2 + 1 + 2 + 3);
 });
 
+test("crowd frames cross between engine worker and Scene3D page API without copying", async () => {
+  const dispatched: [string, Uint8Array][] = [];
+  const page = bootPage();
+  page.win.__gosx.scene3d = {
+    dispatchCrowdFrame: (t, b) => { dispatched.push([t, b]); return Promise.resolve(); },
+  };
+  const { worker } = await mounted(page);
+  const crowd = new Uint8Array([10, 11, 12, 13]).buffer;
+  worker.say({ t: "frame", kind: "crowd", target: "arena", buf: crowd });
+  assert.equal(dispatched.length, 1);
+  assert.equal(dispatched[0][0], "arena");
+  assert.equal(dispatched[0][1].buffer, crowd, "crowd frame shares transferred buffer");
+
+  const w = await mountedWorker();
+  const owned = new Uint8Array([20, 21, 22]);
+  const res = await w.scope.__gosx.scene3d.dispatchCrowdFrame("arena", owned);
+  assert.deepEqual(plain(res), { queued: true });
+  const frame = w.of("frame")[0];
+  assert.equal(frame.msg.kind, "crowd");
+  assert.equal(frame.msg.target, "arena");
+  assert.equal(frame.msg.buf, owned.buffer);
+  assert.equal(frame.transfer[0], owned.buffer);
+});
+
 test("a rejected frame dispatch is reported as an engine event", async () => {
   const page = bootPage();
   page.win.__gosx.scene3d = { dispatchPoseFrame: () => Promise.reject(new Error("stale revision")) };
@@ -643,6 +667,7 @@ interface WorkerScope {
       dispatchPoseFrame(target: string, bytes: Uint8Array, options?: object): Promise<FrameResult>;
       dispatchMotionFrame(target: string, bytes: Uint8Array, options?: object): Promise<FrameResult>;
       dispatchClipFrame(target: string, bytes: Uint8Array, options?: object): Promise<FrameResult>;
+      dispatchCrowdFrame(target: string, bytes: Uint8Array, options?: object): Promise<FrameResult>;
       applyInstanceStream(target: string, bytes: Uint8Array): FrameResult;
       applyDataTexture(target: string, bytes: Uint8Array): FrameResult;
     };
