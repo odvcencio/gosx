@@ -970,7 +970,7 @@ func (s *Server) watchEvents(stop <-chan struct{}, watcher *fsnotify.Watcher, ta
 				return nil
 			}
 			if event.Op&fsnotify.Create != 0 {
-				s.watchCreatedDirs(event.Name, watcher.Add)
+				queuePending(s.watchCreatedDirs(event.Name, watcher.Add))
 			}
 			if isDirectDependencyGoEvent(targets, event) {
 				previousRefreshFailed := refreshFailed
@@ -1194,14 +1194,32 @@ func (s *Server) syncDependencyWatches(watcher *fsnotify.Watcher, current, next 
 	}
 }
 
-func (s *Server) watchCreatedDirs(path string, add func(string) error) {
+// watchCreatedDirs watches a new directory and those inside it. It returns the
+// project files that are in them already: a file that was there before the watch,
+// for example in a directory that was moved here, sends no event.
+func (s *Server) watchCreatedDirs(path string, add func(string) error) []string {
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() || shouldSkipDir(info.Name()) || pathHasSkippedDir(s.Dir, path) {
-		return
+		return nil
 	}
 	if err := addProjectWatchDirs(path, add); err != nil {
 		s.logf("watch new directory failed: %v", err)
 	}
+	var files []string
+	_ = filepath.WalkDir(path, func(file string, entry os.DirEntry, walkErr error) error {
+		switch {
+		case walkErr != nil:
+			return nil
+		case entry.IsDir():
+			if file != path && shouldSkipDir(entry.Name()) {
+				return filepath.SkipDir
+			}
+		case isProjectWatchEvent(s.Dir, fsnotify.Event{Name: file, Op: fsnotify.Create}):
+			files = append(files, canonicalWatchEventPath(file))
+		}
+		return nil
+	})
+	return files
 }
 
 // handleProjectChange routes a batch of changed source paths through the

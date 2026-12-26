@@ -2330,3 +2330,69 @@ func TestFSNotifyFlushesContinuousEdits(t *testing.T) {
 		}
 	}
 }
+
+// TestFSNotifyReportsFilesInMovedDirectory moves a directory into the project.
+// Its files send no events of their own.
+func TestFSNotifyReportsFilesInMovedDirectory(t *testing.T) {
+	root, outside := resolvedTempDir(t), resolvedTempDir(t)
+	main := filepath.Join(root, "main.go")
+	writeTestFile(t, main, []byte("package main\n"))
+	writeTestFile(t, filepath.Join(outside, "pages", "about", "page.go"), []byte("package about\n"))
+	writeTestFile(t, filepath.Join(outside, "pages", "node_modules", "skipped.js"), []byte("//\n"))
+	writeTestFile(t, filepath.Join(outside, "pages", "about", "notes.tmp"), []byte("not watched\n"))
+
+	stop := make(chan struct{})
+	batches := make(chan []string)
+	s := &Server{
+		Dir:  root,
+		Logf: func(string, ...any) {},
+		PreflightChange: func(paths []string) error {
+			select {
+			case batches <- slices.Clone(paths):
+			case <-stop:
+			}
+			return nil
+		},
+		OnChange: func() error { return nil },
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.watchWithFSNotify(stop) }()
+	defer func() {
+		close(stop)
+		if err := <-done; err != nil {
+			t.Errorf("watchWithFSNotify: %v", err)
+		}
+	}()
+
+	deadline := time.After(10 * time.Second)
+	// The first batch shows that the watcher runs.
+	for started, i := false, 0; !started; i++ {
+		writeTestFile(t, main, []byte(fmt.Sprintf("package main\n// edit %d\n", i)))
+		select {
+		case <-batches:
+			started = true
+		case <-deadline:
+			t.Fatal("the watcher did not start")
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	if err := os.Rename(filepath.Join(outside, "pages"), filepath.Join(root, "pages")); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(root, "pages", "about", "page.go")
+	for {
+		select {
+		case batch := <-batches:
+			for _, path := range batch {
+				if path != main && path != want {
+					t.Errorf("reported %s", path)
+				}
+			}
+			if slices.Contains(batch, want) {
+				return
+			}
+		case <-deadline:
+			t.Fatalf("%s was never reported", want)
+		}
+	}
+}
