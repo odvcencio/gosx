@@ -679,7 +679,7 @@ func renderEnvironment(env scene.EnvironmentIR) engine.RenderEnvironment {
 		SkyColor: env.SkyColor, SkyIntensity: env.SkyIntensity, GroundColor: env.GroundColor,
 		GroundIntensity: env.GroundIntensity, Exposure: env.Exposure, ToneMapping: env.ToneMapping,
 		EnvMap: env.EnvMap, EnvIntensity: env.EnvIntensity, EnvRotation: env.EnvRotation,
-		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind),
+		FogColor: env.FogColor, FogDensity: env.FogDensity, Sky: renderSky(env.Sky), Ocean: renderOcean(env.Ocean), Subsurface: renderSubsurface(env.HairSSS), Wind: renderWind(env.Wind),
 		ClusteredLighting: env.ClusteredLighting}
 }
 
@@ -704,6 +704,15 @@ func renderSubsurface(c *scene.HairSSSConfig) *engine.RenderSubsurface {
 		return nil
 	}
 	return &engine.RenderSubsurface{ScatterRadius: c.ScatterRadius, Samples: c.SampleCount}
+}
+
+func renderOcean(o *scene.Ocean) *engine.RenderOcean {
+	if o == nil {
+		return nil
+	}
+	return &engine.RenderOcean{Level: o.Level, WindDirection: o.WindDirection, WaveHeight: o.WaveHeight, WaveLength: o.WaveLength,
+		Choppiness: o.Choppiness, Speed: o.Speed, DeepColor: o.DeepColor, ShallowColor: o.ShallowColor, ScatterColor: o.ScatterColor,
+		FoamColor: o.FoamColor, Clarity: o.Clarity, Roughness: o.Roughness, Foam: o.Foam, Extent: o.Extent}
 }
 
 func renderSky(sky *scene.Sky) *engine.RenderSky {
