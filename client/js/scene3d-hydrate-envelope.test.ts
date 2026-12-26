@@ -745,7 +745,7 @@ test("a reverse-order stale model settlement cannot publish over the same-id win
 
 test("no-code Scene3D rejects before hydrate, canvas creation, or registration", () => {
   const source = fs.readFileSync(
-    path.join(__dirname, "bootstrap-src", "26b-feature-engines-prefix.ts"),
+    path.join(__dirname, "bootstrap-src", "26b3-feature-engine-surfaces.ts"),
     "utf8",
   );
   const start = source.indexOf("async function mountSurfaceKind");

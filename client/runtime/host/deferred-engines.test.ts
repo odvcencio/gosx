@@ -206,6 +206,8 @@ test("bootstrap selects deferred support and delays Scene3D feature loading", as
     manifestNeedsTextLayoutFeature: () => false,
     syncDeferredSceneScriptConfig: () => synced.push(true),
   });
+  let board: object | null = null;
+  Object.assign(page.context.document, { querySelector: () => board });
   loadFunction(tail, "manifestFeatureNames", page.context);
   loadFunction(tail, "ensureManifestFeatures", page.context);
   const names = (engines: EngineEntry[]) => Array.from(page.context.manifestFeatureNames({ engines }));
@@ -217,6 +219,9 @@ test("bootstrap selects deferred support and delays Scene3D feature loading", as
   await page.context.ensureManifestFeatures({ engines: [entry] });
   assert.deepEqual(synced, [true], "soft navigation refreshes deferred Scene3D chunk metadata");
   assert.deepEqual(page.calls, [["feature", "engines"], ["feature", "deferred-engines"]]);
+  board = {};
+  await page.context.ensureManifestFeatures({ engines: [entry] });
+  assert.deepEqual(page.calls.slice(2), [["feature", "engine-surfaces"], ["feature", "engines"], ["feature", "deferred-engines"]], "a page with a canvas board asks for its file early");
 });
 
 test("bootstrap routes visible entries through the gate and preserves preflight errors", async () => {

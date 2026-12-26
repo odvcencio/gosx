@@ -37,7 +37,7 @@ const {
 
 test("bootstrap discovers canvas2d surface-kind placeholders without touching the bytecode path", () => {
   const source = fs.readFileSync(
-    path.join(__dirname, "bootstrap-src", "26b-feature-engines-prefix.ts"),
+    path.join(__dirname, "bootstrap-src", "26b3-feature-engine-surfaces.ts"),
     "utf8",
   );
 
@@ -64,23 +64,17 @@ test("bootstrap discovers canvas2d surface-kind placeholders without touching th
   assert.match(source, /querySelectorAll\("\[data-gosx-engine-bytecode\]"\)/);
 });
 
-test("bootstrap engines feature runs canvas2d surface-kind mount on runtime ready", () => {
-  const suffix = fs.readFileSync(
-    path.join(__dirname, "bootstrap-src", "26b-feature-engines-suffix.ts"),
-    "utf8",
-  );
-
-  // runtimeReady must fan out to the surface-kind mount alongside the existing
-  // engine + engine-surface mounts. isNavigationBootstrap threads through so
-  // mountAllEngines' "engine-remounted" telemetry never fires on a first load.
-  assert.match(suffix, /mountAllEngines\(manifest, reuseEngineIDs, isNavigationBootstrap\)/);
-  assert.match(suffix, /mountAllEngineSurfaces\(\)/);
-  assert.match(suffix, /mountAllSurfaceKinds\(\)/);
+test("the engine and the engine-surfaces features mount what is theirs on runtime ready", () => {
+  const read = (name: string) => fs.readFileSync(path.join(__dirname, "bootstrap-src", name), "utf8");
+  // isNavigationBootstrap threads through so mountAllEngines' "engine-remounted"
+  // telemetry never fires on a first load.
+  assert.match(read("26b-feature-engines-suffix.ts"), /mountAllEngines\(manifest, reuseEngineIDs, isNavigationBootstrap\), mountSurfaces\(manifest\)/);
+  assert.match(read("26b3-feature-engine-surfaces.ts"), /runtimeReady\(\) \{\s*return Promise\.all\(\[mountAllEngineSurfaces\(\), mountAllSurfaceKinds\(\)\]\);/);
 });
 
 test("bootstrap starts a canvas2d paint loop (tick + render + paint) only for the canvas2d surface kind", () => {
   const source = fs.readFileSync(
-    path.join(__dirname, "bootstrap-src", "26b-feature-engines-prefix.ts"),
+    path.join(__dirname, "bootstrap-src", "26b3-feature-engine-surfaces.ts"),
     "utf8",
   );
 

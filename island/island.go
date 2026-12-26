@@ -1499,6 +1499,12 @@ func (r *Renderer) FeaturePaths() map[string]string {
 			paths[lazy] = r.requiredFeaturePath(lazy)
 		}
 	}
+	// The engines feature fetches this one itself on a page that holds a canvas
+	// board or an engine surface. The server doesn't know: neither is in the
+	// manifest, and a deferred block can bring one later.
+	if paths["engines"] != "" {
+		paths["engine-surfaces"] = r.requiredFeaturePath("engine-surfaces")
+	}
 	if len(paths) == 0 {
 		return nil
 	}

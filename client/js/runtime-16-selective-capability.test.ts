@@ -18,6 +18,7 @@ const {
   bootstrapRuntimeSource,
   bootstrapFeatureIslandsSource,
   bootstrapFeatureEnginesSource,
+  bootstrapFeatureEngineSurfacesSource,
   bootstrapFeatureHubsSource,
   FakeTextNode,
   FakeElement,
@@ -537,6 +538,7 @@ test("shared-runtime engine render bundle normalizes camera/labels/html/surfaces
     },
     fetchRoutes: {
       "/gosx/bootstrap-feature-engines.js": { text: bootstrapFeatureEnginesSource },
+      "/gosx/bootstrap-feature-engine-surfaces.js": { text: bootstrapFeatureEngineSurfacesSource },
       "/runtime.wasm": { bytes: [0, 97, 115, 109] },
     },
     manifest: {
