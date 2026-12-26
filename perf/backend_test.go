@@ -60,6 +60,9 @@ func TestGPUFlagsForBackend(t *testing.T) {
 	if !slices.Contains(webgl, "--enable-webgl") || !slices.Contains(webgl, "--use-angle=swiftshader") {
 		t.Fatalf("webgl flags missing SwiftShader WebGL pins: %v", webgl)
 	}
+	if !slices.Contains(webgl, "--disable-gpu-compositing") {
+		t.Fatalf("webgl flags draw the page itself on the emulated GPU: %v", webgl)
+	}
 	webgl[0] = "mutated"
 	if GPUFlagsForBackend(BackendWebGL)[0] == "mutated" {
 		t.Fatal("GPUFlagsForBackend(webgl) returned aliased slice")

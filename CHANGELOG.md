@@ -98,6 +98,8 @@
 
 ### Fixed
 
+- **The page's first picture in `gosx perf --backend webgl` (`perf`):** the page itself is drawn on the CPU, as a browser without a graphics card does. Before, the first picture could show up more than a second late in the report.
+
 - **3-axis floating-origin environment and LOD center rebasing (`client/runtime/scene3d`, #1207):** `world-host.ts` rebases `lodCenter` arrays and objects without mutating caller records, shifts `terrain` (without double-shifting `layers` via `heightOffset`), `ocean` (linear bounds and `signed-sqrt` `heightOffset`), `volumetricFog`/`volumetrics` (`baseHeight` up to ±1e6 m and light arrays), and authored `waterWakes` emitters on all 3 axes; `terrain.ts` keeps `nodeMin`/`nodeMax` relative to `baseY` and invalidates `shadowID` via `sceneTerrainPlace` when moved; `foliage-wgpu.mts` refreshes terrain uniforms in place without reallocating `terrainBuffer`; `water-wakes-bridge.ts` aligns wake origins even while paused (`delta === 0`).
 
 - **Meshes that spin or float (`scene`, `client/vm`):**

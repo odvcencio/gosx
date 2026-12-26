@@ -51,6 +51,11 @@ func GPUFlagsForBackend(backend string) []string {
 			"--enable-unsafe-swiftshader",
 			"--enable-webgl",
 			"--ignore-gpu-blocklist",
+			// The flags above would also draw the page itself on the emulated
+			// GPU. Its first frame then takes over a second, which LCP counts
+			// although no visitor sees it: without a GPU, Chrome draws pages
+			// on the CPU and uses SwiftShader only for WebGL.
+			"--disable-gpu-compositing",
 		}
 	default:
 		return browsertest.HardwareOrSwiftShaderGPUFlags()
