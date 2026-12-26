@@ -891,3 +891,24 @@ test("Batch 1 WebGPU composes transparency at render size before TAAU and keeps 
     samples: 4, depthView: rawDepth, resolvedDepthView: resolvedDepth, colorView: composite,
   }).length, 0);
 });
+
+test("wgpuInspectorShader parenthesizes multiplicative and bitwise-xor operands (WGSL §15.10)", () => {
+  const ctx = vm.createContext({});
+  const src = fs.readFileSync(path.join(scene3DDir, "webgpu-inspector.ts"), "utf8");
+  vm.runInContext(transpileTS(src, "webgpu-inspector.ts"), ctx, { filename: "webgpu-inspector.ts" });
+  const wgsl: string = ctx.wgpuInspectorShader("texture_2d<u32>");
+  const stripParens = (line: string): string => {
+    for (;;) {
+      const next = line.replace(/\([^()]*\)/g, "");
+      if (next === line) return line;
+      line = next;
+    }
+  };
+  const bad: string[] = [];
+  for (const raw of wgsl.split("\n")) {
+    const top = stripParens(raw.replace(/\/\/.*$/, ""));
+    if (top.includes("*") && top.includes("^")) bad.push(raw.trim());
+  }
+  assert.deepEqual(bad, [], "WGSL forbids mixing '*' and '^' without parentheses (rejected by Tint/Dawn)");
+  assert.match(wgsl, /\(\(cluster \+ 1u\) \* 2654435769u\) \^ select\(0u, v\.z \* 2246822519u, cfg\.z == 6\.0\)/);
+});
