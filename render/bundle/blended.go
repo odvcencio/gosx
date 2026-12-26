@@ -51,6 +51,7 @@ type litVariant struct {
 	// mirrors is the scene bind group of the opaque pipelines that the two above
 	// copy. A new environment map or a larger light buffer replaces it.
 	mirrors gpu.BindGroup
+	scene   gpu.Buffer // the scene uniform, unless it is that of the opaque pipelines
 }
 
 // litVariantRecipes describes the pipelines of a variant. edit changes the
@@ -92,11 +93,15 @@ func (r *Renderer) bindLitVariant(v *litVariant, name string, env engine.RenderE
 	if err != nil {
 		return err
 	}
-	rigid, err := r.createLitSceneBindGroup(v.rigid.GetBindGroupLayout(0), textures, "bundle.lit."+name+".bindgroup")
+	scene := v.scene
+	if scene == nil {
+		scene = r.sceneUniformBuf
+	}
+	rigid, err := r.createLitSceneBindGroup(v.rigid.GetBindGroupLayout(0), scene, textures, "bundle.lit."+name+".bindgroup")
 	if err != nil {
 		return fmt.Errorf("bundle.bindLitVariant: %w", err)
 	}
-	skinned, err := r.createLitSceneBindGroup(v.skinned.GetBindGroupLayout(0), textures, "bundle.lit.skinned."+name+".bindgroup")
+	skinned, err := r.createLitSceneBindGroup(v.skinned.GetBindGroupLayout(0), scene, textures, "bundle.lit.skinned."+name+".bindgroup")
 	if err != nil {
 		rigid.Destroy()
 		return fmt.Errorf("bundle.bindLitVariant: %w", err)
@@ -293,11 +298,11 @@ func (r *Renderer) drawBlended(pass gpu.RenderPassEncoder, b *engine.RenderBundl
 			st, mesh := &r.meshStates[draw.index], b.InstancedMeshes[draw.index]
 			var bones gpu.BindGroup
 			if bones, err = r.meshBones(mesh, v.skinned, use); err == nil {
-				err = r.drawSkinnedMesh(pass, st, mesh, material, bones)
+				err = r.drawSkinnedMesh(pass, st, mesh, material, bones, false)
 			}
 		default:
 			st := &r.meshStates[draw.index]
-			r.drawRigidMesh(pass, st, b.InstancedMeshes[draw.index].ID, material)
+			r.drawRigidMesh(pass, st, b.InstancedMeshes[draw.index].ID, material, false)
 		}
 		if err != nil {
 			return err
@@ -326,8 +331,21 @@ func pointDepth(m mat4, x, y, z float64) float64 {
 	return float64(float64(m[2])*x) + float64(float64(m[6])*y) + float64(float64(m[10])*z) + float64(m[14])
 }
 
+// drawInstances draws the copies that the main camera sees. everyCopy is for another camera,
+// which also sees copies that the cull pass left out. Copies from an outside compute pass
+// are drawn as they come.
+func drawInstances(pass gpu.RenderPassEncoder, st *meshFrameState, instances, args gpu.Buffer, everyCopy bool) {
+	if everyCopy && st.cull != nil && instances == st.cull.outputBuf {
+		pass.SetVertexBuffer(4, st.cull.inputBuf)
+		pass.Draw(st.vertexCount, st.instanceCount, 0, 0)
+		return
+	}
+	pass.SetVertexBuffer(4, instances)
+	pass.DrawIndirect(args, 0)
+}
+
 // drawRigidMesh draws one instanced mesh with the pipeline that the pass holds.
-func (r *Renderer) drawRigidMesh(pass gpu.RenderPassEncoder, st *meshFrameState, id string, material gpu.BindGroup) {
+func (r *Renderer) drawRigidMesh(pass gpu.RenderPassEncoder, st *meshFrameState, id string, material gpu.BindGroup, everyCopy bool) {
 	inst, args, ok := r.instanceDrawSource(st)
 	if !ok {
 		// Unreachable: prepareMeshStates gives every drawable slot cull
@@ -341,12 +359,11 @@ func (r *Renderer) drawRigidMesh(pass gpu.RenderPassEncoder, st *meshFrameState,
 	pass.SetVertexBuffer(1, st.prim.colors)
 	pass.SetVertexBuffer(2, normBuf)
 	pass.SetVertexBuffer(3, st.prim.uvs)
-	pass.SetVertexBuffer(4, inst)
-	pass.DrawIndirect(args, 0)
+	drawInstances(pass, st, inst, args, everyCopy)
 }
 
 // drawSkinnedMesh draws one skinned mesh with the pipeline that the pass holds.
-func (r *Renderer) drawSkinnedMesh(pass gpu.RenderPassEncoder, st *meshFrameState, im engine.RenderInstancedMesh, material, bones gpu.BindGroup) error {
+func (r *Renderer) drawSkinnedMesh(pass gpu.RenderPassEncoder, st *meshFrameState, im engine.RenderInstancedMesh, material, bones gpu.BindGroup, everyCopy bool) error {
 	inst, args, ok := r.instanceDrawSource(st)
 	if !ok {
 		return nil
@@ -365,8 +382,7 @@ func (r *Renderer) drawSkinnedMesh(pass gpu.RenderPassEncoder, st *meshFrameStat
 	pass.SetVertexBuffer(5, skin.joints)
 	pass.SetVertexBuffer(6, skin.weights)
 	pass.SetVertexBuffer(7, skin.bindPose)
-	pass.SetVertexBuffer(4, inst)
-	pass.DrawIndirect(args, 0)
+	drawInstances(pass, st, inst, args, everyCopy)
 	return nil
 }
 

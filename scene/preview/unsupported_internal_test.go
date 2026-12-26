@@ -427,6 +427,12 @@ func TestDrawnFieldsChangeAPixelAndAreNotReported(t *testing.T) {
 					value = record.at(&ir)
 					base = renderProbe(t, ir)
 					value.FieldByName(name).SetBool(false)
+				case "PlanarReflection":
+					// Glass is not in the mirror, so the probe is a plain box here.
+					ir.Objects = []scene.ObjectIR{{ID: "probe", Kind: "box", Width: 2, Height: 2, Depth: 0.2, Color: "#ff0000"}}
+					ir.Environment.Ocean = &scene.Ocean{Level: -0.4, Reflections: &scene.OceanReflections{Mode: "planar"}}
+					base = renderProbe(t, ir)
+					record.at(&ir).FieldByName(name).Set(reflect.ValueOf(scene.Bool(false)))
 				case "Vertices":
 					field.Set(reflect.ValueOf(&scene.MeshVertices{Positions: []float64{-1, -1, 0, 1, -1, 0, 0, 1, 0}}))
 				default:

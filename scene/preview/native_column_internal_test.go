@@ -170,16 +170,24 @@ var nativeColumn = map[capability.Feature]columnCase{
 			if same(renderProbe(t, mirror), renderProbe(t, wall)) {
 				t.Error("reflections change no pixel")
 			}
-			checkOcean := func(mode string, want bool) {
-				t.Helper()
+			below := probeScene()
+			below.Objects = wall.Objects
+			below.Environment.Ocean = &scene.Ocean{Level: -0.4, Reflections: &scene.OceanReflections{Mode: "planar"}}
+			if same(renderProbe(t, below), renderProbe(t, wall)) {
+				t.Error("planar reflections change no pixel")
+			}
+			hidden := below
+			hidden.Objects = []scene.ObjectIR{wall.Objects[0]}
+			hidden.Objects[0].PlanarReflection = scene.Bool(false)
+			if !same(renderProbe(t, hidden), renderProbe(t, wall)) {
+				t.Error("the water shows a mesh with PlanarReflection false")
+			}
+			for _, mode := range []string{"ssr", "planar", "ssr+planar"} {
 				ocean := scene.Ocean{Reflections: &scene.OceanReflections{Mode: mode}}
-				if got, found := environmentDiagnostic(scene.EnvironmentIR{Ocean: &ocean}); found != want || found && !strings.Contains(got.Message, "ocean.reflections.planar") {
+				if got, found := environmentDiagnostic(scene.EnvironmentIR{Ocean: &ocean}); found {
 					t.Errorf("reflections %q are reported as %q", mode, got.Message)
 				}
 			}
-			checkOcean("ssr", false)
-			checkOcean("planar", true)
-			checkOcean("ssr+planar", true)
 		}},
 	capability.FeatureSkyEnvironment: {works: func(t *testing.T) {
 		ir := probeScene()

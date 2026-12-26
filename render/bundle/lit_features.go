@@ -318,9 +318,9 @@ func (r *Renderer) ensureLitPipelines() error {
 	return nil
 }
 
-func (r *Renderer) litVariants() [8]*litVariant {
+func (r *Renderer) litVariants() [9]*litVariant {
 	return [...]*litVariant{&r.blended, &r.depthWriting, &r.depthless, &r.overlays[0], &r.overlays[1], &r.weighted,
-		&r.normals.litVariant, &r.strengths.litVariant}
+		&r.normals.litVariant, &r.strengths.litVariant, &r.planar.litVariant}
 }
 
 // dropLitPipelines also drops the bind groups, because each belongs to the pipeline

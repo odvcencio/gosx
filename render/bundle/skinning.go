@@ -77,6 +77,7 @@ const (
 	depthlessBones
 	depthWritingBones
 	subsurfaceBones
+	mirrorBones
 	paletteUses
 )
 

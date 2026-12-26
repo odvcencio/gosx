@@ -35,8 +35,10 @@ func (r *RenderPassEncoder) copyMirror(dst postTarget) bool {
 // seaMirror is the uniform and the textures of oceanfft/reflect.wgsl in render/bundle.
 type seaMirror struct {
 	drawn, inverse  [16]float64
+	below           [16]float64 // the camera below the water
 	strength, steps float64
 	color           textureBinding
+	planar          textureBinding // what that camera sees, or no texture
 	depth           *Texture
 	eye             [3]float64
 	linear          bool
@@ -44,7 +46,7 @@ type seaMirror struct {
 
 // seaMirrorOf reads the bind group of a sea. It returns nil for one without reflections.
 func seaMirrorOf(group *BindGroup, eye [3]float64, linear bool) *seaMirror {
-	m := seaMirror{eye: eye, linear: linear}
+	m, hasPlanar := seaMirror{eye: eye, linear: linear}, false
 	for _, entry := range group.desc.Entries {
 		view, _ := entry.TextureView.(*TextureView)
 		switch entry.Binding {
@@ -53,17 +55,22 @@ func seaMirrorOf(group *BindGroup, eye [3]float64, linear bool) *seaMirror {
 			if !ok || len(uniform.data) < 208 {
 				return nil
 			}
-			drawn, inverse := readMat4At(uniform, 0), readMat4At(uniform, 64)
+			drawn, inverse, below := readMat4At(uniform, 0), readMat4At(uniform, 64), readMat4At(uniform, 128)
 			for i := range drawn {
-				m.drawn[i], m.inverse[i] = float64(drawn[i]), float64(inverse[i])
+				m.drawn[i], m.inverse[i], m.below[i] = float64(drawn[i]), float64(inverse[i]), float64(below[i])
 			}
 			settings := readVec4At(uniform.data, 192)
-			m.strength, m.steps = float64(settings[0]), float64(settings[1])
+			m.strength, m.steps, hasPlanar = float64(settings[0]), float64(settings[1]), settings[2] > 0.5
 		case 5:
 			m.color = textureBinding{tex: view.owner, clamped: true}
 		case 6:
 			m.depth = view.owner
+		case 7:
+			m.planar = textureBinding{tex: view.owner, clamped: true}
 		}
+	}
+	if !hasPlanar {
+		m.planar.tex = nil
 	}
 	if m.strength <= 0 || m.depth == nil || m.color.tex == nil {
 		return nil
@@ -80,7 +87,11 @@ func apply64(m *[16]float64, x, y, z float64) (out [4]float64) {
 
 // seen is where the picture shows a point, and how far in front of the camera it is.
 func (m *seaMirror) seen(p [3]float64) (u, v, w float64) {
-	c := apply64(&m.drawn, p[0], p[1], p[2])
+	return onScreen(&m.drawn, p)
+}
+
+func onScreen(camera *[16]float64, p [3]float64) (u, v, w float64) {
+	c := apply64(camera, p[0], p[1], p[2])
 	return float64(c[0]/c[3]*0.5) + 0.5, 0.5 - float64(c[1]/c[3]*0.5), c[3]
 }
 
@@ -109,7 +120,7 @@ func (m *seaMirror) look(world, ray, normal [3]float64, rough float64, sky [3]fl
 	random := float32(float32(world[0])*127.1) + float32(float32(world[2])*311.7)
 	jitter := float64(float32(det.Sin(float64(random))) * 43758.5453)
 	jitter -= math.Floor(jitter)
-	result, previous := sky, 0.35
+	result, previous := m.lookBelow(world, normal, sky), 0.35
 	for i := range int(m.steps) {
 		step := float64(i)
 		t := 0.6 + float64((step+jitter)*0.7) + float64(step*step*0.65)
@@ -139,10 +150,7 @@ func (m *seaMirror) look(world, ray, normal [3]float64, rough float64, sky [3]fl
 		edge := smoothstep64(0.015, 0.12, math.Min(math.Min(u, v), math.Min(1-u, 1-v)))
 		hit := float64(edge * (1 - smoothstep64(float64(thickness*0.5), thickness, m.behind(p, u, v))))
 		for j, light := range m.color.sampleOneLevel(float32(u), float32(v), 0) {
-			if !m.linear {
-				light = decodeSRGBChannel(max(light, 0))
-			}
-			result[j] = float64(result[j]*(1-hit)) + float64(float64(light)*hit)
+			result[j] = float64(result[j]*(1-hit)) + float64(m.decoded(light)*hit)
 		}
 		break
 	}
@@ -151,6 +159,35 @@ func (m *seaMirror) look(world, ray, normal [3]float64, rough float64, sky [3]fl
 		result[i] = float64(sky[i]*(1-share)) + float64(result[i]*share)
 	}
 	return result
+}
+
+// lookBelow is the part of oceanGeometryReflection that reads the picture from below the
+// water. The waves shift it a little.
+func (m *seaMirror) lookBelow(world, normal, sky [3]float64) [3]float64 {
+	if m.planar.tex == nil {
+		return sky
+	}
+	u, v, w := onScreen(&m.below, world)
+	shift := float64(0.018 * smoothstep64(0, 0.12, math.Min(math.Min(u, v), math.Min(1-u, 1-v))))
+	u, v = u+float64(normal[0]*shift), v+float64(normal[2]*shift)
+	if w <= 0 || u <= 0 || v <= 0 || u >= 1 || v >= 1 {
+		return sky
+	}
+	// sampleAlpha repeats the picture, so the half texel at its border stays out.
+	edgeU, edgeV := 0.5/float64(m.planar.tex.width), 0.5/float64(m.planar.tex.height)
+	inside := [2]float32{float32(min(max(u, edgeU), 1-edgeU)), float32(min(max(v, edgeV), 1-edgeV))}
+	seen, alpha := m.planar.sampleOneLevel(float32(u), float32(v), 0), m.planar.sampleAlpha(inside)
+	for i := range sky {
+		sky[i] = float64(sky[i]*(1-float64(alpha))) + float64(m.decoded(seen[i])*float64(alpha))
+	}
+	return sky
+}
+
+func (m *seaMirror) decoded(light float32) float64 {
+	if m.linear {
+		return float64(light)
+	}
+	return float64(decodeSRGBChannel(max(light, 0)))
 }
 
 // sunPath is oceanSunPath of the shader, for a sun of brightness one.

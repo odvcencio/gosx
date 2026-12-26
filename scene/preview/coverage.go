@@ -212,7 +212,7 @@ func environmentDiagnostic(env scene.EnvironmentIR) (engine.RenderDiagnostic, bo
 			authored bool
 		}{
 			// A shoreline with a terrain has become a bathymetry by now.
-			{"ocean.shoreline", ocean.Shoreline != nil && ocean.Bathymetry == nil}, {"ocean.reflections.planar", ocean.Reflections != nil && strings.Contains(ocean.Reflections.Mode, "planar")},
+			{"ocean.shoreline", ocean.Shoreline != nil && ocean.Bathymetry == nil},
 			{"ocean.masks", len(ocean.Masks) > 0}, {"ocean.wake", ocean.Wake != nil}, {"ocean.presentation", ocean.Presentation != nil && ocean.Spectrum == nil},
 		} {
 			if part.authored {

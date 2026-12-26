@@ -463,7 +463,7 @@ func (r *Renderer) prepareTerrainPass(p *terrainPass, recipe litRecipe, b *engin
 	if err != nil {
 		return err
 	}
-	if p.scene, err = r.createLitSceneBindGroup(p.pipeline.GetBindGroupLayout(0), env, "bundle.terrain.scene"); err != nil {
+	if p.scene, err = r.createLitSceneBindGroup(p.pipeline.GetBindGroupLayout(0), r.sceneUniformBuf, env, "bundle.terrain.scene"); err != nil {
 		return fmt.Errorf("bundle.terrain: %w", err)
 	}
 	entries := []gpu.BindGroupEntry{
