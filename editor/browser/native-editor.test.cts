@@ -96,6 +96,81 @@ async function caretVisible(textarea, clipSelector) {
 }
 const browserTest = (name, run) => test(name, {skip: !modulePath && 'Set GOSX_PLAYWRIGHT_MODULE to run browser contracts'}, run);
 
+// Wait through both render and measurement, including one observer delivery.
+const settleRows = page => page.evaluate(async () => {
+  for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
+});
+
+browserTest('line numbers keep existing rows and measure only the edit in a large buffer', async t => {
+  const source = Array.from({length: 1200}, (_, i) => 'line ' + i).join('\n');
+  const {page, textarea} = await mount(t, source);
+  await settleRows(page);
+  const count = await textarea.evaluate(node => {
+    const gutter = node.parentElement.querySelector('.editor-line-numbers');
+    let rows = 0;
+    const observer = new MutationObserver(records => {
+      for (const r of records) {
+        if (r.target.closest?.('.editor-highlight-layer')) continue;
+        for (const n of r.addedNodes) if (n.nodeType === 1) rows++;
+      }
+    });
+    observer.observe(node.parentElement, {childList: true, subtree: true});
+    window.rowChanges = () => { const result = rows; rows = 0; return result; };
+    return gutter.children.length;
+  });
+  assert.equal(count, 1200);
+  await select(textarea, source.indexOf('line 600') + 6);
+  await page.keyboard.type('X');
+  await settleRows(page);
+  const changed = await page.evaluate(() => window.rowChanges());
+  assert.ok(changed < 8, 'one character added ' + changed + ' elements');
+  await page.keyboard.press('Enter');
+  await settleRows(page);
+  assert.equal(await page.locator('#editor-line-numbers span').last().textContent(), '1201');
+  const inserted = await page.evaluate(() => window.rowChanges());
+  assert.ok(inserted < 8, 'splitting a line added ' + inserted + ' elements');
+  await page.keyboard.press('Backspace');
+  await settleRows(page);
+  assert.equal(await page.locator('#editor-line-numbers span').last().textContent(), '1200');
+  assert.ok(await page.evaluate(() => window.rowChanges()) < 8);
+});
+
+browserTest('line numbers follow a panel resize, soft wraps, and a hidden editor becoming visible', async t => {
+  const {page, textarea} = await mount(t, 'a'.repeat(50) + '\n\nthree');
+  await settleRows(page);
+  const rows = () => page.locator('#editor-line-numbers span').allTextContents();
+  assert.deepEqual(await rows(), ['1', '2', '3']);
+  await textarea.evaluate(node => { node.style.width = '222px'; });
+  await settleRows(page);
+  assert.deepEqual(await rows(), ['1', '.', '.', '2', '3']);
+  await textarea.evaluate(node => {
+    node.parentElement.style.display = 'none';
+    node.value += '\n' + 'x'.repeat(50);
+    node.dispatchEvent(new Event('gosx:remote-input', {bubbles: true}));
+  });
+  await settleRows(page);
+  await textarea.evaluate(node => { node.parentElement.style.display = ''; });
+  await settleRows(page);
+  assert.deepEqual(await rows(), ['1', '.', '.', '2', '3', '4', '.', '.']);
+  await textarea.evaluate(node => { node.style.width = '600px'; });
+  await settleRows(page);
+  assert.deepEqual(await rows(), ['1', '2', '3', '4']);
+});
+
+browserTest('clicks after a wrapped edit use the new blank line before the next frame', async t => {
+  const {page, textarea} = await mount(t, 'a\n\nlast');
+  await settleRows(page);
+  const selection = await textarea.evaluate(node => {
+    node.value = 'a'.repeat(90) + '\n\nlast';
+    node.dispatchEvent(new Event('input', {bubbles: true}));
+    const rect = node.getBoundingClientRect();
+    node.dispatchEvent(new MouseEvent('mousedown', {clientX: rect.left + 64,
+      clientY: rect.top + 8 + 2 * 24 + 12, bubbles: true, cancelable: true}));
+    return [node.selectionStart, node.selectionEnd];
+  });
+  assert.deepEqual(selection, [91, 91]);
+});
+
 browserTest('Code preserves source whitespace and updates stale external highlights before analysis', async t => {
   const source = '// café 🎵\n  \n';
   const {page, textarea} = await mount(t, source);

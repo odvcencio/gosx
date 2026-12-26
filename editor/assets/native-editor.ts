@@ -315,13 +315,10 @@
     let galleryLoaded = false;
     let lastPreviewSource = null;
     let lineMeasure = null;
-    let visualRowMeasureFrame = 0;
-    let visualRowMeasureRevision = 0;
-    const visualRowHeightCache = new Map();
+    let rowLayout = null;
+    let pendingRows = null;
     let renderFrame = 0;
     let visualRowToLine = [];
-    let visualRowMapSource = null;
-    let visualRowMapWidth = 0;
     let preserveWhitespaceOnlyLines = false;
     let composing = false;
     const codeSurface = form.dataset.editorSurface === "code";
@@ -473,6 +470,7 @@
       measure.style.fontVariantLigatures = style.fontVariantLigatures;
       measure.style.fontFeatureSettings = style.fontFeatureSettings;
       measure.style.letterSpacing = style.letterSpacing;
+      measure.style.wordSpacing = style.wordSpacing;
       measure.style.lineHeight = style.lineHeight;
       measure.style.tabSize = style.tabSize;
       measure.style.whiteSpace = style.whiteSpace;
@@ -492,78 +490,144 @@
       return true;
     };
 
-    const buildVisualRows = () => {
-      const source = textarea.value;
-      const lines = source.split("\n");
-      const width = sourceContentWidth();
-      const lineHeight = sourceLineHeight();
-      const measure = ensureLineMeasure();
-      const style = getComputedStyle(textarea);
-      const fontKey = [style.font, style.letterSpacing, style.fontVariantLigatures, style.fontFeatureSettings, style.tabSize, style.lineHeight, style.whiteSpace, style.overflowWrap, style.wordBreak].join("|");
-      syncLineMeasureStyle(measure, width);
-
-      // Populate the measurement subtree as a single write batch. Layout reads
-      // happen together in the next animation frame, never while building rows.
-      const fragment = document.createDocumentFragment();
-      const entries = lines.map((line, index) => {
-        const row = document.createElement("span");
-        row.style.display = "block";
-        row.style.minHeight = `${lineHeight}px`;
-        row.textContent = line === "" ? "\u00a0" : line;
-        fragment.appendChild(row);
-        const cacheKey = `${width}|${lineHeight}|${fontKey}|${line}`;
-        return { row, index, line, cacheKey };
-      });
-      measure.replaceChildren(fragment);
-
-      const revision = ++visualRowMeasureRevision;
-      if (visualRowMeasureFrame) cancelAnimationFrame(visualRowMeasureFrame);
-      visualRowMeasureFrame = requestAnimationFrame(() => {
-        visualRowMeasureFrame = 0;
-        if (revision !== visualRowMeasureRevision || !live()) return;
-
-        const html = [];
-        const rowToLine = [];
-        for (const entry of entries) {
-          let visualRows = visualRowHeightCache.get(entry.cacheKey);
-          if (visualRows === undefined) {
-            const height = entry.row.getBoundingClientRect().height;
-            visualRows = Math.max(1, Math.round(height / lineHeight));
-            visualRowHeightCache.set(entry.cacheKey, visualRows);
-          }
-          html.push(`<span>${entry.index + 1}</span>`);
-          rowToLine.push(entry.index);
-          for (let i = 1; i < visualRows; i += 1) {
-            html.push('<span class="editor-line-continuation">.</span>');
-            rowToLine.push(entry.index);
-          }
+    // Keep the numbered spans stable. A line split in an unwrapped document
+    // needs one more number at the bottom, regardless of where it was made.
+    const paintLineNumbers = (rows) => {
+      const previous = visualRowToLine;
+      visualRowToLine = rows;
+      if (!lineNumbers) return;
+      let first = 0, end = rows.length, oldEnd = previous.length;
+      const gutter = lineNumbers.children;
+      if (gutter.length === oldEnd) {
+        while (first < end && first < oldEnd && rows[first] === previous[first]) first++;
+        if (first === end && first === oldEnd) return;
+        // Keep the suffix only if the first row in it also has the same
+        // kind. A continuation and its number have the same line index.
+        while (end > first && oldEnd > first && rows[end - 1] === previous[oldEnd - 1] &&
+            (rows[end - 1] === rows[end - 2]) === (previous[oldEnd - 1] === previous[oldEnd - 2])) {
+          end--;
+          oldEnd--;
         }
-        // Keep the small cache bounded for long editing sessions.
-        if (visualRowHeightCache.size > 10000) visualRowHeightCache.clear();
-        visualRowToLine = rowToLine;
-        visualRowMapSource = source;
-        visualRowMapWidth = width;
-        if (lineNumbers) lineNumbers.innerHTML = html.join("");
-      });
-      return { source, width };
+      } else {
+        // A server refresh can clear the gutter while retaining the field.
+        oldEnd = gutter.length;
+      }
+      const html = [];
+      for (let i = first; i < end; i++) {
+        html.push(rows[i] === rows[i - 1] ? '<span class="editor-line-continuation">.</span>' : `<span>${rows[i] + 1}</span>`);
+      }
+      if (!first && oldEnd === gutter.length) {
+        lineNumbers.innerHTML = html.join("");
+      } else {
+        const after = gutter[oldEnd];
+        if (oldEnd > first) {
+          const range = document.createRange();
+          range.setStartBefore(gutter[first]);
+          range.setEndAfter(gutter[oldEnd - 1]);
+          range.deleteContents();
+        }
+        if (html.length) {
+          if (after) after.insertAdjacentHTML("beforebegin", html.join(""));
+          else lineNumbers.insertAdjacentHTML("beforeend", html.join(""));
+        }
+      }
+      lineNumbers.scrollTop = textarea.scrollTop;
     };
 
     const renderLineNumbers = () => {
-      const rows = buildVisualRows();
-      // Provide a safe one-number-per-line mapping until measured wrapped rows
-      // are available; the scheduled frame replaces it with the precise map.
-      visualRowToLine = rows.source.split("\n").map((_, index) => index);
-      visualRowMapSource = rows.source;
-      visualRowMapWidth = rows.width;
+      // A collapsed panel has no usable line width. ResizeObserver will
+      // measure it when it gains space, even without a window resize.
+      if (!live() || !textarea.clientWidth) return;
+      const source = textarea.value;
+      const width = sourceContentWidth();
+      const lineHeight = sourceLineHeight();
+      const style = getComputedStyle(textarea);
+      const key = [width, lineHeight, style.font, style.fontFamily, style.fontSize, style.fontStyle, style.fontWeight,
+        style.letterSpacing, style.wordSpacing, style.fontVariantLigatures, style.fontFeatureSettings,
+        style.tabSize, style.lineHeight, style.whiteSpace, style.overflowWrap, style.wordBreak].join("|");
+      if (pendingRows?.source === source && pendingRows.key === key) return;
+      if (pendingRows) {
+        cancelAnimationFrame(pendingRows.frame);
+        pendingRows = null;
+        lineMeasure.replaceChildren();
+      }
+      const previous = rowLayout?.key === key ? rowLayout : null;
+      if (previous?.source === source) {
+        if (lineNumbers && lineNumbers.children.length !== visualRowToLine.length) paintLineNumbers(visualRowToLine);
+        return;
+      }
+
+      // Reuse the last snapshot on both sides of an arbitrary replacement.
+      // Retain no map of past edits. In a paste, measure duplicate lines once.
+      const lines = source.split("\n");
+      const heights = new Array(lines.length);
+      let first = 0, end = lines.length;
+      if (previous) {
+        let oldEnd = previous.lines.length;
+        while (first < end && first < oldEnd && lines[first] === previous.lines[first]) {
+          heights[first] = previous.heights[first];
+          first++;
+        }
+        while (end > first && oldEnd > first && lines[end - 1] === previous.lines[oldEnd - 1]) {
+          heights[--end] = previous.heights[--oldEnd];
+        }
+      }
+
+      const measurements = new Map();
+      const fragment = document.createDocumentFragment();
+      const wraps = style.whiteSpace !== "pre" && style.whiteSpace !== "nowrap";
+      for (let i = first; i < end; i++) {
+        const line = lines[i];
+        if (!wraps || !line) {
+          heights[i] = 1;
+        } else if (!measurements.has(line)) {
+          const row = document.createElement("span");
+          row.style.display = "block";
+          row.textContent = line;
+          fragment.appendChild(row);
+          measurements.set(line, row);
+        }
+      }
+
+      const commit = () => {
+        const sameRows = previous && previous.lines.length === lines.length &&
+          heights.every((height, i) => height === previous.heights[i]);
+        rowLayout = {source, key, lines, heights};
+        if (sameRows && (!lineNumbers || lineNumbers.children.length === visualRowToLine.length)) return;
+        const rows = [];
+        for (let i = 0; i < heights.length; i++) {
+          for (let j = 0; j < heights[i]; j++) rows.push(i);
+        }
+        paintLineNumbers(rows);
+      };
+      if (!measurements.size) return commit();
+      const measure = ensureLineMeasure();
+      syncLineMeasureStyle(measure, width);
+      measure.replaceChildren(fragment);
+      // Batch layout reads in the next frame. A click or caret reveal may
+      // need the exact map sooner, before reusing the measurement element.
+      const finish = () => {
+        pendingRows = null;
+        if (!live()) return;
+        if (textarea.value === source && textarea.clientWidth && sourceContentWidth() === width) {
+          for (const [line, row] of measurements) {
+            measurements.set(line, Math.max(1, Math.round(row.getBoundingClientRect().height / lineHeight)));
+          }
+          for (let i = first; i < end; i++) heights[i] ??= measurements.get(lines[i]);
+          measure.replaceChildren();
+          commit();
+        } else {
+          measure.replaceChildren();
+          scheduleEditorRender();
+        }
+      };
+      pendingRows = {source, key, finish, frame: requestAnimationFrame(finish)};
     };
 
-    const ensureVisualRowMap = () => {
-      const width = sourceContentWidth();
-      if (visualRowMapSource === textarea.value && visualRowMapWidth === width) return;
-      buildVisualRows();
-      visualRowToLine = textarea.value.split("\n").map((_, index) => index);
-      visualRowMapSource = textarea.value;
-      visualRowMapWidth = width;
+    const flushLineNumbers = () => {
+      if (!pendingRows) return;
+      cancelAnimationFrame(pendingRows.frame);
+      pendingRows.finish();
     };
 
     const lineStartOffsets = () => {
@@ -587,8 +651,9 @@
       const y = event.clientY - rect.top - paddingTop + textarea.scrollTop;
       if (y < 0) return false;
       const visualRow = Math.floor(y / lineHeight);
-      ensureVisualRowMap();
-      const lines = textarea.value.split("\n");
+      renderLineNumbers();
+      flushLineNumbers();
+      const lines = rowLayout?.lines || textarea.value.split("\n");
       const offsets = lineStartOffsets();
       const lineIndex = visualRowToLine[visualRow];
 
@@ -643,6 +708,7 @@
     };
 
     const revealSelection = (focus = true) => {
+      flushLineNumbers();
       const offset = textarea.selectionStart || 0;
       const measure = ensureLineMeasure();
       syncLineMeasureStyle(measure, sourceContentWidth());
@@ -1923,8 +1989,14 @@
     listen(window, "online", () => {
       if (autosavePending) queueAutosaveTimer();
     });
+    const rowObserver = typeof ResizeObserver === "function" ? new ResizeObserver(renderLineNumbers) : null;
+    rowObserver?.observe(textarea);
+    listen(document.fonts, "loadingdone", () => {
+      rowLayout = null;
+      if (pendingRows) pendingRows.key = null;
+      scheduleEditorRender();
+    });
     listen(window, "resize", () => {
-      visualRowMapWidth = 0;
       scheduleEditorRender();
       if (emojiPicker && !emojiPicker.hidden) positionEmojiPicker();
     });
@@ -1961,6 +2033,8 @@
       clearTimeout(metadataTimer);
       clearTimeout(autosaveTimer);
       cancelAnimationFrame(renderFrame);
+      rowObserver?.disconnect();
+      if (pendingRows) cancelAnimationFrame(pendingRows.frame);
       emojiPicker?.remove();
       multiCursorStatus?.remove();
       lineMeasure?.remove();
@@ -1988,7 +2062,7 @@
     refresh();
     new MutationObserver(records => {
       const selector = "form[data-editor-native='true']";
-      const relevant = node => node.nodeType === 1 && (node.matches(selector + ", #editor-content") || node.querySelector(selector));
+      const relevant = node => node.nodeType === 1 && (node.matches(selector + ", #editor-content") || (node.childElementCount && node.querySelector(selector)));
       if (records.some(record => record.type === "attributes"
         ? record.target.matches(selector + ", .editor-page-native")
         : record.target.matches?.("#editor-content") ||
