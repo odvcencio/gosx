@@ -66,13 +66,13 @@
       if (!scene3DFactoryCurrent()) return {};
     }
     const clusters = scenePrefersWebGPU(props) && (props.scene || props).environment?.clusteredLighting === true ? loadSceneClusteredLights().catch(() => null as any) : null;
+    const workerRequested = props.offscreenWorker === true || props.scene?.offscreenWorker === true; if (!workerRequested) { await sceneYieldForPosterPaint(mount, props); if (!scene3DFactoryCurrent()) return {}; }
     const capability = { ...sceneCapabilityProfile(props), webgpuWaterReady: true };
     const viewportBase = sceneViewportBase(props);
     const adaptiveQuality = createSceneAdaptiveQualityState(props, viewportBase, capability);
     // Independent downloads run side by side: the renderer chunk, the
     // decompressor, the shared glTF/KTX2 IBL reader and external geometry.
     // All but the renderer settle before state/resource creation.
-    const workerRequested = props.offscreenWorker === true || props.scene?.offscreenWorker === true;
     if (!workerRequested) preloadSceneWebGPUBackend(props, capability);
     const mountGeometry = sceneResolveMountGeometry(props, initialRuntimeCommands);
     const [, , resolved] = await Promise.all([settleSceneDecompressFeature(props), settleSceneIBLFeature(props), mountGeometry, clusters, sceneLoadMountParts(props)]);
@@ -295,13 +295,13 @@
     // Submit the two measured cold-start programs on the final canvas/context
     // while the initial GLB hydration above continues. Do this before attaching
     // mount layers so a superseded factory has only private state to release.
-    const initialShaderPreparation = sceneWorkerRoute.ownsCanvas ? null : (await sceneYieldForPosterPaint(mount, props, capability), scene3DFactoryOwned() ? await prepareSceneInitialWebGLRenderer(
+    const initialShaderPreparation = sceneWorkerRoute.ownsCanvas ? null : await prepareSceneInitialWebGLRenderer(
       canvas,
       props,
       capability,
       sceneState,
       scene3DFactoryOwned,
-    ) : null);
+    );
     if (!scene3DFactoryOwned()) {
       discardSceneInitialWebGLRenderer(initialShaderPreparation);
       invalidateSceneModelHydration(sceneState);
