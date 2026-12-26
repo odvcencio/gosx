@@ -101,6 +101,8 @@
 
 ### Fixed
 
+- **Canvas boards and engines start once (`client/js`):** boards and engine surfaces no longer start a second time when a deferred part of the page brings another board, island or engine. A page that was left no longer starts its engines on the next one.
+
 - **The waves of an `Ocean` with a `Spectrum` are drawn where `scene.OceanQuery` has them.** They were drawn up to 12.5 m off along x and z, half a texel of each wave texture, on WebGL2 and WebGPU. The heights that `SetProbe` returns and the water under a boat on WebGPU move with them. The sea has the same waves, in slightly different places.
 - **3-axis floating-origin environment and LOD center rebasing (`client/runtime/scene3d`, #1207):** `world-host.ts` rebases `lodCenter` arrays and objects without mutating caller records, shifts `terrain` (without double-shifting `layers` via `heightOffset`), `ocean` (linear bounds and `signed-sqrt` `heightOffset`), `volumetricFog`/`volumetrics` (`baseHeight` up to ±1e6 m and light arrays), and authored `waterWakes` emitters on all 3 axes; `terrain.ts` keeps `nodeMin`/`nodeMax` relative to `baseY` and invalidates `shadowID` via `sceneTerrainPlace` when moved; `foliage-wgpu.mts` refreshes terrain uniforms in place without reallocating `terrainBuffer`; `water-wakes-bridge.ts` aligns wake origins even while paused (`delta === 0`).
 

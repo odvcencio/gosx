@@ -21,6 +21,20 @@
     const surfaceInstances = new Map();
     let _surfaceIDCounter = 0;
 
+    // waiting drops the placeholders whose surface runs. A deferred part of a page
+    // starts this feature again, and nothing may start twice. hydrate names the Go
+    // runtime: if another one took over, a surface ends in the old one and starts there.
+    function waiting(placeholders, hydrate) {
+      return Array.from(placeholders).filter((el) => {
+        for (const [id, instance] of surfaceInstances) {
+          if (instance.canvas !== el) continue;
+          if (instance.hydrate === hydrate) return false;
+          _disposeEngineSurface(id);
+        }
+        return true;
+      });
+    }
+
     function nextSurfaceID() {
       return "gosx-engine-surface-" + (++_surfaceIDCounter);
     }
@@ -69,7 +83,7 @@
       const canvas = _ensureSurfaceCanvas(placeholder);
 
       const id = nextSurfaceID();
-      const instance = { canvas: canvas, listeners: [], observer: null, resizeObserver: null, raf: 0, disposed: false };
+      const instance = { canvas: canvas, hydrate: hydrateFn, listeners: [], observer: null, resizeObserver: null, raf: 0, disposed: false };
       surfaceInstances.set(id, instance);
 
       // Decode base64 props (the renderer base64-encodes the props JSON
@@ -426,9 +440,8 @@
     // mountAllEngineSurfaces finds every <canvas data-gosx-engine-bytecode>
     // placeholder on the page and hydrates each one.
     async function mountAllEngineSurfaces() {
-      const placeholders = document.querySelectorAll("[data-gosx-engine-bytecode]");
-      if (!placeholders.length) return;
-      const promises = Array.from(placeholders).map(function(el) {
+      const placeholders = waiting(document.querySelectorAll("[data-gosx-engine-bytecode]"), window.__gosx_hydrate_engine_surface);
+      const promises = placeholders.map(function(el) {
         return mountEngineSurface(el).catch(function(e) {
           console.error("[gosx] engine mount:", e);
         });
@@ -502,7 +515,7 @@
       const canvas = _ensureSurfaceCanvas(placeholder);
 
       const id = nextSurfaceID();
-      const instance = { canvas: canvas, listeners: [], observer: null, resizeObserver: null, raf: 0, disposed: false };
+      const instance = { canvas: canvas, hydrate: hydrateFn, listeners: [], observer: null, resizeObserver: null, raf: 0, disposed: false };
       surfaceInstances.set(id, instance);
 
       const propsJSON = decodeSurfaceProps(placeholder.getAttribute("data-gosx-engine-props") || "", component);
@@ -1197,9 +1210,8 @@
     // carries data-gosx-surface-kind but NOT data-gosx-engine-bytecode (the
     // latter has its own mount path) and hydrates each one.
     async function mountAllSurfaceKinds() {
-      const placeholders = document.querySelectorAll("[data-gosx-surface-kind]:not([data-gosx-engine-bytecode])");
-      if (!placeholders.length) return;
-      const promises = Array.from(placeholders).map(function(el) {
+      const placeholders = waiting(document.querySelectorAll("[data-gosx-surface-kind]:not([data-gosx-engine-bytecode])"), window.__gosx_hydrate);
+      const promises = placeholders.map(function(el) {
         return mountSurfaceKind(el).catch(function(e) {
           console.error("[gosx] surface mount:", e);
         });

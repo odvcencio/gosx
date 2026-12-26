@@ -13,6 +13,8 @@
   // for "textlayout" — and a feature factory must run exactly once.
   const pendingBootstrapFeatures = new Map();
   let pendingFeatureLoad = Promise.resolve([]);
+  let startedFeatureLoad, startedRuntime;
+  let pageGeneration = 0; // disposePage counts it up.
 
   window.__gosx_bootstrap_features = bootstrapFeatureFactories;
   window.__gosx_register_bootstrap_feature = function(name, factory) {
@@ -413,7 +415,18 @@
     refreshManagedTextLayouts();
     refreshGosxDocumentState("runtime-ready");
     refreshGosxEnvironmentState("runtime-ready");
-    if (!pendingManifest) {
+    // A page starts once. A streamed part can bring the Go runtime to a page that runs
+    // without it, and so can the page before, if it was left while the runtime loaded.
+    // A page that uses the Go runtime moves to one that takes over, like the one of
+    // surface.HeadAssets(), because every call goes there from then on.
+    const manifest = pendingManifest, load = pendingFeatureLoad, runtime = window.__gosx_hydrate;
+    if (load === startedFeatureLoad && (runtime === startedRuntime || !manifestNeedsWASMRuntime(manifest))) {
+      // A manifest doesn't name the boards, and they need the runtime as well.
+      return activeBootstrapFeatures.get("engine-surfaces")?.runtimeReady();
+    }
+    startedFeatureLoad = load;
+    startedRuntime = runtime;
+    if (!manifest) {
       window.__gosx.ready = true;
       refreshGosxDocumentState("ready");
       return;
@@ -421,7 +434,7 @@
 
     // Every page has a load of its own, even if it has the manifest of the page
     // before. A page that was left stops here, and the next one starts itself.
-    const manifest = pendingManifest, load = pendingFeatureLoad, features = await load;
+    const features = await load;
     if (load !== pendingFeatureLoad) return;
     await startFeatures(features, manifest, pendingEngineReuseIDs, pendingIsNavigationBootstrap);
     if (load !== pendingFeatureLoad) return;
@@ -533,6 +546,7 @@
         feature.disposePage(reuseIDs, nextDoc);
       }
     }
+    pageGeneration += 1;
     pendingManifest = null;
     pendingFeatureLoad = Promise.resolve([]);
     pendingEngineReuseIDs = new Set();
@@ -639,30 +653,24 @@
   let manifestDeltaTail = Promise.resolve();
 
   function applyManifestDelta(delta) {
-    manifestDeltaTail = manifestDeltaTail.then(function() {
-      return mountManifestDelta(delta);
-    }).catch(function(error) {
+    const page = pageGeneration;
+    manifestDeltaTail = manifestDeltaTail.then(() => mountManifestDelta(delta, page)).catch((error) => {
       console.error("[gosx] manifest delta failed:", error);
     });
     return manifestDeltaTail;
   }
 
-  async function mountManifestDelta(delta) {
-    while (!window.__gosx.ready) await new Promise(function(resolve) { setTimeout(resolve, 25); });
+  async function mountManifestDelta(delta, page) {
+    while (!window.__gosx.ready) await new Promise((resolve) => setTimeout(resolve, 25));
+    // A navigation takes the fragment away, so its delta ends as well.
+    if (page !== pageGeneration) return;
     inflateManifestShaderLibs(delta);
     const features = ensureManifestFeatures(delta);
     if (manifestNeedsWASMRuntime(delta) && !runtimeReady()) {
-      // The page started without the WASM runtime. Its ready signal starts
-      // pendingManifest, which must not start a second time.
-      const pageManifest = pendingManifest;
-      pendingManifest = null;
-      try {
-        await gosxRuntime.loader.load(delta.runtime, delta);
-      } finally {
-        pendingManifest = pageManifest;
-      }
+      await gosxRuntime.loader.load(delta.runtime, delta);
     }
-    await startFeatures(await features, delta, new Set(), false);
+    const loaded = await features;
+    if (page === pageGeneration) await startFeatures(loaded, delta, new Set(), false);
   }
 
   window.__gosx.applyManifestDelta = applyManifestDelta;

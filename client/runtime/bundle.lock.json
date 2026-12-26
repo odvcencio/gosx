@@ -99,8 +99,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-engine-surfaces.js",
-      "sha256": "26d392972334772b2908ce0e00b89a94cb40585e649db6559a5a9b90c469abdf",
-      "size": 23102,
+      "sha256": "d2168c83a06c321054ea44bf31b1c08843ab199e0c5d2a34f96798535bd8143d",
+      "size": 23229,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1051,8 +1051,8 @@
     },
     {
       "path": "client/js/bootstrap-runtime.js",
-      "sha256": "4717c126dfa63e3c8c53876f0161116fca814798078a23de7a13c07461383357",
-      "size": 204197,
+      "sha256": "b403a24046e40d40d7a02fc7d8c04f691bf1c6d7b29be7b3c453963185707a5a",
+      "size": 204310,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1292,7 +1292,7 @@
     "client/js/bootstrap-src/19b-scene-control-forms.ts": "5c3c4951afaebe30c028536a711fbb7489e830a2d3ce5764a8b3d6a454a4384b",
     "client/js/bootstrap-src/25-lite-tail.ts": "f3137c474343088f6eb229bd16573261e5f78228adae08c0ac747c8088035454",
     "client/js/bootstrap-src/26-runtime-blocks.ts": "9b2313b8d6d3723ec5c40e29b2555bcd0c29cd719380ecc45298afb27ae9d4b8",
-    "client/js/bootstrap-src/26-runtime-tail.ts": "8cceb8e66dc3a20f92e2f3f3548382d013708e9830384d03897f4b44335f4e0e",
+    "client/js/bootstrap-src/26-runtime-tail.ts": "db196dbb6de52901f5fc5ef5228b30ddeb26e4771dc4822dc2c41f0f55602fd4",
     "client/js/bootstrap-src/26a-feature-islands-prefix.ts": "74c3b55c9e12b8a4fd7ef51691539561304496afa0e063c66270e7cf6075a80e",
     "client/js/bootstrap-src/26a-feature-islands-suffix.ts": "8edc40fe54251d8660388e322fd00fef9be5b09e77cdfb6a5b0298819e7c82d7",
     "client/js/bootstrap-src/26a-island-core-prefix.ts": "2ea71f76ba4f810d90e01f7f53824ddc739e48bb39246d042666e86118fc21ee",
@@ -1301,7 +1301,7 @@
     "client/js/bootstrap-src/26b-feature-engines-suffix.ts": "db767c3c43944faf10efddffa6396c988a9904fa6ded4ba0dbf080a2b8bc1011",
     "client/js/bootstrap-src/26b1-canvas2d-painter.ts": "afa71b1bcfd934fe6920745950bec76000f995829d1addde7887321a65828131",
     "client/js/bootstrap-src/26b2-canvas-board-labels.ts": "6152b6882379f3253eecfc4ad5f64229130d3f18da33ee9f373a9c0d61338fc1",
-    "client/js/bootstrap-src/26b3-feature-engine-surfaces.ts": "e3b352734825cf8dc6f1fc11963abce42de7cbfa64c51fe7ecc01a9848520cdf",
+    "client/js/bootstrap-src/26b3-feature-engine-surfaces.ts": "48b58c08655a43530f2722cb57e0ca0902e9ccc77c4707631c8bf21341a80264",
     "client/js/bootstrap-src/26c-feature-hubs-prefix.ts": "5924af2cf3aef4a3a37de2fb328844350b3c2d47435fd113218194b0d1fe8115",
     "client/js/bootstrap-src/26c-feature-hubs-suffix.ts": "05bb66fde3c8b7e490239ed62b32fe7d71f1770735cb05400fec7657e147adc4",
     "client/js/bootstrap-src/26d-feature-browser-services-prefix.ts": "0c2d0cfaf4bd194ac19a1970ebc09e484f78680124e7b90141b672ea6dd65a11",

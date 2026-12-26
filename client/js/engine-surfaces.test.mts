@@ -139,6 +139,67 @@ test("a board that a streamed part brings with an engine starts", async () => {
   assert.deepEqual(page.env.consoleLogs.error, []);
 });
 
+test("a streamed part doesn't start the boards again that run", async () => {
+  const page = await openPage({ engines: [shared] }, [board("first")]);
+  const { runtime } = JSON.parse(page.env.document.getElementById("gosx-manifest")!.textContent);
+  page.add(board("streamed"));
+  await page.env.context.__gosx.applyManifestDelta({ runtime, engines: [engine("late", { runtime: "shared" })] });
+  assert.deepEqual(page.log, ["shared", "board first", "ready", "late", "board streamed"]);
+});
+
+test("a streamed part ends with its page", async () => {
+  const file = gate({ text: readBuilt("bootstrap-feature-hubs.js") });
+  const page = await openPage({ engines: [shared] }, [board("first")], { "/gosx/bootstrap-feature-hubs.js": file.route });
+  const { runtime } = JSON.parse(page.env.document.getElementById("gosx-manifest")!.textContent);
+  const late = { runtime, engines: [engine("late", { runtime: "shared" })], features: ["hubs"] };
+  const first = page.env.context.__gosx.applyManifestDelta(late);
+  await flushAsyncWork();
+  const second = page.env.context.__gosx.applyManifestDelta(late); // waits for the first
+  await page.navigate({ runtime, engines: [engine("plain", { runtime: "shared" })] }, [board("second")]);
+  page.log.length = 0;
+  file.open();
+  await Promise.all([first, second]);
+  assert.deepEqual(page.log, []);
+});
+
+test("the Go runtime of a page that was left doesn't start the next page again", async () => {
+  const wasm = gate({ bytes: [] });
+  const page = await openPage({ engines: [shared] }, [], { "/runtime.wasm": wasm.route });
+  const { runtime } = JSON.parse(page.env.document.getElementById("gosx-manifest")!.textContent);
+  await page.navigate({ runtime, engines: [engine("plain")] });
+  wasm.open();
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["plain", "ready"]);
+});
+
+test("a page that uses the Go runtime moves to one that takes over, and its board once", async () => {
+  const page = await openPage({ engines: [shared] }, [board("first")]);
+  const { context } = page.env, ended: string[] = [];
+  context.__gosx_dispose_canvas = (id: string) => { ended.push(id); };
+  context.__gosx_runtime_ready();
+  await flushAsyncWork();
+  assert.deepEqual([page.log, ended], [["shared", "board first", "ready"], []], "the same runtime keeps the page");
+  // The loader of surface.HeadAssets() brings a runtime of its own.
+  context.__gosx_hydrate = () => { page.log.push("board again"); return ""; };
+  context.__gosx_runtime_ready();
+  await flushAsyncWork();
+  assert.deepEqual(page.log.slice(3), ["shared", "board again", "ready"]);
+  assert.equal(ended.length, 1);
+});
+
+test("a board starts on the first Go runtime that comes, even if the manifest needs none", async () => {
+  const page = await openPage({ engines: [engine("plain")] }, [board("first")]);
+  const { context } = page.env;
+  assert.deepEqual(page.log, ["plain", "ready"]);
+  // The loader of surface.HeadAssets() is done after the page.
+  context.__gosx_hydrate = (...call: unknown[]) => { page.log.push("board " + JSON.parse(String(call[3])).name); return ""; };
+  context.__gosx_runtime_ready();
+  await flushAsyncWork();
+  context.__gosx_runtime_ready();
+  await flushAsyncWork();
+  assert.deepEqual(page.log, ["plain", "ready", "board first"]);
+});
+
 test("a board whose page is left while its file loads doesn't start on the next page", async () => {
   const file = gate({ text: readBuilt("bootstrap-feature-engine-surfaces.js") });
   const page = await openPage({ engines: [shared] }, [board("first")], { [FILE]: file.route });
