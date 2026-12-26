@@ -5,14 +5,7 @@
   }
 
   function sceneMediaQueryMatches(query: any) {
-    if (!query || typeof window.matchMedia !== "function") {
-      return false;
-    }
-    try {
-      return Boolean(window.matchMedia(query).matches);
-    } catch (_error) {
-      return false;
-    }
+    try { return Boolean(query && typeof window.matchMedia === "function" && window.matchMedia(query).matches); } catch (_error) { return false; }
   }
 
   function sceneEnvironmentState() {
@@ -29,30 +22,22 @@
   // This is stashed on the mount element so the planner can use it as a default
   // when CSS var values change.
   function sceneExtractCSSVarTransitionTiming(props: any) {
-    var scene = props && props.scene;
-    if (!scene || typeof scene !== "object") return null;
-    var materials = Array.isArray(scene.materials) ? scene.materials : [];
-    for (var i = 0; i < materials.length; i++) {
-      var m = materials[i];
-      if (m && m.transition && typeof m.transition === "object") {
-        var update = m.transition.update || m.transition;
-        var duration = typeof update.duration === "number" ? update.duration
-          : typeof update.duration === "string" ? parseFloat(update.duration) * (update.duration.indexOf("ms") >= 0 ? 1 : 1000)
-          : 0;
-        if (duration > 0) {
-          return { duration: duration, easing: update.easing || "ease-in-out" };
-        }
-      }
+    const s = props?.scene;
+    if (!s || typeof s !== "object") return null;
+    const timing = (cfg: any, parseStr: boolean) => {
+      const tr = cfg?.transition;
+      if (!tr || typeof tr !== "object") return null;
+      const u = tr.update || tr;
+      const d = typeof u.duration === "number" ? u.duration
+        : parseStr && typeof u.duration === "string" ? parseFloat(u.duration) * (u.duration.indexOf("ms") >= 0 ? 1 : 1000) : 0;
+      return d > 0 ? { duration: d, easing: u.easing || "ease-in-out" } : null;
+    };
+    const materials = Array.isArray(s.materials) ? s.materials : [];
+    for (let i = 0; i < materials.length; i++) {
+      const found = timing(materials[i], true);
+      if (found) return found;
     }
-    var env = scene.environment;
-    if (env && env.transition && typeof env.transition === "object") {
-      var envUpdate = env.transition.update || env.transition;
-      var envDuration = typeof envUpdate.duration === "number" ? envUpdate.duration : 0;
-      if (envDuration > 0) {
-        return { duration: envDuration, easing: envUpdate.easing || "ease-in-out" };
-      }
-    }
-    return null;
+    return timing(s.environment, false);
   }
 
   function sceneCapabilityProfile(props: any) {
@@ -78,29 +63,15 @@
     const coarsePointer = environment ? Boolean(environment.coarsePointer) : (sceneMediaQueryMatches("(pointer: coarse)") || sceneMediaQueryMatches("(any-pointer: coarse)"));
     const hover = environment ? Boolean(environment.hover) : (sceneMediaQueryMatches("(hover: hover)") || sceneMediaQueryMatches("(any-hover: hover)"));
     const reducedData = environment ? Boolean(environment.reducedData) : sceneMediaQueryMatches("(prefers-reduced-data: reduce)");
-    const lowPower = (environment ? Boolean(environment.lowPower) : false) || softwareWebGL;
+    const lowPower = Boolean(environment?.lowPower) || softwareWebGL;
     const visualViewportActive = environment ? Boolean(environment.visualViewportActive) : Boolean(window.visualViewport);
-    const deviceMemory = sceneNumber(environment && environment.deviceMemory, sceneNumber(navigatorRef && navigatorRef.deviceMemory, 0));
-    const hardwareConcurrency = Math.max(0, Math.floor(sceneNumber(environment && environment.hardwareConcurrency, sceneNumber(navigatorRef && navigatorRef.hardwareConcurrency, 0))));
-    // Device-capability gate via the single source of truth gosxLowEndHardware
-    // (05-document-env), preferring the value already computed in the environment
-    // snapshot. This is what previously drifted (OR vs AND) and throttled capable
-    // phones to the low-power GPU; deriving it from one helper prevents recurrence.
-    const lowEndHardware = environment && typeof environment.lowEndHardware === "boolean"
+    const deviceMemory = sceneNumber(environment?.deviceMemory, sceneNumber(navigatorRef?.deviceMemory, 0));
+    const hardwareConcurrency = Math.max(0, Math.floor(sceneNumber(environment?.hardwareConcurrency, sceneNumber(navigatorRef?.hardwareConcurrency, 0))));
+    const lowEndHardware = typeof environment?.lowEndHardware === "boolean"
       ? environment.lowEndHardware
       : gosxLowEndHardware(deviceMemory, hardwareConcurrency);
     const constrainedHardware = lowPower || reducedData || lowEndHardware;
-
-    let tier = requestedTier;
-    if (!tier) {
-      if ((coarsePointer && constrainedHardware) || reducedData || lowPower) {
-        tier = "constrained";
-      } else if (coarsePointer) {
-        tier = "balanced";
-      } else {
-        tier = "full";
-      }
-    }
+    const tier = requestedTier || ((coarsePointer && constrainedHardware) || reducedData || lowPower ? "constrained" : coarsePointer ? "balanced" : "full");
 
     return {
       tier,
@@ -116,24 +87,9 @@
   }
 
   function sceneCapabilityWebGLPreference(props: any, capability: any) {
-    if (sceneRequiresWebGL(props) || sceneForcesWebGL(props)) {
-      return "force";
-    }
-    if (!sceneBool(props && props.preferWebGL, true)) {
-      return "disabled";
-    }
-    if (sceneBool(props && props.preferCanvas, false)) {
-      return "avoid";
-    }
-    if (!capability) {
-      return "prefer";
-    }
-    if (capability.reducedData || capability.lowPower) {
-      return "avoid";
-    }
-    if (capability.tier === "constrained" && capability.coarsePointer) {
-      return "avoid";
-    }
+    if (sceneRequiresWebGL(props) || sceneForcesWebGL(props)) return "force";
+    if (!sceneBool(props && props.preferWebGL, true)) return "disabled";
+    if (sceneBool(props && props.preferCanvas, false) || capability?.reducedData || capability?.lowPower || (capability?.tier === "constrained" && capability?.coarsePointer)) return "avoid";
     return "prefer";
   }
 
@@ -185,37 +141,22 @@
   }
 
   function sceneWebGPULimitValue(limits: any, name: any) {
-    if (!limits || typeof limits !== "object") {
-      return "";
-    }
+    if (!limits || typeof limits !== "object") return "";
     const wanted = sceneWebGPULimitKey(name);
     for (const key of Object.keys(limits)) {
-      if (sceneWebGPULimitKey(key) !== wanted) {
-        continue;
-      }
-      const value = Number(limits[key]);
-      return Number.isFinite(value) ? value : "";
+      if (sceneWebGPULimitKey(key) === wanted) { const v = Number(limits[key]); return Number.isFinite(v) ? v : ""; }
     }
     return "";
   }
 
   function sceneWebGPULimitList(limits: any) {
-    if (!limits || typeof limits !== "object") {
-      return "";
-    }
-    return Object.keys(limits).sort().map(function(key) {
-      const value = Number(limits[key]);
-      return Number.isFinite(value) ? key + "=" + value : "";
-    }).filter(Boolean).join(",");
+    return limits && typeof limits === "object"
+      ? Object.keys(limits).sort().map((k) => { const v = Number(limits[k]); return Number.isFinite(v) ? k + "=" + v : ""; }).filter(Boolean).join(",")
+      : "";
   }
 
-  // sceneRenderTruthAPI resolves the shared render-truth helpers. Returns null
-  // when 15a-scene-postfx-shared.ts is absent, and every caller null-checks.
   function sceneRenderTruthAPI() {
-    if (typeof window !== "undefined" && window && window.__gosx_scene3d_render_truth_api) {
-      return window.__gosx_scene3d_render_truth_api;
-    }
-    return null;
+    return typeof window !== "undefined" && window?.__gosx_scene3d_render_truth_api || null;
   }
 
   // Publish the actual backend, adapter, implementation and fallback as one
@@ -296,11 +237,8 @@
     for (const [k, v] of [["features", j("requestedFeatures")], ["required-features", j("requiredFeatures")], ["device-features", j("deviceFeatures")], ["required-limits", sceneWebGPULimitList(webgpuRequiredLimits)], ["sample-count", d && d.activeSampleCount > 0 ? d.activeSampleCount : ""], ["target-format", d?.targetFormat || ""], ["presentation-alpha-mode", d?.presentationAlphaMode || ""], ["presentation-color-space", d?.presentationColorSpace || ""], ["presentation-tone-mapping", d?.presentationToneMappingMode || ""], ["power-preference", d?.powerPreference || ""], ["adapter-limits", sceneWebGPULimitList(webgpuAdapterLimits)], ["device-limits", sceneWebGPULimitList(webgpuDeviceLimits)]]) setAttrValue(mount, gp + k, v);
     for (const [side, lim] of [["adapter", webgpuAdapterLimits], ["device", webgpuDeviceLimits]] as const)
       for (const [attr, name] of [["-max-texture-2d", "maxTextureDimension2D"], ["-max-buffer-size", "maxBufferSize"], ["-max-compute-workgroup-size-x", "maxComputeWorkgroupSizeX"], ["-max-compute-workgroups-per-dimension", "maxComputeWorkgroupsPerDimension"]] as const) setAttrValue(mount, gp + side + attr, sceneWebGPULimitValue(lim, name));
-    setAttrValue(mount, "data-gosx-scene3d-webgpu-adapter", webgpuDiagnostics && webgpuDiagnostics.adapterInfo ? [
-      webgpuDiagnostics.adapterInfo.vendor || "",
-      webgpuDiagnostics.adapterInfo.architecture || "",
-      webgpuDiagnostics.adapterInfo.device || "",
-    ].filter(Boolean).join(" ") : "");
+    const ai = webgpuDiagnostics?.adapterInfo;
+    setAttrValue(mount, gp + "adapter", ai ? [ai.vendor || "", ai.architecture || "", ai.device || ""].filter(Boolean).join(" ") : "");
     sceneSyncStatusBindings(mount);
   }
 
@@ -317,10 +255,7 @@
         : defaultMessage
     );
     const wrapper = document.createElement("div");
-    wrapper.setAttribute("class", "gosx-scene3d-unsupported");
-    wrapper.setAttribute("data-gosx-scene3d-unsupported", "true");
-    wrapper.setAttribute("data-gosx-scene3d-unsupported-reason", reason || "webgl-required");
-    wrapper.setAttribute("role", "status");
+    for (const [k, v] of [["class", "gosx-scene3d-unsupported"], ["data-gosx-scene3d-unsupported", "true"], ["data-gosx-scene3d-unsupported-reason", reason || "webgl-required"], ["role", "status"]]) wrapper.setAttribute(k, v);
     const text = document.createElement("p");
     text.textContent = message;
     wrapper.appendChild(text);
@@ -400,21 +335,24 @@
   }
 
   function sceneCompressionProgressiveDelay(props: any) {
-    const comp = props && props.compression && typeof props.compression === "object" ? props.compression : null;
-    if (!comp) {
-      return 0;
-    }
-    return Math.max(0, sceneNumber(
-      comp.progressiveDelayMS != null ? comp.progressiveDelayMS : comp.upgradeDelayMS,
-      0,
-    ));
+    const c = props?.compression;
+    return c && typeof c === "object" ? Math.max(0, sceneNumber(c.progressiveDelayMS ?? c.upgradeDelayMS, 0)) : 0;
   }
 
   function sceneDeferredPostFXDelay(props: any) {
-    return Math.max(0, sceneNumber(
-      props && (props.deferPostFXDelayMS != null ? props.deferPostFXDelayMS : props.postFXDelayMS),
-      0,
-    ));
+    return Math.max(0, sceneNumber(props?.deferPostFXDelayMS ?? props?.postFXDelayMS, 0));
+  }
+
+  async function sceneYieldForPosterPaint(mount: any, props: any, capability: any) {
+    if (!sceneMountWantsWebGLFirst(props, capability)) return;
+    if (!(mount.getAttribute?.("data-gosx-scene3d-poster") || mount.closest?.("[data-gosx-scene3d-poster-stage]"))) return;
+    if ((typeof document !== "undefined" && document.visibilityState === "hidden") || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return;
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => { if (done) return; done = true; clearTimeout(guard); resolve(); };
+      const guard = setTimeout(finish, 80);
+      window.requestAnimationFrame(() => { setTimeout(finish, 0); });
+    });
   }
 
   function sceneStatusBindingLabel(value: any) {
@@ -484,16 +422,4 @@
         }
       }
     }
-  }
-
-  async function sceneYieldForPosterPaint(mount: any, props: any, capability: any) {
-    if (!sceneMountWantsWebGLFirst(props, capability)) return;
-    if (!(mount.getAttribute?.("data-gosx-scene3d-poster") || mount.closest?.("[data-gosx-scene3d-poster-stage]"))) return;
-    if ((typeof document !== "undefined" && document.visibilityState === "hidden") || typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") return;
-    await new Promise<void>((resolve) => {
-      let done = false;
-      const finish = () => { if (done) return; done = true; clearTimeout(guard); resolve(); };
-      const guard = setTimeout(finish, 80);
-      window.requestAnimationFrame(() => { setTimeout(finish, 0); });
-    });
   }
