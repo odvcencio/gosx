@@ -982,7 +982,7 @@
             if (!handle || typeof handle[applyName] !== "function") throw new Error("Scene3D " + msg.kind + " target is not ready");
             result = handle[applyName](bytes);
           } else {
-            var method = FRAME_METHODS[msg.kind];
+            var method = FRAME_METHODS[msg.kind] && "dispatch" + FRAME_METHODS[msg.kind] + "Frame";
             if (!method || !scene || typeof scene[method] !== "function") throw new Error("Scene3D " + msg.kind + " frame dispatch is unavailable");
             result = scene[method](msg.target, bytes, options);
           }
@@ -1087,12 +1087,12 @@
         var json: any;
         if (typeof msg.json === "string") { try { json = JSON.parse(msg.json); } catch (_) { json = undefined; } }
         var handlers = rec.appHandlers.get(msg.name);
-        if (handlers) for (var fn of (Array.from(handlers) as any[])) { try { fn(json, data); } catch (error) { console.error("[gosx] engine worker handler error:", error); } }
+        if (handlers) for (var fn of (Array.from(handlers) as any[])) { try { fn(json, data); } catch (e) { console.error("[gosx] worker handler:", e); } }
         dispatchDocumentEvent("message", { engineID: rec.entry.id, component: rec.entry.component, name: msg.name, json: json, data: data });
       },
     };
 
-    var FRAME_METHODS: Record<string, any> = { pose: "dispatchPoseFrame", motion: "dispatchMotionFrame", clip: "dispatchClipFrame" };
+    var FRAME_METHODS: Record<string, any> = { pose: "Pose", motion: "Motion", clip: "Clip", crowd: "Crowd" };
     var SCENE_EVENT = /^gosx:scene3d:[a-z0-9-]+$/;
     var MOUNT_CALLS: any[] = ["updateSceneProps"];
 
@@ -1138,7 +1138,7 @@
       if (handle && typeof handle.applyCommandRing === "function") {
         var bytes = ArrayBuffer.isView(msg.buf)
           ? new Uint8Array(msg.buf.buffer, msg.buf.byteOffset, msg.buf.byteLength)
-          : new Uint8Array(msg.buf, msg.byteOffset || 0, msg.byteLength != null ? msg.byteLength : msg.buf.byteLength);
+          : new Uint8Array(msg.buf, msg.byteOffset || 0, msg.byteLength ?? msg.buf.byteLength);
         rec.stats.framesIn++;
         rec.stats.frameBytes += bytes.byteLength;
         var res = handle.applyCommandRing(bytes);
@@ -1146,7 +1146,7 @@
         return;
       }
       if (!rec.ringReader) rec.ringReader = createCommandRingReader();
-      var len = msg.byteLength != null ? msg.byteLength : (msg.buf.byteLength || 0);
+      var len = msg.byteLength ?? (msg.buf.byteLength || 0);
       var count = rec.ringReader.drain(msg.buf, function(op: any, entityID: any, arg0: any, arg1: any, f32: any, payloadOff: any, u32: any, payloadWords: any) {
         dispatchRingRecord(rec, handle, msg.target, op, entityID, arg0, arg1, f32, payloadOff, u32, payloadWords);
       }, msg.byteOffset, msg.byteLength);
@@ -1407,10 +1407,9 @@
     };
 
     var scene3d: Record<string, any> = {};
-    ["dispatchPoseFrame:pose", "dispatchMotionFrame:motion", "dispatchClipFrame:clip"].forEach(function(pair: any) {
-      var parts: any = pair.split(":");
-      scene3d[parts[0]] = function(target: any, bytes: any, options: any) {
-        postFrame(parts[1], target, bytes, options);
+    ["Pose", "Motion", "Clip", "Crowd"].forEach(function(n: string) {
+      scene3d["dispatch" + n + "Frame"] = function(target: any, bytes: any, options: any) {
+        postFrame(n.toLowerCase(), target, bytes, options);
         return Promise.resolve({ queued: true });
       };
     });
