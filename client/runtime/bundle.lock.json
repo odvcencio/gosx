@@ -603,16 +603,16 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-ocean-fft.js",
-      "sha256": "f1fc4f07735af1417e988fb2e9218331303bc9c8b5a1bcfc2de96e7922433da7",
-      "size": 272817,
+      "sha256": "4aecc29cfc744e549484d3db9738a5b179eb4a5b60b2a728a29bf81c2c3a1ee7",
+      "size": 272834,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-ocean-query.js",
-      "sha256": "1161a28705fb81adeccbfe2771988db52484644bdd3a776df3c5cf2deaca9e29",
-      "size": 4271,
+      "sha256": "8b5c95adb74b95ab3c5f82e7feec64d5c5681d8cb0ef73c2a91296c07b6190ec",
+      "size": 4284,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -947,8 +947,8 @@
     },
     {
       "path": "client/js/bootstrap-feature-scene3d-world-stream.js",
-      "sha256": "f4f973493d71f534a18e407d9b8531b8756589439a2ce4fadeb310da3a3f8db5",
-      "size": 47356,
+      "sha256": "a4ae2efd429b31b1551e7cadfd3964b73fc74f3c3b8c036969ed456622b581e6",
+      "size": 47364,
       "gzipSize": 0,
       "brotliSize": 0,
       "buildOnly": true
@@ -1566,8 +1566,8 @@
     "client/runtime/scene3d/ocean-fft-kernels.ts": "c91b48b8595ae84253358f1ed19666fa8811ab66df661992b970b5975578974f",
     "client/runtime/scene3d/ocean-fft-surface-gl.ts": "4f68391a3312a2b609c2d1dcb7f3881c779f50f81ece2346f32e35ab986bd52f",
     "client/runtime/scene3d/ocean-fft-surface.ts": "d6649ed910cd5ccda43fc4b24ae8742115b1726f3b2cf205e825c1acb6594d7f",
-    "client/runtime/scene3d/ocean-fft.ts": "aec38e23ad9e5954f429389e0c980fda61b04a15d658d48f24002bb5f9b4d7e5",
-    "client/runtime/scene3d/ocean-query.ts": "2a7f1b5b796623e41a856157313dc97a0f0a892eb252416a01765d73847effd3",
+    "client/runtime/scene3d/ocean-fft.ts": "320237cbb28179937365e384c2271ccfa6a42f38d526c2d41ee81f44cae62681",
+    "client/runtime/scene3d/ocean-query.ts": "99ece02bef3928fc6e92f86bb0cf754ee0c5953c83e1783a417f818f061bdc1f",
     "client/runtime/scene3d/ocean-waves.ts": "4f1becf12da42eb6c18e83f0222fb4e05ab5127291ff5f3ae3b851ecd134ccf5",
     "client/runtime/scene3d/offscreen-worker-mirror.ts": "a6e79cc41bacc60fd26f7c3bb809cfc12bac7049518ee6a99ab0f8a8ce82854c",
     "client/runtime/scene3d/offscreen-worker-runner.mts": "0e60ea810c9310b5f4dfc7afc4ea306e4f31450e722086ebace549db24b56feb",
@@ -1779,7 +1779,7 @@
     "client/runtime/scene3d/webgpu-water-systems.ts": "105bcc3cce9b88f55fb1e9f3f03ea1e2f064615299a42975712d4ce82e384b46",
     "client/runtime/scene3d/webgpu-water.ts": "609b9c754e7393bfb15ed0e969d3efe928b20d31ac6ecafc097f0e387446fa50",
     "client/runtime/scene3d/webgpu.ts": "34bd20b51f2a1c78e1c18accde75cb727fb32a2fb46819a95cc55437358b8623",
-    "client/runtime/scene3d/world-host.ts": "1ff5b2353776fe6c4b69f0cf1e4ef289cdbb3fbeca67c0efd422de748f3c70b7",
+    "client/runtime/scene3d/world-host.ts": "844341927af3f3f88c9730e0ad155eb72e1fce9a3861d95b0d512d3b6fa1cf32",
     "client/runtime/scene3d/world-stream.ts": "b9a1f73fc78e5fcf0d49314d4fe90a6c908de2d67b990000fdd1cce94ecd88f5",
     "client/runtime/scene3d/xr-attach.ts": "8b0203a89cc9e55fc523d93f181bff812b6acdb24d223b9b8a34887bddc53789",
     "client/runtime/scene3d/xr-session.ts": "23ef6ae1cd4f10ab55a33d3417d91955f6fffc5e9cf1fb2008ec308dee63f823",

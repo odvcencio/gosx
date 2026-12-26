@@ -561,6 +561,17 @@ test("probe, WebGL2: the shader gets each cascade's water offset less half a tex
   assertProbeCascades(p, "webgl2/high", p.probeDraws()[0].program.uniforms.get("cs[0]") as Float32Array);
 });
 
+test("probe, WebGPU and WebGL2: the heights are in world coordinates while a floating origin moves the ocean", async () => {
+  const world = ocean({ level: 2 }), moved = { ...world, level: 2 - 512, world };
+  const gpu = gpuProbe();
+  askAt(gpu.record, [[1, 1]]); gpu.draw(moved, 1.03); await settle(); gpu.draw(moved, 1.5);
+  const params = gpu.fake.state.writeBufferCalls.filter((c) => c.data && c.data.byteLength === 80).at(-1)!.data as Float32Array;
+  assert.equal(params[1], 2, "WebGPU");
+  const gl = probeWebGL();
+  gl.draw(moved, 1); gl.draw(moved, 1.02); askAt(gl.record, [[1, 1]]); gl.draw(moved, 1.5);
+  assert.deepEqual(gl.gl.levels, [2], "WebGL2");
+});
+
 test("probe, WebGL2: a fence that has not signalled is never waited on; the frame goes on and the reading arrives when it signals", () => {
   const p = probeWebGL(), o = ocean({ level: 0 }), r = p.record;
   p.draw(o, 1); p.draw(o, 1.02);
