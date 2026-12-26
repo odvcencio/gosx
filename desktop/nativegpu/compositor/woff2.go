@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	woff2Magic  uint32 = 0x774F4632 // "wOF2"
-	woff2HdrLen        = 48
+	woff2Magic  = 0x774F4632 // "wOF2"
+	woff2HdrLen = 48
 
 	woff2TagGlyf uint32 = 0x676C7966 // "glyf"
 	woff2TagLoca uint32 = 0x6C6F6361 // "loca"
