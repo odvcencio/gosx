@@ -70,7 +70,8 @@ func (p *imageProbes) forget(key string) {
 
 // addProbes puts the light of the probes beside that of env. Without a usable probe
 // env stays as it is.
-func (r *Renderer) addProbes(env environmentTextures, settings engine.RenderEnvironment, probes []engine.RenderEnvironmentProbe) environmentTextures {
+func (r *Renderer) addProbes(env environmentTextures, world *engine.RenderWorld) environmentTextures {
+	probes := world.Probes
 	if len(probes) == 0 {
 		r.imageProbes.release()
 		return env
@@ -86,7 +87,7 @@ func (r *Renderer) addProbes(env environmentTextures, settings engine.RenderEnvi
 	}
 	var baked engine.RenderIBL
 	if env.levels < 0 {
-		baked = settings.IBL
+		baked = world.IBL
 	}
 	files := [probeCubes][3]string{{baked.Radiance, baked.Irradiance, baked.BRDFLUT}}
 	for i := range probes {

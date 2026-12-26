@@ -46,9 +46,9 @@ func litFeatureScenes() map[litFeatures]engine.RenderBundle {
 	image := with(engine.RenderMaterial{})
 	image.Environment.EnvMap = "studio.hdr"
 	clusters := with(engine.RenderMaterial{})
-	clusters.Environment.ClusteredLighting = true
+	clusters.Environment.World = &engine.RenderWorld{ClusteredLighting: true}
 	probes := with(engine.RenderMaterial{})
-	probes.EnvironmentProbes = make([]engine.RenderEnvironmentProbe, 1)
+	probes.Environment.World = &engine.RenderWorld{Probes: make([]engine.RenderEnvironmentProbe, 1)}
 	return map[litFeatures]engine.RenderBundle{
 		0:               with(engine.RenderMaterial{Roughness: 0.4, Metalness: 1, NormalMap: "bumps.png", RoughnessMap: "rough.png"}, engine.RenderLight{Kind: "point", Y: 2}, engine.RenderLight{Kind: "spot", Y: 2}),
 		litShadow:       shadowed,

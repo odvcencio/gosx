@@ -5,6 +5,7 @@ import (
 
 	"m31labs.dev/gosx/det"
 	"m31labs.dev/gosx/internal/skymodel"
+	"m31labs.dev/gosx/render/gpu"
 )
 
 // oceanVectors is the length of the array in the uniform of oceanWGSL.
@@ -25,6 +26,9 @@ func (r *RenderPassEncoder) drawOcean() {
 	group := r.bindGroups[0]
 	if !ok || group == nil || len(group.desc.Entries) == 0 {
 		return
+	}
+	if targets := r.pipeline.desc.Fragment.Targets; len(targets) < 2 || targets[1].WriteMask&gpu.ColorWriteRed == 0 {
+		target.id = nil // a click goes through the water
 	}
 	uniform, ok := group.desc.Entries[0].Buffer.(*Buffer)
 	if !ok || uniform == nil || len(uniform.data) < 64+oceanVectors*16 {

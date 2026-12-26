@@ -203,7 +203,7 @@ type skyLayer struct {
 
 // prepareSky uploads the sky of the frame. The queue takes no writes during the
 // main pass, so it runs before.
-func (r *Renderer) prepareSky(b engine.RenderBundle, env environmentTextures, display [4]float32, width, height int, seconds float64) error {
+func (r *Renderer) prepareSky(b *engine.RenderBundle, env environmentTextures, display [4]float32, width, height int, seconds float64) error {
 	block, ok := r.skyUniform(b, env, display, width, height, seconds)
 	r.skyDrawn = ok
 	if !ok {
@@ -288,9 +288,9 @@ func (r *Renderer) destroySky() {
 }
 
 // skyUniform reports false when the background is one color.
-func (r *Renderer) skyUniform(b engine.RenderBundle, env environmentTextures, display [4]float32, width, height int, seconds float64) ([skyUniformSize / 4]float32, bool) {
+func (r *Renderer) skyUniform(b *engine.RenderBundle, env environmentTextures, display [4]float32, width, height int, seconds float64) ([skyUniformSize / 4]float32, bool) {
 	var out [skyUniformSize / 4]float32
-	sky := b.Environment.Sky
+	sky := worldOf(b.Environment.World).Sky
 	if sky == nil || sky.Mode != "gradient" && sky.Mode != "environment" && sky.Mode != "physical" {
 		return out, false
 	}

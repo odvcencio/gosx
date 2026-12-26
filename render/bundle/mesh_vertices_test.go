@@ -157,7 +157,7 @@ func TestAuthoredVerticesAwayFromTheOrigin(t *testing.T) {
 		t.Error("a mesh far from its origin draws differently")
 	}
 	targets := &pickTargets{ray: pickRay{origin: [3]float32{0, 0.6, 5}, dir: [3]float32{0, 0, -1}}}
-	collectPickHits(targets, vertexScene(mesh), []uint32{1, 0}, nil, nil)
+	collectPickHits(targets, new(vertexScene(mesh)), []uint32{1, 0}, nil, nil)
 	hit, ok := targets.hits[1]
 	if !ok || math.Abs(float64(hit.LocalPosition[0]-40)) > 1e-4 || math.Abs(float64(hit.WorldPosition[2]-0.5)) > 1e-4 {
 		t.Errorf("click = %+v, want the front of the cube at local x 40", hit)

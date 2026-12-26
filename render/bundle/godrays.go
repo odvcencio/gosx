@@ -112,7 +112,7 @@ func rayStrength(effect engine.RenderPostEffect) float64 {
 // raysFirst returns the effects as the browser runs them. God rays come before all
 // others wherever the scene lists them, and leave the list when no sun or no strength
 // gives them light.
-func (r *Renderer) raysFirst(b engine.RenderBundle) []engine.RenderPostEffect {
+func (r *Renderer) raysFirst(b *engine.RenderBundle) []engine.RenderPostEffect {
 	isRays := func(effect engine.RenderPostEffect) bool { return isPostEffect(effect, "godrays") }
 	if !slices.ContainsFunc(b.PostEffects, isRays) {
 		return b.PostEffects
@@ -131,8 +131,8 @@ func (r *Renderer) raysFirst(b engine.RenderBundle) []engine.RenderPostEffect {
 
 // raySun returns the direction toward the sun and its light: the sun of a physical
 // sky, else the first directional light that shines.
-func raySun(b engine.RenderBundle) (toward, light [3]float64, ok bool) {
-	if sky := b.Environment.Sky; sky != nil && sky.Mode == "physical" {
+func raySun(b *engine.RenderBundle) (toward, light [3]float64, ok bool) {
+	if sky := worldOf(b.Environment.World).Sky; sky != nil && sky.Mode == "physical" {
 		terms := physicalSkyTerms(sky)
 		light = terms.SunLight()
 		strength := cmp.Or(sky.Intensity, 1)
@@ -163,9 +163,9 @@ func raySun(b engine.RenderBundle) (toward, light [3]float64, ok bool) {
 }
 
 // rayUniforms reports false when the sun is behind the camera or has set.
-func rayUniforms(b engine.RenderBundle, effect engine.RenderPostEffect, viewProj mat4) (out [rayUniformSize]byte, visible bool) {
+func rayUniforms(b *engine.RenderBundle, effect engine.RenderPostEffect, viewProj mat4) (out [rayUniformSize]byte, visible bool) {
 	toward, light, ok := raySun(b)
-	if sky := b.Environment.Sky; !ok || sky != nil && sky.Mode == "physical" && toward[1] <= -0.015 {
+	if sky := worldOf(b.Environment.World).Sky; !ok || sky != nil && sky.Mode == "physical" && toward[1] <= -0.015 {
 		return out, false
 	}
 	eye := [3]float64{b.Camera.X, b.Camera.Y, b.Camera.Z}
@@ -192,7 +192,7 @@ func rayUniforms(b engine.RenderBundle, effect engine.RenderPostEffect, viewProj
 }
 
 // prepareRays builds the passes and writes their numbers.
-func (r *Renderer) prepareRays(b engine.RenderBundle, effects []nativePostFXEffect, viewProj mat4, depthView gpu.TextureView, width, height int) error {
+func (r *Renderer) prepareRays(b *engine.RenderBundle, effects []nativePostFXEffect, viewProj mat4, depthView gpu.TextureView, width, height int) error {
 	index := nativeEffectIndex(effects, nativePostFXRays)
 	if index < 0 {
 		if r.rayUniform != nil {

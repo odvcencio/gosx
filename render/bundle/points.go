@@ -213,7 +213,7 @@ func pointsDrawable(p *engine.RenderPoints) bool {
 
 // preparePoints fills the buffers of the frame's point clouds. It runs before
 // the main pass, because a queue write inside an open pass is illegal.
-func (r *Renderer) preparePoints(b engine.RenderBundle, viewProj mat4, display [4]float32, width, height int) error {
+func (r *Renderer) preparePoints(b *engine.RenderBundle, viewProj mat4, display [4]float32, width, height int) error {
 	r.pointScratch = r.pointScratch[:0]
 	for i := range r.pointClouds {
 		r.pointClouds[i].count = 0
@@ -341,7 +341,7 @@ func (r *Renderer) drawPoints(pass gpu.RenderPassEncoder) {
 	}
 }
 
-func (r *Renderer) pointUniform(b engine.RenderBundle, p engine.RenderPoints, viewProj mat4, display [4]float32, width, height int) []byte {
+func (r *Renderer) pointUniform(b *engine.RenderBundle, p engine.RenderPoints, viewProj mat4, display [4]float32, width, height int) []byte {
 	out := make([]byte, pointUniformSize)
 	view := cameraViewMatrix(b.Camera)
 	fog := fogParams(b.Environment)

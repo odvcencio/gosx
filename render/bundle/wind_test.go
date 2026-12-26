@@ -14,7 +14,7 @@ func TestSwayChangesWithoutNewTransforms(t *testing.T) {
 		t.Helper()
 		b := engine.RenderBundle{
 			Camera:      engine.RenderCamera{Z: 5, FOV: 0.9, Near: 0.1, Far: 50},
-			Environment: engine.RenderEnvironment{AmbientColor: "#ffffff", AmbientIntensity: 1, Wind: &engine.RenderWind{DirectionX: 1, Speed: 10}},
+			Environment: engine.RenderEnvironment{AmbientColor: "#ffffff", AmbientIntensity: 1, World: &engine.RenderWorld{Wind: &engine.RenderWind{DirectionX: 1, Speed: 10}}},
 			Materials:   []engine.RenderMaterial{{Color: "#ffffff"}},
 			InstancedMeshes: []engine.RenderInstancedMesh{{ID: "reed", Kind: "box", Width: 0.2, Height: 2, Depth: 0.2, InstanceCount: 1,
 				Transforms: []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, Wind: &engine.RenderInstancedWind{Sway: sway, Height: 1}}},

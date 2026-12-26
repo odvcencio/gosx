@@ -587,7 +587,7 @@ func TestLitWGSLSharedMaterialTermsMatchJSWebGPU(t *testing.T) {
 func TestLitAmbientIntensityReachesTheShaderOnce(t *testing.T) {
 	// An authored sky of pure red at half intensity must arrive as 0.5 in red.
 	// A second application would arrive as 0.25.
-	sky, ground := resolveHemisphereAmbient(engine.RenderBundle{
+	sky, ground := resolveHemisphereAmbient(&engine.RenderBundle{
 		Environment: engine.RenderEnvironment{
 			SkyColor:        "#ff0000",
 			SkyIntensity:    0.5,
@@ -673,7 +673,7 @@ func TestLitAmbientIntensityReachesTheShaderOnce(t *testing.T) {
 // editing resolveHemisphereAmbient in render/bundle/renderer.go, which sits
 // outside the files this audit owns.
 func TestLitEnvironmentDefaultFallbacksDiverge(t *testing.T) {
-	sky, ground := resolveHemisphereAmbient(engine.RenderBundle{})
+	sky, ground := resolveHemisphereAmbient(&engine.RenderBundle{})
 	// 0.80 sky red and 0.28 ground red are the authored defaults, so an
 	// intensity of 1.0 leaves them untouched.
 	if sky[0] != 0.80 || ground[0] != 0.28 {
@@ -794,7 +794,7 @@ func browserPackedLightLanes(t *testing.T) []string {
 }
 
 func TestLightPackingDefaultsMatchTheBrowser(t *testing.T) {
-	packed, shadowIndex := resolveSceneLights(engine.RenderBundle{
+	packed, shadowIndex := resolveSceneLights(&engine.RenderBundle{
 		Lights: []engine.RenderLight{{Kind: "point"}},
 	}, nil)
 	if len(packed) != 1 {
@@ -852,7 +852,7 @@ func TestLightPackingDefaultsMatchTheBrowser(t *testing.T) {
 // means dropping omitempty from the three direction fields in
 // engine/render_bundle.go, which changes the wire format for every backend.
 func TestLightDirectionOmitEmptyGapIsRecorded(t *testing.T) {
-	packed, _ := resolveSceneLights(engine.RenderBundle{
+	packed, _ := resolveSceneLights(&engine.RenderBundle{
 		Lights: []engine.RenderLight{{Kind: "directional", DirectionX: 1}},
 	}, nil)
 	if packed[0][4] != 1 || packed[0][5] != 0 || packed[0][6] != 0 {
@@ -882,14 +882,14 @@ func TestLightDirectionOmitEmptyGapIsRecorded(t *testing.T) {
 // A PASS DOES NOT PROVE: that the difference is acceptable. Closing it means
 // giving the browser the same fallback.
 func TestNativeKeyLightFallbackDivergesFromTheBrowser(t *testing.T) {
-	packed, shadowIndex := resolveSceneLights(engine.RenderBundle{}, nil)
+	packed, shadowIndex := resolveSceneLights(&engine.RenderBundle{}, nil)
 	if len(packed) != 1 {
 		t.Fatalf("a bundle with no lights packed %d lights, want the one fallback key light", len(packed))
 	}
 	if shadowIndex != 0 {
 		t.Errorf("the fallback key light has shadow index %d, want 0; the cascades are fitted to its direction", shadowIndex)
 	}
-	dir, color, _ := resolveDirectionalLight(engine.RenderBundle{})
+	dir, color, _ := resolveDirectionalLight(&engine.RenderBundle{})
 	// litWGSL normalizes both scene.lightDir and every packed direction, so
 	// compare the unit vectors the shader really uses. The cascade fit reads
 	// scene.lightDir and the light loop reads the record; a mismatch would put
@@ -911,7 +911,7 @@ func TestNativeKeyLightFallbackDivergesFromTheBrowser(t *testing.T) {
 	}
 	// One authored light of any kind cancels the fallback, exactly as the
 	// browser has no fallback at all.
-	authored, _ := resolveSceneLights(engine.RenderBundle{
+	authored, _ := resolveSceneLights(&engine.RenderBundle{
 		Lights: []engine.RenderLight{{Kind: "ambient", Color: "#ffffff"}},
 	}, nil)
 	if len(authored) != 1 || authored[0][3] != lightKindAmbient {

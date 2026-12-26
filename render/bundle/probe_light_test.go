@@ -42,9 +42,8 @@ func (p *probeLight) at(n [3]float64) (out [3]float64) {
 func TestProbeLightMatchesTheBakedIrradiance(t *testing.T) {
 	coefficients, sh := testHarmonics()
 	for _, turn := range []float64{0, 0.7, -2} {
-		packed := resolveProbeLight(engine.RenderBundle{Environment: engine.RenderEnvironment{
-			EnvIntensity: 0.5, EnvRotation: turn, IBL: engine.RenderIBL{SphericalHarmonics: coefficients},
-		}}, false)
+		packed := resolveProbeLight(&engine.RenderBundle{Environment: engine.RenderEnvironment{
+			EnvIntensity: 0.5, EnvRotation: turn, World: &engine.RenderWorld{IBL: engine.RenderIBL{SphericalHarmonics: coefficients}}}}, false)
 		for _, n := range [][3]float64{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-1, 0, 0}, {0.48, -0.6, 0.64}, {-0.36, 0.48, -0.8}} {
 			sin, cos := math.Sincos(turn)
 			want := ibl.IrradianceFromSH(sh, ibl.Vec3{X: n[0]*cos + n[2]*sin, Y: n[1], Z: n[2]*cos - n[0]*sin})
@@ -82,7 +81,7 @@ func TestLightProbeCoefficientsLightTheWall(t *testing.T) {
 	}
 
 	own := dark
-	own.IBL.SphericalHarmonics = &c
+	own.World = &engine.RenderWorld{IBL: engine.RenderIBL{SphericalHarmonics: &c}}
 	if got := draw(own); !colorsNear(got, want, 1) {
 		t.Errorf("the harmonics of the environment light the wall %v, want %v", got, want)
 	}

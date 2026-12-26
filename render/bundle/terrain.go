@@ -98,9 +98,9 @@ func terrainVertexStage(entry string) gpu.VertexStageDesc {
 
 // prepareTerrain gets the model of the ground ready, before the shadow maps take their
 // size from it. A ground that appears late is left out until its shader is there.
-func (r *Renderer) prepareTerrain(b engine.RenderBundle) error {
+func (r *Renderer) prepareTerrain(b *engine.RenderBundle) error {
 	t := &r.terrain
-	source := b.Environment.Terrain
+	source := worldOf(b.Environment.World).Terrain
 	t.source, t.drawn, t.shadows = nil, [2]int{}, [terrainShadowMaps][2]int{}
 	if source == nil {
 		r.releaseTerrain()
@@ -144,7 +144,7 @@ func (t *terrainResources) casts() bool { return t.source != nil && t.source.Cas
 
 // selectTerrain picks the patches of the picture and of all shadow maps, and uploads what
 // the vertex stages read. cascades is false when the light with them casts nothing.
-func (r *Renderer) selectTerrain(b engine.RenderBundle, viewProj mat4, height int, cascadeMatrices [cascadeCount]mat4, cascades bool) error {
+func (r *Renderer) selectTerrain(b *engine.RenderBundle, viewProj mat4, height int, cascadeMatrices [cascadeCount]mat4, cascades bool) error {
 	t := &r.terrain
 	if t.source == nil {
 		return nil
@@ -210,7 +210,7 @@ func (r *Renderer) selectTerrain(b engine.RenderBundle, viewProj mat4, height in
 	return r.writeTerrain(b, &ranges, cascadeMatrices)
 }
 
-func (r *Renderer) writeTerrain(b engine.RenderBundle, ranges *terrainRanges, cascadeMatrices [cascadeCount]mat4) error {
+func (r *Renderer) writeTerrain(b *engine.RenderBundle, ranges *terrainRanges, cascadeMatrices [cascadeCount]mat4) error {
 	t := &r.terrain
 	queue := r.device.Queue()
 	if count := len(t.selection) / 4; count > t.patchRoom {
@@ -446,7 +446,7 @@ func (r *Renderer) terrainTextures() (has [terrainMaxLayers][2]bool, err error) 
 }
 
 // prepareTerrainPass builds a pipeline for the ground, and the bind groups that changed.
-func (r *Renderer) prepareTerrainPass(p *terrainPass, recipe litRecipe, b engine.RenderBundle) error {
+func (r *Renderer) prepareTerrainPass(p *terrainPass, recipe litRecipe, b *engine.RenderBundle) error {
 	t := &r.terrain
 	if p.pipeline == nil {
 		pipeline, err := r.newLitPipeline(recipe)
@@ -459,7 +459,7 @@ func (r *Renderer) prepareTerrainPass(p *terrainPass, recipe litRecipe, b engine
 		return nil
 	}
 	p.destroyGroups()
-	env, err := r.environment(b.Environment, b.EnvironmentProbes)
+	env, err := r.environment(b.Environment)
 	if err != nil {
 		return err
 	}
@@ -494,7 +494,7 @@ func (r *Renderer) prepareTerrainPass(p *terrainPass, recipe litRecipe, b engine
 }
 
 // prepareTerrainPasses follows bindEnvironment, whose bind groups it copies.
-func (r *Renderer) prepareTerrainPasses(b engine.RenderBundle) error {
+func (r *Renderer) prepareTerrainPasses(b *engine.RenderBundle) error {
 	t := &r.terrain
 	if t.source == nil {
 		return nil

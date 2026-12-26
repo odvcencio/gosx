@@ -86,8 +86,8 @@ func strengthsTarget() litTarget {
 }
 
 // spreadsLight reports whether the frame asks for the effect and has a material for it.
-func spreadsLight(b engine.RenderBundle) bool {
-	if b.Environment.Subsurface == nil {
+func spreadsLight(b *engine.RenderBundle) bool {
+	if worldOf(b.Environment.World).Subsurface == nil {
 		return false
 	}
 	for i := range b.Materials {
@@ -99,7 +99,7 @@ func spreadsLight(b engine.RenderBundle) bool {
 }
 
 // withSubsurface puts the two passes in front of the effects that the scene lists.
-func withSubsurface(effects []nativePostFXEffect, b engine.RenderBundle) []nativePostFXEffect {
+func withSubsurface(effects []nativePostFXEffect, b *engine.RenderBundle) []nativePostFXEffect {
 	if !spreadsLight(b) {
 		return effects
 	}
@@ -107,7 +107,7 @@ func withSubsurface(effects []nativePostFXEffect, b engine.RenderBundle) []nativ
 }
 
 // prepareSubsurface builds the effect and writes its numbers.
-func (r *Renderer) prepareSubsurface(b engine.RenderBundle, width, height int) error {
+func (r *Renderer) prepareSubsurface(b *engine.RenderBundle, width, height int) error {
 	wanted := spreadsLight(b)
 	if err := r.prepareLitTarget(&r.strengths, b, wanted, width, height); err != nil {
 		return err
@@ -125,7 +125,7 @@ func (r *Renderer) prepareSubsurface(b engine.RenderBundle, width, height int) e
 		}
 		r.subsurfacePipeline = pipeline
 	}
-	settings := normalizeSubsurface(*b.Environment.Subsurface)
+	settings := normalizeSubsurface(*worldOf(b.Environment.World).Subsurface)
 	for i := range r.subsurfaceUniforms {
 		if r.subsurfaceUniforms[i] == nil {
 			buffer, err := r.device.CreateBuffer(gpu.BufferDesc{Size: subsurfaceUniformSize, Usage: gpu.BufferUsageUniform | gpu.BufferUsageCopyDst, Label: "bundle.subsurface.uniform"})

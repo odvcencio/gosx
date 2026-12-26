@@ -16,6 +16,21 @@ import (
 	"m31labs.dev/gosx/scene"
 )
 
+// worldIn returns the World of a frame, or an empty one.
+func worldIn(frame engine.RenderBundle) engine.RenderWorld {
+	if frame.Environment.World == nil {
+		return engine.RenderWorld{}
+	}
+	return *frame.Environment.World
+}
+
+func TestPlainSceneHasNoWorld(t *testing.T) {
+	frame := BundleIR(probeScene(), Options{})
+	if frame.Environment.World != nil {
+		t.Errorf("a plain scene gets the world %+v", *frame.Environment.World)
+	}
+}
+
 func hills() *scene.Terrain {
 	heights := &scene.Heightmap{Columns: 65, Rows: 65, Data: make([]uint16, 65*65)}
 	for i := range heights.Data {
@@ -97,12 +112,12 @@ func TestTerrainLoadsItsHeights(t *testing.T) {
 			return d.Code == "scene.preview.terrain_unreadable" && strings.Contains(d.Message, tc.reason)
 		})
 		if tc.reason != "" {
-			if !notes || frame.Environment.Terrain != nil {
+			if !notes || worldIn(frame).Terrain != nil {
 				t.Errorf("%s is not reported: %+v", tc.src, frame.Diagnostics)
 			}
 			continue
 		}
-		if notes || frame.Environment.Terrain == nil || !slices.Equal(frame.Environment.Terrain.Heights, raw) {
+		if notes || worldIn(frame).Terrain == nil || !slices.Equal(worldIn(frame).Terrain.Heights, raw) {
 			t.Errorf("%.40s does not give the heights", tc.src)
 		}
 	}
@@ -121,13 +136,13 @@ func TestTerrainSurvivesJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	frame := BundleIR(ir, Options{})
-	got := frame.Environment.Terrain
+	got := worldIn(frame).Terrain
 	if got == nil || len(got.Layers) != 2 || got.Layers[1].MinSlope != 30 || got.Splat == nil || got.MinX != -29 || got.BaseY != -8 {
 		t.Fatalf("the terrain arrives as %+v", got)
 	}
 	ir.Environment.Terrain.Splat.Data = "AAAA"
 	frame = BundleIR(ir, Options{})
-	if frame.Environment.Terrain == nil || frame.Environment.Terrain.Splat != nil ||
+	if worldIn(frame).Terrain == nil || worldIn(frame).Terrain.Splat != nil ||
 		!slices.ContainsFunc(frame.Diagnostics, func(d engine.RenderDiagnostic) bool { return d.Code == "scene.preview.terrain_splat_invalid" }) {
 		t.Errorf("a short splat map is not reported: %+v", frame.Diagnostics)
 	}

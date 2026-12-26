@@ -555,7 +555,7 @@ func nativePostEffectKind(kind string) string {
 	return ""
 }
 
-func resolveNativePostFXEffects(b engine.RenderBundle) []nativePostFXEffect {
+func resolveNativePostFXEffects(b *engine.RenderBundle) []nativePostFXEffect {
 	effects := make([]nativePostFXEffect, 0, len(b.PostEffects))
 	seenDOF := false
 	seenDecals := false

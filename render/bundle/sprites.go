@@ -221,19 +221,20 @@ func fitImage(box screenBox, fit string, imageWidth, imageHeight float64) (rect,
 
 // prepareSprites sorts the sprites and the labels as the page stacks them and
 // fills the vertex buffer.
-func (r *Renderer) prepareSprites(b engine.RenderBundle, width, height int) error {
+func (r *Renderer) prepareSprites(b *engine.RenderBundle, width, height int) error {
 	r.spriteDraws, r.spriteScratch = r.spriteDraws[:0], r.spriteScratch[:0]
 	r.sweepLabels()
 	if len(b.Sprites)+len(b.Labels) == 0 || width <= 0 || height <= 0 {
 		return nil
 	}
-	return r.prepareSpriteList(b, width, height)
+	shown := *b
+	return r.prepareSpriteList(&shown, width, height)
 }
 
-// prepareSpriteList is a function of its own because the bundle escapes to the
-// heap here, and a frame without sprites allocates nothing.
-func (r *Renderer) prepareSpriteList(b engine.RenderBundle, width, height int) error {
-	covers := occluderFinder{projector: newPointProjector(b.Camera, width, height), bundle: &b}
+// prepareSpriteList keeps its bundle on the heap, so prepareSprites gives it a
+// copy, and a frame without sprites allocates nothing.
+func (r *Renderer) prepareSpriteList(b *engine.RenderBundle, width, height int) error {
+	covers := occluderFinder{projector: newPointProjector(b.Camera, width, height), bundle: b}
 	if err := r.prepareLabels(b, &covers); err != nil {
 		return err
 	}
@@ -494,7 +495,7 @@ func (f *occluderFinder) build() {
 	}
 	for i := range b.Objects {
 		object := b.Objects[i]
-		if !nativeObjectDrawable(*b, object) {
+		if !nativeObjectDrawable(b, object) {
 			continue
 		}
 		points := b.WorldPositions[object.VertexOffset*3 : (object.VertexOffset+object.VertexCount)*3]

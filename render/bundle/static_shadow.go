@@ -70,7 +70,7 @@ func staticShadowLightMatrix(lightDir [3]float32, lo, hi [3]float32) mat4 {
 // staticShadowBounds returns the box of every static caster, and a key that
 // changes when the casters, their transforms or their geometry change. ok is
 // false when the frame has none.
-func (r *Renderer) staticShadowBounds(b engine.RenderBundle) (lo, hi [3]float32, key uint64, ok bool) {
+func (r *Renderer) staticShadowBounds(b *engine.RenderBundle) (lo, hi [3]float32, key uint64, ok bool) {
 	const (
 		offset = uint64(14695981039346656037)
 		prime  = uint64(1099511628211)
@@ -137,7 +137,7 @@ func (r *Renderer) staticShadowBounds(b engine.RenderBundle) (lo, hi [3]float32,
 
 // resolveStaticShadow decides whether the frame has a static layer and fits it.
 // shadowLightIndex is the light that reads the shadow map, or -1.
-func (r *Renderer) resolveStaticShadow(b engine.RenderBundle, lightDir [3]float32, shadowLightIndex int) staticShadowFrame {
+func (r *Renderer) resolveStaticShadow(b *engine.RenderBundle, lightDir [3]float32, shadowLightIndex int) staticShadowFrame {
 	if shadowLightIndex < 0 {
 		return staticShadowFrame{}
 	}
@@ -160,7 +160,7 @@ func (r *Renderer) resolveStaticShadow(b engine.RenderBundle, lightDir [3]float3
 // recordStaticShadowPass draws the static casters into the static layer when
 // the layer is stale, and does nothing when the light and the casters match the
 // last drawn layer. The pass ignores the camera: nothing is culled.
-func (r *Renderer) recordStaticShadowPass(enc gpu.CommandEncoder, b engine.RenderBundle, frame staticShadowFrame) bool {
+func (r *Renderer) recordStaticShadowPass(enc gpu.CommandEncoder, b *engine.RenderBundle, frame staticShadowFrame) bool {
 	if !frame.active || (r.staticShadowDrawn && r.staticShadowKey == frame.key) {
 		return false
 	}

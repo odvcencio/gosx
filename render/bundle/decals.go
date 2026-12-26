@@ -246,7 +246,7 @@ func (r *Renderer) dropDecalLooks() {
 
 // prepareDecals sorts and culls the decals and writes their numbers. drawn is the
 // matrix of the main pass.
-func (r *Renderer) prepareDecals(b engine.RenderBundle, effects []nativePostFXEffect, drawn mat4, depthView gpu.TextureView) error {
+func (r *Renderer) prepareDecals(b *engine.RenderBundle, effects []nativePostFXEffect, drawn mat4, depthView gpu.TextureView) error {
 	r.decalRuns = r.decalRuns[:0]
 	index := nativeEffectIndex(effects, nativePostFXDecals)
 	if index < 0 {
@@ -278,7 +278,7 @@ func (r *Renderer) prepareDecals(b engine.RenderBundle, effects []nativePostFXEf
 	if err := r.ensureDecals(depthView); err != nil {
 		return err
 	}
-	if data := decalFrame(&b, drawn); data != r.decalWritten {
+	if data := decalFrame(b, drawn); data != r.decalWritten {
 		r.device.Queue().WriteBuffer(r.decalUniform, 0, data[:])
 		r.decalWritten = data
 	}

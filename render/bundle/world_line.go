@@ -166,7 +166,7 @@ func (r *Renderer) destroyWorldLineLayer() {
 
 // uploadWorldLines fills the line buffers for the frame and records the vertex
 // range of each pass.
-func (r *Renderer) uploadWorldLines(b engine.RenderBundle, viewProj mat4, width, height int) error {
+func (r *Renderer) uploadWorldLines(b *engine.RenderBundle, viewProj mat4, width, height int) error {
 	r.wideScratch = r.wideScratch[:0]
 	positions, colors, ranges := r.worldLineBufferBytes(b)
 	r.worldLineRanges = ranges
@@ -206,7 +206,7 @@ func (r *Renderer) drawWorldLines(pass gpu.RenderPassEncoder, mode string) error
 
 // worldLineBufferBytes returns the vertex streams of all lines, sorted by pass.
 // A bundle without objects holds one stream with an alpha of its own.
-func (r *Renderer) worldLineBufferBytes(b engine.RenderBundle) ([]byte, []byte, [3]worldLineRange) {
+func (r *Renderer) worldLineBufferBytes(b *engine.RenderBundle) ([]byte, []byte, [3]worldLineRange) {
 	var ranges [3]worldLineRange
 	r.wideRanges = ranges
 	if len(b.Objects) == 0 {
@@ -281,7 +281,7 @@ type worldLineLook struct {
 	opacity, emissive float64
 }
 
-func worldLineLookOf(b engine.RenderBundle, object engine.RenderObject) worldLineLook {
+func worldLineLookOf(b *engine.RenderBundle, object engine.RenderObject) worldLineLook {
 	look := worldLineLook{mode: materialPassName(object.RenderPass), opacity: 1}
 	if object.MaterialIndex >= 0 && object.MaterialIndex < len(b.Materials) {
 		mat := b.Materials[object.MaterialIndex]
@@ -331,7 +331,7 @@ func (l worldLineLook) shade(c [4]float64) [4]float64 {
 	return c
 }
 
-func worldLineVertexCount(b engine.RenderBundle) int {
+func worldLineVertexCount(b *engine.RenderBundle) int {
 	vertexCount := b.WorldVertexCount
 	if vertexCount <= 0 {
 		vertexCount = len(b.WorldPositions) / 3

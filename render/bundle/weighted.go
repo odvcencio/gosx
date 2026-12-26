@@ -96,7 +96,7 @@ func weightedSettings(effects []engine.RenderPostEffect) (power, scale float32) 
 
 // prepareWeighted builds the passes when a scene asks for them and has a see-through
 // mesh. Additive meshes need no order and stay in the main pass.
-func (r *Renderer) prepareWeighted(b engine.RenderBundle, width, height int) error {
+func (r *Renderer) prepareWeighted(b *engine.RenderBundle, width, height int) error {
 	i := weightedEffect(b.PostEffects)
 	r.weightedActive = i >= 0 && r.collectBlended(b, mat4{}, false) > 0
 	if i < 0 {
@@ -127,7 +127,7 @@ func (r *Renderer) prepareWeighted(b engine.RenderBundle, width, height int) err
 	if err := r.ensureLitVariant(&r.weighted, "weighted", describe); err != nil {
 		return err
 	}
-	if err := r.bindLitVariant(&r.weighted, "weighted", b.Environment, b.EnvironmentProbes); err != nil {
+	if err := r.bindLitVariant(&r.weighted, "weighted", b.Environment); err != nil {
 		return err
 	}
 	if err := r.ensureWeightedOver(); err != nil {
@@ -200,7 +200,7 @@ func (r *Renderer) ensureWeightedTargets(width, height int) error {
 
 // recordWeighted draws the see-through meshes over the finished main pass. They still
 // go from far to near, so that the nearest one gives the pick ID.
-func (r *Renderer) recordWeighted(enc gpu.CommandEncoder, b engine.RenderBundle, viewProj mat4, depthView gpu.TextureView) error {
+func (r *Renderer) recordWeighted(enc gpu.CommandEncoder, b *engine.RenderBundle, viewProj mat4, depthView gpu.TextureView) error {
 	if !r.weightedActive || r.collectBlended(b, viewProj, false) == 0 {
 		return nil
 	}

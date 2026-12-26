@@ -194,15 +194,20 @@ type oceanLayer struct {
 	oceanBindGrp  gpu.BindGroup
 	// oceanSeabed is the view that oceanBindGrp binds.
 	oceanSeabed gpu.TextureView
-	oceanDrawn  bool
+	// oceanImage is the source of the seabed that seabedTexture looked up last. A baked
+	// shore is a data URL of 50 KB or more, too long to look up in every frame.
+	oceanImage    string
+	oceanImageTex *textureResources
+	oceanDrawn    bool
 }
 
-func (r *Renderer) prepareOcean(b engine.RenderBundle, viewProj mat4, display [4]float32, width, height int, seconds float64) error {
-	r.oceanDrawn = b.Environment.Ocean != nil
+func (r *Renderer) prepareOcean(b *engine.RenderBundle, viewProj mat4, display [4]float32, width, height int, seconds float64) error {
+	ocean := worldOf(b.Environment.World).Ocean
+	r.oceanDrawn = ocean != nil
 	if !r.oceanDrawn {
 		return nil
 	}
-	seabed, err := r.seabedTexture(b.Environment.Ocean.Bathymetry)
+	seabed, err := r.seabedTexture(ocean.Bathymetry)
 	if err == nil {
 		view := r.fallbackTexture.view
 		if seabed != nil {
@@ -217,7 +222,7 @@ func (r *Renderer) prepareOcean(b engine.RenderBundle, viewProj mat4, display [4
 	copy(block[:], viewProj[:])
 	r.putOcean(block[16:], b, display, width, height, seconds)
 	if seabed != nil {
-		putSeabed(block[16:], b.Environment.Ocean.Bathymetry)
+		putSeabed(block[16:], ocean.Bathymetry)
 	}
 	data := make([]byte, oceanUniformSize)
 	putFloat32s(data, block[:])
@@ -231,7 +236,14 @@ func (r *Renderer) seabedTexture(seabed *engine.RenderOceanBathymetry) (*texture
 	if _, err := r.ensureFallbackTexture(); err != nil || seabed == nil {
 		return nil, err
 	}
-	return r.readableTexture(seabed.Src, true, "the native renderer could not read this seabed, so the sea is deep everywhere; use a PNG or JPEG file or data URL, or register the pixels with RegisterRGBATexture")
+	if seabed.Src == r.oceanImage {
+		return r.oceanImageTex, nil
+	}
+	tex, err := r.readableTexture(seabed.Src, true, "the native renderer could not read this seabed, so the sea is deep everywhere; use a PNG or JPEG file or data URL, or register the pixels with RegisterRGBATexture")
+	if err == nil {
+		r.oceanImage, r.oceanImageTex = seabed.Src, tex
+	}
+	return tex, err
 }
 
 // readableTexture finds or loads an image that a scene can do without. It returns nil
@@ -287,7 +299,9 @@ func (r *Renderer) buildOcean(seabed gpu.TextureView) error {
 			Vertex: gpu.VertexStageDesc{Module: shader, EntryPoint: "vertexMain"},
 			Fragment: gpu.FragmentStageDesc{Module: shader, EntryPoint: "fragmentMain", Targets: []gpu.ColorTargetState{
 				{Format: r.hdrFormat, Blend: &gpu.BlendState{Color: over, Alpha: over}, WriteMask: gpu.ColorWriteAll},
-				{Format: gpu.FormatR32Uint, WriteMask: gpu.ColorWriteAll},
+				// The target has only red, so green writes nothing. A click goes through the
+				// water to what lies below, as in the browser.
+				{Format: gpu.FormatR32Uint, WriteMask: gpu.ColorWriteGreen},
 			}},
 			Primitive:    gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, CullMode: gpu.CullNone, FrontFace: gpu.FrontFaceCCW},
 			DepthStencil: &gpu.DepthStencilState{Format: r.depthFormat, DepthWriteEnabled: true, DepthCompare: gpu.CompareLessEqual},
@@ -349,8 +363,8 @@ func within(v, low, high, standard float64) float64 {
 
 // putOcean fills the vectors of the ocean like sceneOceanUniformData in
 // 16c-scene-shared-pbr.ts for its high quality.
-func (r *Renderer) putOcean(out []float32, b engine.RenderBundle, display [4]float32, width, height int, seconds float64) {
-	o := b.Environment.Ocean
+func (r *Renderer) putOcean(out []float32, b *engine.RenderBundle, display [4]float32, width, height int, seconds float64) {
+	o := worldOf(b.Environment.World).Ocean
 	extent := within(o.Extent, 100, 20000, 4000)
 	put := func(at int, values ...float64) {
 		for i, v := range values {
@@ -378,14 +392,15 @@ func (r *Renderer) putOcean(out []float32, b engine.RenderBundle, display [4]flo
 
 	// The water reflects the gradient of a sky that shows a picture.
 	sky := engine.RenderSky{Mode: "gradient", TopColor: "#6d8fb0", HorizonColor: "#c8d6e0", BottomColor: "#c8d6e0"}
-	if b.Environment.Sky != nil {
-		sky = *b.Environment.Sky
+	if own := worldOf(b.Environment.World).Sky; own != nil {
+		sky = *own
 		if sky.Mode != "physical" {
 			sky.Mode = "gradient"
 		}
 	}
-	b.Environment.Sky = &sky
-	view, _ := r.skyUniform(b, environmentTextures{}, display, width, height, seconds)
+	under := *b
+	under.Environment.World = &engine.RenderWorld{Sky: &sky}
+	view, _ := r.skyUniform(&under, environmentTextures{}, display, width, height, seconds)
 	copy(out[84:128], view[:44])
 	out[31] = 1 - view[24] // the sky says whether to encode, the ocean whether not to
 	put(92, 0, 0, 1, 0)    // no shore

@@ -69,13 +69,13 @@ func TestUnsupportedDiagnosticsNamesEachFeature(t *testing.T) {
 	}
 }
 
-// TestEveryRenderBundleFieldIsDrawnOrReported fails when RenderBundle gains a
-// field. Draw the field or report it in appendUnsupportedDiagnostics, then list
+// TestEveryRenderBundleFieldIsDrawnOrReported fails when RenderBundle or its
+// RenderWorld gains a field. Draw the field or report it in appendUnsupportedDiagnostics, then list
 // it here.
 func TestEveryRenderBundleFieldIsDrawnOrReported(t *testing.T) {
 	listed := strings.Fields(
 		// Drawn, with the parts that are not drawn reported.
-		"Background Camera Lights Environment EnvironmentProbes Materials Objects InstancedMeshes Points Labels Sprites ComputeParticles Surfaces Passes " +
+		"Background Camera Lights Environment Materials Objects InstancedMeshes Points Labels Sprites ComputeParticles Surfaces Passes " +
 			"WorldPositions WorldColors WorldNormals WorldUVs Animations PostEffects " +
 			// Reported when present.
 			"Lines HTML MeshObjects " +
@@ -84,14 +84,19 @@ func TestEveryRenderBundleFieldIsDrawnOrReported(t *testing.T) {
 			"WorldMeshUVs WorldMeshColors WorldMeshVertexCount " +
 			// Not part of the picture.
 			"ObjectCount PostFXMaxPixels Diagnostics ShaderLib")
-	kind := reflect.TypeOf(engine.RenderBundle{})
-	for i := range kind.NumField() {
-		if !slices.Contains(listed, kind.Field(i).Name) {
-			t.Errorf("RenderBundle.%s is neither drawn nor reported", kind.Field(i).Name)
+	world := strings.Fields("ClusteredLighting IBL Probes Sky Ocean Terrain Subsurface Wind")
+	for kind, listed := range map[reflect.Type][]string{
+		reflect.TypeFor[engine.RenderBundle](): listed,
+		reflect.TypeFor[engine.RenderWorld]():  world,
+	} {
+		for i := range kind.NumField() {
+			if !slices.Contains(listed, kind.Field(i).Name) {
+				t.Errorf("%s.%s is neither drawn nor reported", kind.Name(), kind.Field(i).Name)
+			}
 		}
-	}
-	if len(listed) != kind.NumField() {
-		t.Errorf("the list has %d names and RenderBundle has %d fields", len(listed), kind.NumField())
+		if len(listed) != kind.NumField() {
+			t.Errorf("the list has %d names and %s has %d fields", len(listed), kind.Name(), kind.NumField())
+		}
 	}
 }
 
@@ -150,7 +155,7 @@ func TestEveryPostEffectKindRunsOrIsReported(t *testing.T) {
 	}
 	for _, kind := range missing {
 		b := engine.RenderBundle{PostEffects: []engine.RenderPostEffect{{Kind: kind}}}
-		if len(resolveNativePostFXEffects(b)) != 0 {
+		if len(resolveNativePostFXEffects(&b)) != 0 {
 			t.Errorf("%s now has a native pass; move it to the first list", kind)
 		}
 		notes := PostEffectDiagnostics(b)

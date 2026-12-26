@@ -8,7 +8,7 @@ import (
 	"m31labs.dev/gosx/render/gpu"
 )
 
-func (r *Renderer) prepareObjectMeshResources(b engine.RenderBundle) error {
+func (r *Renderer) prepareObjectMeshResources(b *engine.RenderBundle) error {
 	if len(b.Objects) == 0 {
 		for key, res := range r.objectMeshCache {
 			destroyObjectMeshResources(res)
@@ -127,7 +127,7 @@ func (r *Renderer) ensureBoardPainterPipeline() (gpu.RenderPipeline, error) {
 
 // drawObjectMeshes draws the opaque objects. A board draws all its objects here,
 // in painter order.
-func (r *Renderer) drawObjectMeshes(pass gpu.RenderPassEncoder, b engine.RenderBundle) error {
+func (r *Renderer) drawObjectMeshes(pass gpu.RenderPassEncoder, b *engine.RenderBundle) error {
 	if len(b.Objects) == 0 {
 		return nil
 	}
@@ -159,7 +159,7 @@ func (r *Renderer) drawObjectMeshes(pass gpu.RenderPassEncoder, b engine.RenderB
 
 // drawObjectMesh draws one object with the pipeline that the pass holds, and with
 // the bind group of its material unless the pipeline needs another one.
-func (r *Renderer) drawObjectMesh(pass gpu.RenderPassEncoder, b engine.RenderBundle, index int, fp materialFingerprint, material gpu.BindGroup) error {
+func (r *Renderer) drawObjectMesh(pass gpu.RenderPassEncoder, b *engine.RenderBundle, index int, fp materialFingerprint, material gpu.BindGroup) error {
 	object := b.Objects[index]
 	key := objectMeshKey(index, object)
 	res := r.objectMeshCache[key]
@@ -184,7 +184,7 @@ func (r *Renderer) drawObjectMesh(pass gpu.RenderPassEncoder, b engine.RenderBun
 	return nil
 }
 
-func resolveObjectMaterialFingerprint(b engine.RenderBundle, object engine.RenderObject) materialFingerprint {
+func resolveObjectMaterialFingerprint(b *engine.RenderBundle, object engine.RenderObject) materialFingerprint {
 	if object.MaterialIndex < 0 || object.MaterialIndex >= len(b.Materials) {
 		return defaultVertexColorMaterial().receiving(object.ReceiveShadow)
 	}
@@ -195,7 +195,7 @@ func objectMeshKey(index int, object engine.RenderObject) string {
 	return fmt.Sprintf("%d:%s:%d:%d:%d", index, object.ID, object.MaterialIndex, object.VertexOffset, object.VertexCount)
 }
 
-func nativeObjectDrawable(b engine.RenderBundle, object engine.RenderObject) bool {
+func nativeObjectDrawable(b *engine.RenderBundle, object engine.RenderObject) bool {
 	if object.ViewCulled || object.VertexCount < 3 || object.VertexCount%3 != 0 {
 		return false
 	}
@@ -217,7 +217,7 @@ func objectComponentRangeOK(values []float64, object engine.RenderObject, compon
 	return start >= 0 && start <= end && end <= len(values)
 }
 
-func (r *Renderer) ensureObjectMeshResources(key string, index int, b engine.RenderBundle, object engine.RenderObject) (*objectMeshResources, error) {
+func (r *Renderer) ensureObjectMeshResources(key string, index int, b *engine.RenderBundle, object engine.RenderObject) (*objectMeshResources, error) {
 	positions := objectPositionBytes(b, object)
 	colors := objectColorBytes(b, object)
 	normals := objectNormalBytes(b, object)
@@ -313,7 +313,7 @@ func (r *Renderer) ensureObjectMeshResources(key string, index int, b engine.Ren
 	return res, nil
 }
 
-func objectPositionBytes(b engine.RenderBundle, object engine.RenderObject) []byte {
+func objectPositionBytes(b *engine.RenderBundle, object engine.RenderObject) []byte {
 	start := object.VertexOffset * 3
 	end := start + object.VertexCount*3
 	if start < 0 || end > len(b.WorldPositions) || start > end {
@@ -322,7 +322,7 @@ func objectPositionBytes(b engine.RenderBundle, object engine.RenderObject) []by
 	return float64sToFloat32Bytes(b.WorldPositions[start:end])
 }
 
-func objectColorBytes(b engine.RenderBundle, object engine.RenderObject) []byte {
+func objectColorBytes(b *engine.RenderBundle, object engine.RenderObject) []byte {
 	out := make([]float32, object.VertexCount*3)
 	if objectComponentRangeOK(b.WorldColors, object, 4) {
 		start := object.VertexOffset * 4
@@ -359,7 +359,7 @@ func objectColorBytes(b engine.RenderBundle, object engine.RenderObject) []byte 
 	return float32sToBytes(withoutTint(out))
 }
 
-func objectNormalBytes(b engine.RenderBundle, object engine.RenderObject) []byte {
+func objectNormalBytes(b *engine.RenderBundle, object engine.RenderObject) []byte {
 	if objectComponentRangeOK(b.WorldNormals, object, 3) {
 		start := object.VertexOffset * 3
 		end := start + object.VertexCount*3
@@ -368,7 +368,7 @@ func objectNormalBytes(b engine.RenderBundle, object engine.RenderObject) []byte
 	return flatObjectNormalBytes(b, object)
 }
 
-func flatObjectNormalBytes(b engine.RenderBundle, object engine.RenderObject) []byte {
+func flatObjectNormalBytes(b *engine.RenderBundle, object engine.RenderObject) []byte {
 	start := object.VertexOffset * 3
 	end := start + object.VertexCount*3
 	if start < 0 || end > len(b.WorldPositions) || start > end {
@@ -390,7 +390,7 @@ func flatObjectNormalBytes(b engine.RenderBundle, object engine.RenderObject) []
 	return float32sToBytes(out)
 }
 
-func objectPositionAt(b engine.RenderBundle, object engine.RenderObject, vertex int) [3]float32 {
+func objectPositionAt(b *engine.RenderBundle, object engine.RenderObject, vertex int) [3]float32 {
 	idx := (object.VertexOffset + vertex) * 3
 	if idx < 0 || idx+2 >= len(b.WorldPositions) {
 		return [3]float32{}
@@ -402,7 +402,7 @@ func objectPositionAt(b engine.RenderBundle, object engine.RenderObject, vertex 
 	}
 }
 
-func objectUVBytes(b engine.RenderBundle, object engine.RenderObject) []byte {
+func objectUVBytes(b *engine.RenderBundle, object engine.RenderObject) []byte {
 	if objectComponentRangeOK(b.WorldUVs, object, 2) {
 		start := object.VertexOffset * 2
 		end := start + object.VertexCount*2
@@ -411,7 +411,7 @@ func objectUVBytes(b engine.RenderBundle, object engine.RenderObject) []byte {
 	return make([]byte, object.VertexCount*2*4)
 }
 
-func objectUVAt(b engine.RenderBundle, object engine.RenderObject, vertex int) [2]float32 {
+func objectUVAt(b *engine.RenderBundle, object engine.RenderObject, vertex int) [2]float32 {
 	idx := (object.VertexOffset + vertex) * 2
 	if idx < 0 || idx+1 >= len(b.WorldUVs) {
 		return [2]float32{}
@@ -419,7 +419,7 @@ func objectUVAt(b engine.RenderBundle, object engine.RenderObject, vertex int) [
 	return [2]float32{float32(b.WorldUVs[idx]), float32(b.WorldUVs[idx+1])}
 }
 
-func raycastWorldObject(ray pickRay, b engine.RenderBundle, object engine.RenderObject) (primitiveHit, bool) {
+func raycastWorldObject(ray pickRay, b *engine.RenderBundle, object engine.RenderObject) (primitiveHit, bool) {
 	var best primitiveHit
 	best.depth = float32(math.Inf(1))
 	found := false

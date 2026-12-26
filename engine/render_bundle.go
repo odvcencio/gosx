@@ -161,13 +161,23 @@ type RenderEnvironment struct {
 	// lights as unlit. Without it, the native renderer puts a soft sky and a lamp
 	// in their place.
 	NoDefaultLight bool `json:"noDefaultLight,omitempty"`
+	// World holds the newer parts of a scene. Most scenes leave it nil.
+	World *RenderWorld `json:"world,omitempty"`
+}
+
+// RenderWorld holds the parts of a scene that most scenes leave out. A frame passes
+// its RenderBundle by value, so a new part belongs here and not in RenderBundle or
+// RenderEnvironment. TestRenderBundleStaysSmall limits their size.
+type RenderWorld struct {
 	// ClusteredLighting shades a pixel only with the lights near it. It draws scenes
 	// of 16 to 256 lights faster and changes no picture. A light without a Range
 	// reaches every pixel.
 	ClusteredLighting bool `json:"clusteredLighting,omitempty"`
 	// IBL lights the scene in place of EnvMap and the ambient, sky and ground
-	// colors.
+	// colors of its RenderEnvironment.
 	IBL RenderIBL `json:"ibl,omitzero"`
+	// Probes replace the light from around inside their boxes.
+	Probes []RenderEnvironmentProbe `json:"probes,omitempty"`
 	// Sky replaces the background color.
 	Sky *RenderSky `json:"sky,omitempty"`
 	// Ocean draws a sea.
@@ -477,7 +487,7 @@ type RenderMaterial struct {
 	SpecularIntensityMap string `json:"specularIntensityMap,omitempty"`
 	SpecularColorMap     string `json:"specularColorMap,omitempty"`
 	// Subsurface is how strongly light spreads under the surface, from 0 to 1. It
-	// takes effect with RenderEnvironment.Subsurface.
+	// takes effect with RenderWorld.Subsurface.
 	Subsurface                  float64        `json:"subsurface,omitempty"`
 	DiffuseTransmission         float64        `json:"diffuseTransmission,omitempty"`
 	DiffuseTransmissionColor    *[3]float64    `json:"diffuseTransmissionColor,omitempty"`
@@ -803,32 +813,30 @@ type RenderComputeParticles struct {
 // RenderBundle is the renderer-facing scene payload emitted by the shared
 // engine runtime for a single frame.
 type RenderBundle struct {
-	Background  string            `json:"background,omitempty"`
-	Camera      RenderCamera      `json:"camera,omitempty"`
-	Lights      []RenderLight     `json:"lights,omitempty"`
-	Environment RenderEnvironment `json:"environment,omitempty"`
-	// EnvironmentProbes replace the light from around inside their boxes.
-	EnvironmentProbes []RenderEnvironmentProbe `json:"environmentProbes,omitempty"`
-	Materials         []RenderMaterial         `json:"materials,omitempty"`
-	Objects           []RenderObject           `json:"objects,omitempty"`
-	Points            []RenderPoints           `json:"points,omitempty"`
-	InstancedMeshes   []RenderInstancedMesh    `json:"instancedMeshes,omitempty"`
-	ComputeParticles  []RenderComputeParticles `json:"computeParticles,omitempty"`
-	Surfaces          []RenderSurface          `json:"surfaces,omitempty"`
-	Passes            []RenderPassBundle       `json:"passes,omitempty"`
-	Lines             []RenderLine             `json:"lines,omitempty"`
-	Labels            []RenderLabel            `json:"labels,omitempty"`
-	Sprites           []RenderSprite           `json:"sprites,omitempty"`
-	HTML              []RenderHTML             `json:"html,omitempty"`
-	Positions         []float64                `json:"positions,omitempty"`
-	Colors            []float64                `json:"colors,omitempty"`
-	VertexCount       int                      `json:"vertexCount,omitempty"`
-	WorldPositions    []float64                `json:"worldPositions,omitempty"`
-	WorldColors       []float64                `json:"worldColors,omitempty"`
-	WorldVertexCount  int                      `json:"worldVertexCount,omitempty"`
-	WorldNormals      []float64                `json:"worldNormals,omitempty"`
-	WorldUVs          []float64                `json:"worldUVs,omitempty"`
-	WorldTangents     []float64                `json:"worldTangents,omitempty"`
+	Background       string                   `json:"background,omitempty"`
+	Camera           RenderCamera             `json:"camera,omitempty"`
+	Lights           []RenderLight            `json:"lights,omitempty"`
+	Environment      RenderEnvironment        `json:"environment,omitempty"`
+	Materials        []RenderMaterial         `json:"materials,omitempty"`
+	Objects          []RenderObject           `json:"objects,omitempty"`
+	Points           []RenderPoints           `json:"points,omitempty"`
+	InstancedMeshes  []RenderInstancedMesh    `json:"instancedMeshes,omitempty"`
+	ComputeParticles []RenderComputeParticles `json:"computeParticles,omitempty"`
+	Surfaces         []RenderSurface          `json:"surfaces,omitempty"`
+	Passes           []RenderPassBundle       `json:"passes,omitempty"`
+	Lines            []RenderLine             `json:"lines,omitempty"`
+	Labels           []RenderLabel            `json:"labels,omitempty"`
+	Sprites          []RenderSprite           `json:"sprites,omitempty"`
+	HTML             []RenderHTML             `json:"html,omitempty"`
+	Positions        []float64                `json:"positions,omitempty"`
+	Colors           []float64                `json:"colors,omitempty"`
+	VertexCount      int                      `json:"vertexCount,omitempty"`
+	WorldPositions   []float64                `json:"worldPositions,omitempty"`
+	WorldColors      []float64                `json:"worldColors,omitempty"`
+	WorldVertexCount int                      `json:"worldVertexCount,omitempty"`
+	WorldNormals     []float64                `json:"worldNormals,omitempty"`
+	WorldUVs         []float64                `json:"worldUVs,omitempty"`
+	WorldTangents    []float64                `json:"worldTangents,omitempty"`
 	// Triangle/PBR bundle streams for typed primitive meshes. Objects that
 	// carry solid shaded geometry land here; line-only wireframes keep using
 	// the worldPositions/worldColors path above. MeshObjects entries point at

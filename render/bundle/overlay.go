@@ -46,7 +46,7 @@ type overlayLayer struct {
 
 // collectOverlays lists the overlay meshes in r.overlayDraws by OverlayOrder, then as
 // authored, and returns their number.
-func (r *Renderer) collectOverlays(b engine.RenderBundle) int {
+func (r *Renderer) collectOverlays(b *engine.RenderBundle) int {
 	draws := r.overlayDraws[:0]
 	for i := range r.meshStates {
 		if st := &r.meshStates[i]; st.drawable && st.overlay != overlayNone {
@@ -61,7 +61,7 @@ func (r *Renderer) collectOverlays(b engine.RenderBundle) int {
 }
 
 // prepareOverlays builds the pipelines that this frame needs before a pass opens.
-func (r *Renderer) prepareOverlays(b engine.RenderBundle) error {
+func (r *Renderer) prepareOverlays(b *engine.RenderBundle) error {
 	if r.collectOverlays(b) == 0 {
 		return nil
 	}
@@ -81,7 +81,7 @@ func (r *Renderer) prepareOverlays(b engine.RenderBundle) error {
 		}); err != nil {
 			return err
 		}
-		if err := r.bindLitVariant(v, name, b.Environment, b.EnvironmentProbes); err != nil {
+		if err := r.bindLitVariant(v, name, b.Environment); err != nil {
 			return err
 		}
 	}
@@ -97,7 +97,7 @@ func overlayVariantName(mode overlayMode) string {
 
 // drawOverlays draws the overlay meshes after everything that blends. None of them
 // writes depth, so within the overlays the order alone decides.
-func (r *Renderer) drawOverlays(pass gpu.RenderPassEncoder, b engine.RenderBundle) error {
+func (r *Renderer) drawOverlays(pass gpu.RenderPassEncoder, b *engine.RenderBundle) error {
 	for rest := r.overlayDraws; len(rest) > 0; {
 		mode, count := r.meshStates[rest[0].index].overlay, 1
 		for count < len(rest) && r.meshStates[rest[count].index].overlay == mode {
@@ -113,7 +113,7 @@ func (r *Renderer) drawOverlays(pass gpu.RenderPassEncoder, b engine.RenderBundl
 
 // recordOverlays draws the overlays in a pass of their own, over the see-through
 // meshes that weighted blending adds after the main pass.
-func (r *Renderer) recordOverlays(enc gpu.CommandEncoder, b engine.RenderBundle, depthView gpu.TextureView) error {
+func (r *Renderer) recordOverlays(enc gpu.CommandEncoder, b *engine.RenderBundle, depthView gpu.TextureView) error {
 	if !r.weightedActive || len(r.overlayDraws) == 0 {
 		return nil
 	}

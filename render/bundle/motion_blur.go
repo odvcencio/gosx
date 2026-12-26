@@ -200,7 +200,7 @@ func (c temporalCamera) blursTo(next temporalCamera) bool {
 
 // prepareMotionBlur builds the effect and writes its numbers. It follows
 // finishTemporal, which finds the meshes that moved.
-func (r *Renderer) prepareMotionBlur(b engine.RenderBundle, drawn mat4, depthView gpu.TextureView, width, height int) error {
+func (r *Renderer) prepareMotionBlur(b *engine.RenderBundle, drawn mat4, depthView gpu.TextureView, width, height int) error {
 	effect := motionBlurEffect(b.PostEffects)
 	if effect == nil {
 		if r.blurUniform != nil {

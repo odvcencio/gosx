@@ -12,7 +12,7 @@ func TestNativeSelectiveBloomDoesNotBloomDiffuse(t *testing.T) {
 	for _, source := range []string{"", "color", "specular", " SPECULAR "} {
 		b := engine.RenderBundle{PostEffects: []engine.RenderPostEffect{{Kind: "bloom", Source: source, Intensity: .3}}}
 		selected := source == "specular" || source == " SPECULAR "
-		if resolveBloomConfig(b).enabled == selected {
+		if resolveBloomConfig(&b).enabled == selected {
 			t.Fatalf("source %q: native must skip unsupported selection, preserving ordinary bloom", source)
 		}
 		warnings := PostEffectDiagnostics(b)
@@ -23,10 +23,10 @@ func TestNativeSelectiveBloomDoesNotBloomDiffuse(t *testing.T) {
 			t.Fatal("ordinary color bloom is supported")
 		}
 		var cache materialDiagnosticsCache
-		if len(cache.update(b)) != len(warnings) {
+		if len(cache.update(&b)) != len(warnings) {
 			t.Fatal("frame diagnostics lost post effect fallback")
 		}
-		if len(cache.update(engine.RenderBundle{})) != 0 {
+		if len(cache.update(&engine.RenderBundle{})) != 0 {
 			t.Fatal("removed effect left stale diagnostics")
 		}
 	}

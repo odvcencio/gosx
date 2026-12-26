@@ -268,7 +268,7 @@ type labelPlace struct {
 
 // prepareLabels adds the visible labels to the draws of the frame. A label with
 // less priority gives way to one that it overlaps.
-func (r *Renderer) prepareLabels(b engine.RenderBundle, covers *occluderFinder) error {
+func (r *Renderer) prepareLabels(b *engine.RenderBundle, covers *occluderFinder) error {
 	if len(b.Labels) == 0 {
 		return nil
 	}

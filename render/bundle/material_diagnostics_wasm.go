@@ -12,7 +12,7 @@ type materialDiagnosticsCache struct{}
 
 func (*materialDiagnosticsCache) bindDevice(any) {}
 
-func (*materialDiagnosticsCache) update(engine.RenderBundle) []engine.RenderDiagnostic { return nil }
+func (*materialDiagnosticsCache) update(*engine.RenderBundle) []engine.RenderDiagnostic { return nil }
 
 // PostEffectDiagnostics reports nothing in the browser build, for the same
 // reason as MaterialDiagnostics. It exists so package scene/preview compiles.

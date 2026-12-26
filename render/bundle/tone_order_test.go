@@ -57,11 +57,11 @@ func TestToneCurveStandsWhereTheBrowserPutsIt(t *testing.T) {
 		if !tc.empty {
 			b.InstancedMeshes = []engine.RenderInstancedMesh{lookBox("a", 0, 1, 0)}
 		}
-		if got := planTone(b, false); got != tc.want {
+		if got := planTone(&b, false); got != tc.want {
 			t.Errorf("%s: %+v, want %+v", name, got, tc.want)
 		}
 	}
-	if got := planTone(engine.RenderBundle{}, true); got != (tonePlan{light: true}) {
+	if got := planTone(&engine.RenderBundle{}, true); got != (tonePlan{light: true}) {
 		t.Errorf("a pass that needs light: %+v", got)
 	}
 }

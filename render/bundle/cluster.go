@@ -99,13 +99,13 @@ func clusterView(view mat4) [4]float32 {
 }
 
 // prepareClusters makes the buffers and says whether this frame uses the lists.
-func (r *Renderer) prepareClusters(b engine.RenderBundle, width, height, lights int, lightsChanged bool) (bool, error) {
+func (r *Renderer) prepareClusters(b *engine.RenderBundle, width, height, lights int, lightsChanged bool) (bool, error) {
 	c := &r.clusters
 	c.next = clusterKey{}
 	if lightsChanged {
 		c.built = clusterKey{}
 	}
-	if !b.Environment.ClusteredLighting {
+	if !worldOf(b.Environment.World).ClusteredLighting {
 		return false, nil
 	}
 	grid, ok := clusterLayout(b.Camera, width, height, lights)

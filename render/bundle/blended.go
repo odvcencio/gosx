@@ -84,11 +84,11 @@ func (r *Renderer) ensureLitVariant(v *litVariant, name string, edit func(*gpu.R
 }
 
 // bindLitVariant mirrors the scene bind groups of the opaque pipelines.
-func (r *Renderer) bindLitVariant(v *litVariant, name string, env engine.RenderEnvironment, probes []engine.RenderEnvironmentProbe) error {
+func (r *Renderer) bindLitVariant(v *litVariant, name string, env engine.RenderEnvironment) error {
 	if v.mirrors == r.litBindGrp && v.rigidScene != nil {
 		return nil
 	}
-	textures, err := r.environment(env, probes)
+	textures, err := r.environment(env)
 	if err != nil {
 		return err
 	}
@@ -128,14 +128,14 @@ func (v *litVariant) destroy() {
 // drawBlendedMeshes draws the see-through instanced meshes and objects of one
 // pass, the farthest first, and by ID at the same depth. Instances of one mesh keep
 // their authored order.
-func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.RenderBundle, viewProj mat4, additive bool) error {
+func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b *engine.RenderBundle, viewProj mat4, additive bool) error {
 	if r.collectBlended(b, viewProj, additive) == 0 {
 		return nil
 	}
 	if err := r.ensureBlendedPipelines(); err != nil {
 		return err
 	}
-	if err := r.bindLitVariant(&r.blended, "blended", b.Environment, b.EnvironmentProbes); err != nil {
+	if err := r.bindLitVariant(&r.blended, "blended", b.Environment); err != nil {
 		return err
 	}
 	for rest := r.blendedDraws; len(rest) > 0; {
@@ -160,7 +160,7 @@ func (r *Renderer) drawBlendedMeshes(pass gpu.RenderPassEncoder, b engine.Render
 
 // ensureDepthVariant builds the pipelines for one side of DepthWrite: a mesh with a
 // blend state writes depth, an opaque one does not.
-func (r *Renderer) ensureDepthVariant(v *litVariant, name string, b engine.RenderBundle, blend *gpu.BlendState) error {
+func (r *Renderer) ensureDepthVariant(v *litVariant, name string, b *engine.RenderBundle, blend *gpu.BlendState) error {
 	if err := r.ensureLitVariant(v, name, func(d *gpu.RenderPipelineDesc) {
 		d.Fragment.Targets[0].Blend = blend
 		d.DepthStencil.DepthWriteEnabled = blend != nil
@@ -168,12 +168,12 @@ func (r *Renderer) ensureDepthVariant(v *litVariant, name string, b engine.Rende
 	}); err != nil {
 		return err
 	}
-	return r.bindLitVariant(v, name, b.Environment, b.EnvironmentProbes)
+	return r.bindLitVariant(v, name, b.Environment)
 }
 
 // drawDepthless draws the opaque meshes that turn DepthWrite off. As in the browser
 // they come after the other opaque ones, in their authored order.
-func (r *Renderer) drawDepthless(pass gpu.RenderPassEncoder, b engine.RenderBundle) error {
+func (r *Renderer) drawDepthless(pass gpu.RenderPassEncoder, b *engine.RenderBundle) error {
 	draws := r.blendedDraws[:0]
 	for i := range r.meshStates {
 		if st := &r.meshStates[i]; st.solid() && turnedOff(st.depthWrite) {
@@ -212,7 +212,7 @@ func turnedOn(option *bool) bool { return option != nil && *option }
 
 // collectBlended lists the see-through meshes of one kind in r.blendedDraws, the
 // farthest first, and returns their number.
-func (r *Renderer) collectBlended(b engine.RenderBundle, viewProj mat4, additive bool) int {
+func (r *Renderer) collectBlended(b *engine.RenderBundle, viewProj mat4, additive bool) int {
 	draws := r.blendedDraws[:0]
 	wanted := func(fp *materialFingerprint) bool {
 		return fp.blended() && (fp.look&lookAdditive != 0) == additive
@@ -247,7 +247,7 @@ func (r *Renderer) collectBlended(b engine.RenderBundle, viewProj mat4, additive
 
 // drawBlended draws meshes with the pipelines of v. The material holds bind groups
 // for those of r.blended.
-func (r *Renderer) drawBlended(pass gpu.RenderPassEncoder, b engine.RenderBundle, draws []blendedDraw, v *litVariant) error {
+func (r *Renderer) drawBlended(pass gpu.RenderPassEncoder, b *engine.RenderBundle, draws []blendedDraw, v *litVariant) error {
 	name, use := "", blendedBones
 	switch v {
 	case &r.weighted:

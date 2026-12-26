@@ -57,7 +57,7 @@ func TestGodRaysNeedASun(t *testing.T) {
 		"behind":      func(b *engine.RenderBundle) { b.Lights[0].DirectionZ = -1 },
 		"no strength": func(b *engine.RenderBundle) { b.PostEffects[0].Intensity = -1 },
 		"a set sun": func(b *engine.RenderBundle) {
-			b.Environment.Sky = &engine.RenderSky{Mode: "physical", SunDirection: [3]float64{0, -0.2, -1}}
+			b.Environment.World = &engine.RenderWorld{Sky: &engine.RenderSky{Mode: "physical", SunDirection: [3]float64{0, -0.2, -1}}}
 		},
 		"no direction": func(b *engine.RenderBundle) { b.Lights[0].DirectionZ = 0 },
 		"only a lamp":  func(b *engine.RenderBundle) { b.Lights[0].Kind = "point" },
@@ -76,14 +76,14 @@ func TestGodRaysNeedASun(t *testing.T) {
 func TestGodRaysRunFirst(t *testing.T) {
 	b := sunBehindBar(engine.RenderPostEffect{Kind: "vignette"}, engine.RenderPostEffect{Kind: "godRays"}, engine.RenderPostEffect{Kind: "bloom"})
 	var r Renderer
-	if got := r.raysFirst(b); len(got) != 3 || got[0].Kind != "godRays" || got[1].Kind != "vignette" || got[2].Kind != "bloom" {
+	if got := r.raysFirst(&b); len(got) != 3 || got[0].Kind != "godRays" || got[1].Kind != "vignette" || got[2].Kind != "bloom" {
 		t.Errorf("order = %+v", got)
 	}
 	if b.PostEffects[0].Kind != "vignette" {
 		t.Error("the list of the caller changed")
 	}
 	b.Lights = nil
-	if got := r.raysFirst(b); len(got) != 2 {
+	if got := r.raysFirst(&b); len(got) != 2 {
 		t.Errorf("without a sun the list is %+v", got)
 	}
 }
@@ -91,7 +91,7 @@ func TestGodRaysRunFirst(t *testing.T) {
 // TestSunOfThePhysicalSky holds the numbers that sceneOceanUniformData gives for the
 // default sky.
 func TestSunOfThePhysicalSky(t *testing.T) {
-	toward, light, ok := raySun(engine.RenderBundle{Environment: engine.RenderEnvironment{Sky: &engine.RenderSky{Mode: "physical", Intensity: 2}}})
+	toward, light, ok := raySun(&engine.RenderBundle{Environment: engine.RenderEnvironment{World: &engine.RenderWorld{Sky: &engine.RenderSky{Mode: "physical", Intensity: 2}}}})
 	if !ok || math.Abs(toward[1]-math.Sin(6*math.Pi/180)) > 1e-9 {
 		t.Fatalf("toward the sun: %v, %t", toward, ok)
 	}
