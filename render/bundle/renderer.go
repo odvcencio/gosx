@@ -1119,7 +1119,7 @@ func (r *Renderer) Frame(b engine.RenderBundle, width, height int, timeSeconds f
 	if err := r.prepareRays(b, nativePostFX, viewProj, depthView, width, height); err != nil {
 		return err
 	}
-	if err := r.prepareSky(b, env, display, width, height); err != nil {
+	if err := r.prepareSky(b, env, display, width, height, timeSeconds); err != nil {
 		return err
 	}
 	if err := r.preparePoints(b, viewProj, display, width, height); err != nil {

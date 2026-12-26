@@ -257,6 +257,19 @@ type RenderSky struct {
 	ZenithDarken        float64    `json:"zenithDarken,omitempty"`
 
 	Night *RenderSkyNight `json:"night,omitempty"`
+
+	Clouds *RenderSkyClouds `json:"clouds,omitempty"`
+}
+
+// RenderSkyClouds draws a layer of clouds in a physical sky. The fields, their units
+// and their defaults are those of scene.SkyClouds.
+type RenderSkyClouds struct {
+	Coverage  float64 `json:"coverage"`
+	Altitude  float64 `json:"altitude,omitempty"`
+	Scale     float64 `json:"scale,omitempty"`
+	Speed     float64 `json:"speed,omitempty"`
+	Direction float64 `json:"direction,omitempty"`
+	Opacity   float64 `json:"opacity,omitempty"`
 }
 
 // RenderSkyNight is the night layer of a physical sky. Its fields and their

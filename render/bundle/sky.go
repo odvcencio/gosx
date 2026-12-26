@@ -84,7 +84,7 @@ return c + star.w * vec3f(0.004, 0.007, 0.014) * (1.2 - 0.6 * clamp(ray.y, 0.0, 
 
 // skyWGSL follows WGSL_SCENE_SKY in the WebGPU renderer of the browser. drawSky in
 // render/gpu/headless/sky.go is its CPU copy.
-const skyWGSL = physicalSkyWGSL + nightSkyWGSL + `
+const skyWGSL = physicalSkyWGSL + nightSkyWGSL + cloudLibraryWGSL + cloudWGSL + `
 struct Sky {
   right   : vec4<f32>, // w = half width of the picture, one unit away
   up      : vec4<f32>, // w = half height
@@ -100,6 +100,11 @@ struct Sky {
   moon    : vec4<f32>, // w = cosine of the disk, 2 without one
   stars   : vec4<f32>, // x = light, y = density, z = seed, w = night
   phase   : vec4<f32>, // x = sine, y = cosine, z = light of the disk, w = halo
+  clouds  : vec4<f32>, // x = coverage, 0 without clouds, y = altitude, z = scale, w = opacity
+  drift   : vec4<f32>, // xy = speed, z = time, w = octaves
+  ambient : vec4<f32>, // light of the sky on the clouds
+  sunLight : vec4<f32>,
+  eye     : vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> sky   : Sky;
@@ -161,6 +166,14 @@ fn fs_main(in : VSOut) -> FSOut {
   if (sky.output.x > 0.5) {
     color = vec3<f32>(encodeChannel(color.r), encodeChannel(color.g), encodeChannel(color.b));
   }
+  if (sky.clouds.x > 0.0) {
+    var cloud = skyClouds(ray);
+    if (sky.output.x > 0.5) {
+      let own = cloud.rgb / max(cloud.a, 1e-5);
+      cloud = vec4<f32>(vec3<f32>(encodeChannel(own.r), encodeChannel(own.g), encodeChannel(own.b)) * cloud.a, cloud.a);
+    }
+    color = min(cloud.rgb + color * (1.0 - cloud.a), vec3<f32>(65000.0));
+  }
   var out : FSOut;
   out.color = vec4<f32>(color, 1.0);
   out.pickId = 0u;
@@ -177,7 +190,7 @@ const (
 	skyFromModel   = 4
 )
 
-const skyUniformSize = 14 * 16
+const skyUniformSize = 19 * 16
 
 // skyLayer draws behind the scene. It is built on first use.
 type skyLayer struct {
@@ -190,8 +203,8 @@ type skyLayer struct {
 
 // prepareSky uploads the sky of the frame. The queue takes no writes during the
 // main pass, so it runs before.
-func (r *Renderer) prepareSky(b engine.RenderBundle, env environmentTextures, display [4]float32, width, height int) error {
-	block, ok := r.skyUniform(b, env, display, width, height)
+func (r *Renderer) prepareSky(b engine.RenderBundle, env environmentTextures, display [4]float32, width, height int, seconds float64) error {
+	block, ok := r.skyUniform(b, env, display, width, height, seconds)
 	r.skyDrawn = ok
 	if !ok {
 		return nil
@@ -275,7 +288,7 @@ func (r *Renderer) destroySky() {
 }
 
 // skyUniform reports false when the background is one color.
-func (r *Renderer) skyUniform(b engine.RenderBundle, env environmentTextures, display [4]float32, width, height int) ([skyUniformSize / 4]float32, bool) {
+func (r *Renderer) skyUniform(b engine.RenderBundle, env environmentTextures, display [4]float32, width, height int, seconds float64) ([skyUniformSize / 4]float32, bool) {
 	var out [skyUniformSize / 4]float32
 	sky := b.Environment.Sky
 	if sky == nil || sky.Mode != "gradient" && sky.Mode != "environment" && sky.Mode != "physical" {
@@ -314,7 +327,10 @@ func (r *Renderer) skyUniform(b engine.RenderBundle, env environmentTextures, di
 		out[23] = skyFromModel
 		putPhysicalSky(out[28:], sky)
 		if sky.Night != nil {
-			putNightSky(out[44:], *sky.Night, [3]float64{float64(out[36]), float64(out[37]), float64(out[38])})
+			putNightSky(out[44:], *sky.Night, [3]float64{float64(out[36]), float64(out[37]), float64(out[38])}, cloudClearance(sky.Clouds))
+		}
+		if sky.Clouds != nil && sky.Clouds.Coverage > 0 {
+			putClouds(out[56:], sky, b.Camera, seconds)
 		}
 	}
 	// Without SRGBColors the scene works with screen colors.
@@ -365,14 +381,41 @@ func nightDarkness(sunHeight float64) float64 {
 }
 
 // putNightSky fills moon, stars and phase like sceneSkyNightParams in
-// 16c-scene-shared-pbr.ts, for a unit vector toward the sun.
-// The browser also dims the light by the cloud cover, but native draws no clouds.
-func putNightSky(out []float32, night engine.RenderSkyNight, sun [3]float64) {
-	const degree = math.Pi / 180
-	smooth := func(v float64) float64 {
-		v = math.Max(0, math.Min(1, v))
-		return v * v * (3 - 2*v)
+// 16c-scene-shared-pbr.ts, for a unit vector toward the sun. The clouds let the share
+// clear of the light by.
+func putNightSky(out []float32, night engine.RenderSkyNight, sun [3]float64, clear float64) {
+	moon := moonDirection(night, sun)
+	for i := range moon {
+		out[i] = float32(moon[i])
 	}
+	out[3] = 2
+
+	dark := nightDarkness(sun[1])
+	if night.StarDensity >= 0 && night.StarBrightness >= 0 {
+		out[4] = float32(dark * clear * cmp.Or(night.StarBrightness, 1))
+	}
+	out[5], out[6], out[7] = float32(cmp.Or(night.StarDensity, 0.5)), float32(night.StarSeed%9973), float32(dark)
+
+	sin, cos := math.Sincos(2 * math.Pi * (night.MoonPhase - math.Floor(night.MoonPhase)))
+	out[8], out[9] = float32(sin), float32(cos)
+	if night.MoonRadius < 0 || night.MoonIntensity < 0 {
+		return
+	}
+	out[3] = float32(math.Cos(cmp.Or(night.MoonRadius, 0.9) * math.Pi / 180))
+	// By day the moon stays a pale disk.
+	light := cmp.Or(night.MoonIntensity, 1) * clear * moonUp(moon[1])
+	out[10] = float32(light * (0.3 + 0.7*dark))
+	out[11] = float32(light * math.Pow((1-cos)/2, 1.5) * dark)
+}
+
+// moonUp fades the light of the moon as it sets.
+func moonUp(height float64) float64 {
+	v := math.Max(0, math.Min(1, (height+0.05)/0.15))
+	return v * v * (3 - 2*v)
+}
+
+func moonDirection(night engine.RenderSkyNight, sun [3]float64) [3]float64 {
+	const degree = math.Pi / 180
 	moon := night.MoonDirection
 	length := math.Hypot(math.Hypot(moon[0], moon[1]), moon[2])
 	if !(length > 1e-9) || math.IsInf(length, 0) {
@@ -385,26 +428,8 @@ func putNightSky(out []float32, night engine.RenderSkyNight, sun [3]float64) {
 	}
 	for i := range moon {
 		moon[i] /= length
-		out[i] = float32(moon[i])
 	}
-	out[3] = 2
-
-	dark := nightDarkness(sun[1])
-	if night.StarDensity >= 0 && night.StarBrightness >= 0 {
-		out[4] = float32(dark * cmp.Or(night.StarBrightness, 1))
-	}
-	out[5], out[6], out[7] = float32(cmp.Or(night.StarDensity, 0.5)), float32(night.StarSeed%9973), float32(dark)
-
-	sin, cos := math.Sincos(2 * math.Pi * (night.MoonPhase - math.Floor(night.MoonPhase)))
-	out[8], out[9] = float32(sin), float32(cos)
-	if night.MoonRadius < 0 || night.MoonIntensity < 0 {
-		return
-	}
-	out[3] = float32(math.Cos(cmp.Or(night.MoonRadius, 0.9) * degree))
-	// The moon fades as it sets, and stays a pale disk by day.
-	light := cmp.Or(night.MoonIntensity, 1) * smooth((moon[1]+0.05)/0.15)
-	out[10] = float32(light * (0.3 + 0.7*dark))
-	out[11] = float32(light * math.Pow((1-cos)/2, 1.5) * dark)
+	return moon
 }
 
 // skySource returns the source of an environment sky and its mip level count. A
