@@ -49,7 +49,7 @@
     s += "}\n";
     // c[i] = (tile size m, band centre rad/m, texels, enabled); f = (foam uv scale, foam lambda / authored lambda, J threshold, gain);
     // m = (crest amplitude m, foam water offset x, foam water offset z, persistent radius m); w[i].xy = the water offset wrapped by cascade
-    // i's tile (the graph's waterMod<c> parameters), so a cascade is sampled at (position - w[i].xy) / tile.
+    // i's tile less half a texel (waveOffset in ocean-fft.ts), so a cascade is sampled at (position - w[i].xy) / tile.
     // k[0] = (wake window origin relative to the camera x, z in metres, toroidal origin x, z in texels); k[1] = (cell metres, on, window texels).
     // spWake returns (u, v, mask): the wake texture coordinate of a rest position and how much of the wake shows there (zero outside the window).
     s += "fn spWake(rest: vec2f, cam: vec2f) -> vec3f {\n";

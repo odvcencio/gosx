@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The waves of an `Ocean` with a `Spectrum` are drawn where `scene.OceanQuery` has them.** They were drawn up to 12.5 m off along x and z, half a texel of each wave texture, on WebGL2 and WebGPU. The heights that `SetProbe` returns and the water under a boat on WebGPU move with them. The sea has the same waves, in slightly different places.
+
 ## v0.71.0
 
 ### Breaking

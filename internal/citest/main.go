@@ -1041,6 +1041,7 @@ var browserLayout = shardLayout{name: "browser", cutoffs: []int{10, 20, 30, 40, 
 	"TestScene3DGPUDrivenPixels":                          3, // 93s
 	"TestScene3DOceanFileLoadsWithTheOcean":               3, // 55s
 	"TestScene3DOceanWithBootstrapJS":                     3, // 24s
+	"TestScene3DSpectralSeaLiesWhereGoHasIt":              3, // 22s
 	"TestScene3DClusteredLightPixels":                     3, // 38s
 
 	"TestScene3DShadowSettings":                       4, // 217s

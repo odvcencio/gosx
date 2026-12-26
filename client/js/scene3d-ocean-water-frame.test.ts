@@ -379,6 +379,26 @@ test("probe, WebGPU: a host that asks gets the shader's heights as written (leve
   assert.equal(r[P_TICK], 1, "a reading is written once, not on every frame");
 });
 
+// The cascades as a host probe's shader gets them: tile, enabled, and the water offset wrapped by the tile. Texel j holds the water at
+// j * tile / n and a sampler returns it at j + 0.5, so half a texel comes off the offset, as it does for the drawn surface.
+function assertProbeCascades(p: Pick<GPUProbe, "record" | "context">, graph: string, cs: ArrayLike<number>) {
+  const w = p.context.window, info = w.__gosx_scene3d_ocean_fft_api.describe(w.__gosx_elio_graph.normalize(w.__gosx_scene3d_elio_ocean.graphs[graph], w.__gosx_scene3d_elio_ocean)) as ReturnType<OceanAPI["describe"]>;
+  const wrap = (v: number, m: number) => v - Math.floor(v / m) * m;
+  assert.equal(info.cascades.length, 4);
+  info.cascades.forEach((c, i) => {
+    const want = [c.tile, 1, wrap(p.record[X], c.tile) - c.tile / c.n / 2, wrap(p.record[Z], c.tile) - c.tile / c.n / 2];
+    want.forEach((v, k) => assert.ok(Math.abs(cs[i * 4 + k] - v) < 1e-3, `cascade ${i}, value ${k}: ${cs[i * 4 + k]} vs ${v}`));
+  });
+}
+
+test("probe, WebGPU: the shader gets each cascade's water offset less half a texel", async () => {
+  const p = gpuProbe(), o = ocean({ level: 2 });
+  askAt(p.record, [[1, 1]]); p.draw(o, 1.03); await settle(); p.draw(o, 1.5);
+  const params = p.fake.state.writeBufferCalls.filter((c) => c.data && c.data.byteLength === 80).at(-1)!.data as Float32Array;
+  assert.equal(params[1], 2, "the probe's parameters: the ocean level");
+  assertProbeCascades(p, "webgpu/high", params.subarray(4));
+});
+
 test("probe, WebGPU: a reading names the request it answers, even after the host moved on to new points", async () => {
   const p = gpuProbe(), o = ocean({ level: 0 }), r = p.record;
   askAt(r, [[1, 1]]); p.draw(o, 1.03); await settle();
@@ -533,6 +553,12 @@ test("probe, WebGL2: a host that asks gets the shader's heights as written throu
   assert.equal(r[P_LAT], 1, "issued in frame N, published in the record of frame N+1");
   close(r[OUT], 2.5, "exactly what the shader wrote"); close(r[OUT + 3], 3.5, "level + 1.5"); close(r[OUT + 1], 0.1, "normal x");
   assert.ok(p.gl.fences.every((f) => f.deleted), "fences are released");
+});
+
+test("probe, WebGL2: the shader gets each cascade's water offset less half a texel", () => {
+  const p = probeWebGL(), o = ocean({ level: 2 });
+  p.draw(o, 1); p.draw(o, 1.02); askAt(p.record, [[1, 1]]); p.draw(o, 1.5);
+  assertProbeCascades(p, "webgl2/high", p.probeDraws()[0].program.uniforms.get("cs[0]") as Float32Array);
 });
 
 test("probe, WebGL2: a fence that has not signalled is never waited on; the frame goes on and the reading arrives when it signals", () => {
